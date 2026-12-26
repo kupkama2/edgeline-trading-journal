@@ -328,7 +328,7 @@ class FakePropr {
       if (!this.attach && o.type === "stop_market" && body.orders.length > 1) continue;
       const row = { ...order(), triggerPrice: null, ...o, orderId: `O${++this.n}`, orderGroupId: body.orderGroupId ?? null, status: "open", cumulativeQuantity: "0", ...(this.late ? { listedFrom: Date.now() + this.late } : {}) };
       this.orders.push(row);
-      if (o.type === "market" || (o.type === "limit" && Number(o.price) >= this.mark)) this.fill(row);
+      if (o.type === "market" || (o.type === "limit" && (o.side === "sell" ? Number(o.price) <= this.mark : Number(o.price) >= this.mark))) this.fill(row);
     }
     return { status: 201, json: { data: [] } };
   }
@@ -348,8 +348,10 @@ const venueAsked: string[] = [];
 /** Candles by coin, as Hyperliquid sends them. */
 const bars: Record<string, { t: number; c: number }[]> = {};
 /** Hyperliquid, its own book and the one with stocks, metals and indices. */
+/** The index perp's price. */
+let index = "7000";
 const venue = (body: any) => {
-  const coins = body.dex === "xyz" ? { "xyz:GOLD": "3000", "xyz:SP500": "7000" } : { ...mids };
+  const coins = body.dex === "xyz" ? { "xyz:GOLD": "3000", "xyz:SP500": index } : { ...mids };
   if (body.type === "allMids") return coins;
   if (body.type === "perpDexs") return [null, { name: "xyz" }];
   if (body.type === "candleSnapshot") return (bars[body.req.coin] ?? []).map((b) => ({ t: b.t, T: b.t + 14_399_999, s: body.req.coin, i: body.req.interval, o: String(b.c), h: String(b.c), l: String(b.c), c: String(b.c), v: "1", n: 1 }));
@@ -1029,6 +1031,241 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       expect(both.atOnce).toBe(8);
       expect(both.rows.map((x) => x.length)).toEqual([31, 22]);
       expect(offsets().sort((a, b) => a - b)).toEqual(Array.from({ length: 16 }, (_, i) => i * 2));
+    });
+    describe("on a long-lived account", () => {
+      const ids = (xs: { orderId: string }[]) => xs.map((o) => o.orderId);
+      const live = (id: string) => order({ orderId: id, intentId: id, status: "open" });
+      /** The clock, moved on by hand: rows are left unread once they have been the same for ten minutes. */
+      let ahead = 0;
+      let at: ReturnType<typeof vi.spyOn> | null = null;
+      beforeEach(() => {
+        const clock = Date.now.bind(Date);
+        ahead = 0;
+        at = vi.spyOn(Date, "now").mockImplementation(() => clock() + ahead);
+      });
+      afterEach(() => at?.mockRestore());
+      const load = async () => {
+        const api = await import("../server/propr-api");
+        api.setPartFrom(4);
+        return api;
+      };
+      const read = async (api: typeof import("../server/propr-api")) => {
+        fake.log = [];
+        const got = await api.propr.orders("acc");
+        expect(ids(got)).toEqual(ids(fake.orders));
+        expect(got.map((o) => o.status)).toEqual(fake.orders.map((o) => o.status));
+        return offsets().sort((a, b) => a - b);
+      };
+      it("asks only for the pages that can have changed, and has every row all the same", async () => {
+        const api = await load();
+        // The newest first: two orders resting, forty that ended.
+        fake.orders = [live("n1"), live("n2"), ...rows(40)];
+        await read(api);
+        // Just read, any of them may still change: every page. Ten minutes on too: seen once is not seen the same.
+        expect(await read(api)).toHaveLength(22);
+        ahead = 11 * 60_000;
+        expect(await read(api)).toHaveLength(22);
+        // The page with the two that rest, and the last two: the list ends where it did.
+        expect(await read(api)).toEqual([0, 40, 41]);
+        // One of them filled, and a new one before it: seen, and the list read to its new end.
+        fake.orders = [live("n3"), order({ orderId: "n1", intentId: "n1", status: "filled" }), ...fake.orders.slice(1)];
+        expect(await read(api)).toEqual([0, 40, 41, 43]);
+        // The other way about, new rows at the end: read on from there.
+        fake.orders = [...fake.orders, live("n4"), live("n5"), live("n6")];
+        expect(await read(api)).toEqual([0, 2, 40, 42, 45, 46]);
+        // What rests at either end is read each time, the ones that ended between them are not.
+        expect(await read(api)).toEqual([0, 2, 42, 44, 45]);
+        // The fills too, none of which can change.
+        fake.fills = Array.from({ length: 30 }, (_, i) => ({ tradeId: `f${i}`, positionId: "p", realizedPnl: "1", fee: "0" }));
+        const asked = () => fake.log.filter((r) => r.path.endsWith("/trades")).map((r) => Number(r.q.get("offset"))).sort((a, b) => a - b);
+        await api.propr.fills("acc");
+        ahead += 11 * 60_000;
+        await api.propr.fills("acc");
+        fake.log = [];
+        expect(await api.propr.fills("acc")).toHaveLength(30);
+        expect(asked()).toEqual([0, 28, 29]);
+        fake.fills = [{ tradeId: "new", positionId: "p", realizedPnl: "-5", fee: "0" }, ...fake.fills];
+        fake.log = [];
+        expect((await api.propr.fills("acc")).map((f) => f.tradeId)).toEqual(fake.fills.map((f) => f.tradeId));
+        expect(asked()).toEqual([0, 28, 29, 31]);
+      });
+      it("reads the whole list at the first row that is not where it was", async () => {
+        const api = await load();
+        const start = async () => {
+          fake.orders = [live("n1"), ...rows(40)];
+          ahead += 16 * 60_000;
+          await read(api);
+          ahead += 11 * 60_000;
+          await read(api);
+          expect(await read(api)).toEqual([0, 38, 40]);
+        };
+        const whole = (asked: number[]) => expect(asked.length).toBeGreaterThan(15);
+        // An order that shows late, among the ones read: not at the start, where a new one would stand.
+        await start();
+        fake.orders = [fake.orders[0], live("late"), ...fake.orders.slice(1)];
+        whole(await read(api));
+        // One that shows late among the ones left unread: the last row is no longer where it was.
+        await start();
+        fake.orders = [...fake.orders.slice(0, 20), live("late"), ...fake.orders.slice(20)];
+        whole(await read(api));
+        // A row gone from among them.
+        await start();
+        fake.orders = [...fake.orders.slice(0, 20), ...fake.orders.slice(21)];
+        whole(await read(api));
+        // One gone and one come in the same read: the first page shows it.
+        await start();
+        fake.orders = [live("n9"), ...fake.orders.slice(1)];
+        whole(await read(api));
+        // Listed the other way round all at once.
+        await start();
+        fake.orders = [...fake.orders].reverse();
+        whole(await read(api));
+        // Pages cut shorter than they were, or longer.
+        for (const rows of [2, 1, 4]) {
+          await start();
+          fake.pageRows = rows;
+          expect((await read(api)).length).toBeGreaterThan(10);
+          fake.pageRows = 3;
+        }
+        // Listed by last change, the oldest first: an old order that changes goes to the end, and the last one after it.
+        await start();
+        const o = fake.orders;
+        fake.orders = [...o.slice(0, 20), ...o.slice(21, -1), { ...o[20], cumulativeQuantity: "7" }, { ...o[o.length - 1], cumulativeQuantity: "7" }];
+        whole(await read(api));
+        // A hundred new orders at once, more than a page of them.
+        await start();
+        fake.orders = [...rows(5, 500), ...fake.orders];
+        whole(await read(api));
+        // A filter Propr does not honour changes nothing: none is asked for.
+        expect(fake.log.every((r) => !r.q.get("status"))).toBe(true);
+      });
+      it("believes a row left unread for a quarter of an hour at most", async () => {
+        const api = await load();
+        fake.orders = [live("n1"), ...rows(40)];
+        await read(api);
+        ahead = 11 * 60_000;
+        await read(api);
+        expect(await read(api)).toEqual([0, 38, 40]);
+        // Propr changes an order that had ended, against all it says: the next whole read has it.
+        fake.orders = fake.orders.map((o) => (o.orderId === "h20" ? { ...o, cumulativeQuantity: "7" } : o));
+        // Reads of a few pages in between do not put that off.
+        ahead = 20 * 60_000;
+        await api.propr.orders("acc");
+        ahead = 27 * 60_000;
+        fake.log = [];
+        const got = await api.propr.orders("acc");
+        expect(offsets().length).toBeGreaterThan(15);
+        expect(got.find((o) => o.orderId === "h20")?.cumulativeQuantity).toBe("7");
+        // And it is read again for ten minutes, having changed.
+        ahead += 1;
+        expect((await read(api)).length).toBeGreaterThan(8);
+      });
+      it("has the list as it is after any run of changes, expected or not, also between two answers", async () => {
+        const api = await load();
+        let seed = Number(process.env.FUZZ_SEED) || 7;
+        const rnd = (n: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+        fake.orders = [live("a0"), live("a1"), ...rows(60)];
+        let made = 0;
+        let part = 0;
+        const change = () => {
+          const o = fake.orders;
+          const at = 1 + rnd(o.length - 1);
+          const what = rnd(12);
+          if (what < 4) fake.orders = [live(`x${made++}`), ...o];
+          else if (what < 6) fake.orders = [...o, live(`x${made++}`)];
+          else if (what < 9) fake.orders = o.map((x, i) => (i === rnd(4) || i === o.length - 1 - rnd(4) ? { ...x, status: x.status === "open" ? "filled" : x.status } : x));
+          else if (what === 9) fake.orders = [...o.slice(0, at), live(`x${made++}`), ...o.slice(at)];
+          else if (what === 10) fake.orders = [...o.slice(0, at), ...o.slice(at + 1)];
+          else fake.orders = [...o.slice(0, at), ...o.slice(at, at + 5).reverse(), ...o.slice(at + 5)];
+        };
+        const f = globalThis.fetch;
+        try {
+          for (let step = 0; step < 150; step++) {
+            ahead += rnd(3) ? 11 * 60_000 : 60_000;
+            const before = fake.orders;
+            // One read in three has the list change while its pages are on their way.
+            let due = rnd(3) === 0 ? 1 + rnd(3) : 0;
+            vi.stubGlobal("fetch", async (u: string, i?: RequestInit) => {
+              const got = await f(u, i);
+              if (/\/orders\?/.test(String(u)) && due && !--due) change();
+              return got;
+            });
+            fake.log = [];
+            const got = await api.propr.orders("acc");
+            const ended = fake.orders === before;
+            if (ended) {
+              expect(got.map((o) => `${o.orderId} ${o.status}`)).toEqual(before.map((o) => `${o.orderId} ${o.status}`));
+              if (offsets().length < 8) part++;
+            } else {
+              // Changed under the read: no row that was there before and after is missing, and none is there twice.
+              const has = new Set(ids(got));
+              expect(has.size).toBe(got.length);
+              for (const o of before) if (fake.orders.includes(o)) expect(has.has(o.orderId)).toBe(true);
+            }
+            vi.stubGlobal("fetch", f);
+            if (rnd(2)) change();
+          }
+        } finally {
+          vi.stubGlobal("fetch", f);
+        }
+        // Many of them were a few pages only.
+        expect(part).toBeGreaterThan(5);
+      });
+      it("asks again for the same few pages after a lost answer", async () => {
+        const api = await load();
+        fake.orders = [live("n1"), ...rows(40)];
+        await read(api);
+        ahead = 11 * 60_000;
+        await read(api);
+        fake.fail = (_m, path, q) => (path.endsWith("/orders") && q.get("offset") === "40" ? "cut" : null);
+        await expect(api.propr.orders("acc")).rejects.toBeInstanceOf(api.ProprNoAnswer);
+        fake.fail = null;
+        expect(await read(api)).toEqual([0, 38, 40]);
+      });
+      it("reads an order again until it has been the same for ten minutes, whenever it last was", async () => {
+        const api = await load();
+        const filled = (id: string, qty: string) => (fake.orders = fake.orders.map((o) => (o.orderId === id ? { ...o, status: "filled", cumulativeQuantity: qty } : o)));
+        const qty = async (id: string) => (await api.propr.orders("acc")).find((o) => o.orderId === id)?.cumulativeQuantity;
+        // Two that rest are far enough from both ends not to be read for the ends' sake.
+        fake.orders = [...rows(10, 100), live("n1"), ...rows(40)];
+        await read(api);
+        ahead = 11 * 60_000;
+        await read(api);
+        // It rested all that time, and fills: what it filled may still be put right.
+        filled("n1", "1");
+        expect(await qty("n1")).toBe("1");
+        filled("n1", "2");
+        expect(await qty("n1")).toBe("2");
+        // Read once, then not at all for longer than that: it is not known to have been the same.
+        ahead += 20 * 60_000;
+        fake.orders = [...rows(10, 200), ...fake.orders];
+        await read(api);
+        filled("h205", "3");
+        ahead += 11 * 60_000;
+        expect(await qty("h205")).toBe("3");
+      });
+      it("asks for its few pages one after the other while Propr wants fewer requests", async () => {
+        const api = await load();
+        fake.orders = [live("n1"), ...rows(40)];
+        await read(api);
+        ahead = 11 * 60_000;
+        await read(api);
+        expect((await held(() => api.propr.orders("acc"), 3)).atOnce).toBe(3);
+        fake.fail = (_m, path) => (path.endsWith("/orders") ? null : 429);
+        await expect(api.propr.accounts()).rejects.toMatchObject({ slow: true });
+        fake.fail = null;
+        fake.log = [];
+        expect((await held(() => api.propr.orders("acc"))).atOnce).toBe(1);
+        expect(offsets()).toEqual([0, 38, 40]);
+      });
+      it("reads a list of a few pages whole, as ever", async () => {
+        const api = await import("../server/propr-api");
+        fake.orders = [live("n1"), ...rows(30)];
+        await read(api);
+        ahead = 11 * 60_000;
+        await read(api);
+        expect(await read(api)).toHaveLength(16);
+      });
     });
     it("goes back to a page after the other once a read failed, and for a while for every list when Propr asks for fewer requests", async () => {
       const api = await import("../server/propr-api");
@@ -1959,6 +2196,224 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(fake.entries.map((o) => o.price)).toEqual(["6990"]);
     expect((await doc()).trades[0]).toMatchObject({ id: expect.stringMatching(/^lv:limit:/), state: "resting" });
   });
+  describe("a coach's levels", () => {
+    /** Finished bars and prices of the index perp and its future, and the coach's boxes; the clock is moved by hand. */
+    let at = 0;
+    let price = 7000;
+    /** The lowest of the last finished bar. */
+    let low = 6998;
+    const five = 300_000;
+    const bars = async () => {
+      const upTo = Math.floor(at / five) * 300;
+      const of = (src: string, add: number, end: number) => {
+        const t = Array.from({ length: 40 }, (_, i) => end - (40 - i) * 300);
+        const flat = (x: number) => t.map(() => 7000 + add + x);
+        return JSON.stringify({ instrument: "X", tf: 300, t, o: flat(0), h: flat(2), l: t.map((_, i) => (i === 39 ? low : 6998) + add), c: flat(0), updatedAt: upTo, fetchedAt: Math.floor(at / 1000) + 5, src });
+      };
+      await store.set("candles", "SPX@5m", of("hyperliquid-tradfi", 0, upTo), iso(at));
+      await store.set("candles", "ES@5m", of("yahoo", 15, upTo - 900), iso(at));
+    };
+    const box = (p: number) => ({ label: "Box", price: p + 10, priceHigh: p + 15, tradable: true });
+    /** Boxes given by the perp price their order rests at when bought. */
+    const boxes = (...ps: number[]) => store.set("calls", "c1", JSON.stringify({ id: "c1", source: "coach-a", date: iso(at).slice(0, 10), items: [{ instrument: "ES", at: iso(at), levels: ps.map(box) }] }), iso(at));
+    const pass = async (n = 1) => {
+      for (let i = 0; i < n; i++) {
+        at += 20_000;
+        fake.mark = price;
+        index = String(price);
+        await bars();
+        await m.proprLiveTick(at);
+      }
+    };
+    const resting = () => fake.on.filter((o) => !o.reduceOnly && /^limit$/i.test(o.type)).map((o) => Number(o.price));
+    let clock: ReturnType<typeof vi.spyOn> | null = null;
+    beforeEach(async () => {
+      // A day no futures contract changes on.
+      at = Date.UTC(2027, 0, 13, 15, 0, 2);
+      clock = vi.spyOn(Date, "now").mockImplementation(() => at);
+      price = 7000;
+      low = 6998;
+      await begin();
+      await store.set("meta", "pilotPrefs", JSON.stringify({ levelSources: ["coach-a"], instruments: ["ES"] }), iso(at));
+      const live = await doc();
+      await store.set("meta", "proprLive", JSON.stringify({ ...live, testOther: { at: "", state: "passed", steps: [], fee: 0.0001 } }), iso(at));
+    });
+    afterEach(() => {
+      clock?.mockRestore();
+      index = "7000";
+    });
+
+    it("go out again when price comes back after it had left them", async () => {
+      await boxes(6985);
+      await pass(17);
+      expect(resting()).toEqual([6985]);
+      price = 7065;
+      await pass(4);
+      expect(resting()).toEqual([]);
+      price = 7000;
+      await pass(3);
+      expect(resting()).toEqual([6985]);
+      // Not one that a finished bar has touched meanwhile, nor one whose day is over.
+      price = 7065;
+      await pass(4);
+      expect(resting()).toEqual([]);
+      low = 6984;
+      price = 7000;
+      await pass(3);
+      expect(resting()).toEqual([]);
+    });
+    it("go out again too when price stops between the entry's own distance and the rounded one's", async () => {
+      // 6984.96, sent as 6985: at 7055.54 the first is 1 % away, the second is not.
+      await boxes(6984.96);
+      await pass(17);
+      expect(resting()).toEqual([6985]);
+      price = 7055.54;
+      await pass(4);
+      expect(resting()).toEqual([]);
+      price = 7000;
+      await pass(3);
+      expect(resting()).toEqual([6985]);
+    });
+    it("the one price has come clearly nearer to takes the resting order's place, one order at a time", async () => {
+      await boxes(6972, 6985);
+      await pass(17);
+      expect(resting()).toEqual([6985]);
+      // Nearer to the lower one, not by enough: they do not trade places at every tick between them.
+      await boxes(6985, 6972, 6980);
+      await pass(17);
+      expect(resting()).toEqual([6985]);
+      expect(fake.entries).toHaveLength(1);
+      // A box above the price is sold at its lower edge, 7013; price goes to it.
+      await boxes(6985, 6972, 6980, 7018);
+      await pass(17);
+      expect(resting()).toEqual([6985]);
+      price = 7008;
+      const most: number[] = [];
+      for (let i = 0; i < 4; i++) {
+        await pass();
+        most.push(resting().length);
+      }
+      expect(resting()).toEqual([7013]);
+      expect(Math.max(...most)).toBe(1);
+      const sale = (await doc()).trades.filter((t) => t.state !== "done");
+      expect(sale).toMatchObject([{ state: "resting", ticket: { side: "short" } }]);
+      // And back: the first is not put aside for having made room.
+      price = 6990;
+      await pass(4);
+      expect(resting()).toEqual([6985]);
+    });
+    it("the nearest goes out first, whichever is listed first", async () => {
+      // Bought at 6980, 20 away; sold at 7016, 16 away.
+      await boxes(6980, 7021);
+      await pass(17);
+      expect(resting()).toEqual([7016]);
+      expect(fake.entries).toHaveLength(1);
+    });
+    it("makes room only for one that can go out", async () => {
+      await boxes(6985);
+      await pass(17);
+      await boxes(6985, 7018);
+      await pass(17);
+      price = 7008;
+      // With fees like these the nearer one's stop is too near: refused, and what rests stays.
+      const live = await doc();
+      await store.set("meta", "proprLive", JSON.stringify({ ...live, testOther: { ...live.testOther, fee: 0.01 } }), iso(at));
+      await pass(4);
+      expect(resting()).toEqual([6985]);
+      expect(fake.entries).toHaveLength(1);
+    });
+    it("makes no room beside an order set by hand on Propr: the market is taken either way", async () => {
+      await boxes(6985);
+      await pass(17);
+      await boxes(6985, 7018);
+      await pass(17);
+      price = 7008;
+      // Far below, on the same market.
+      fake.orders.push({ ...fake.on.find((o) => !o.reduceOnly)!, orderId: "H1", intentId: "01HZZZZZZZZZZZZZZZZZZZZZZZ", orderGroupId: "H", price: "6900" });
+      await pass(4);
+      expect(resting()).toEqual([6985, 6900]);
+      // Nor beside one that waits for its trigger.
+      Object.assign(fake.orders.find((o) => o.orderId === "H1")!, { type: "stop_market", price: null, triggerPrice: "7100" });
+      await pass(4);
+      expect(resting()).toEqual([6985]);
+      expect(fake.on.some((o) => o.orderId === "H1")).toBe(true);
+      fake.orders = fake.orders.filter((o) => o.orderId !== "H1");
+      await pass(4);
+      expect(resting()).toEqual([7013]);
+    });
+    it("a pullback after a confirmation neither makes room nor is taken back for its distance", async () => {
+      await boxes(6985, 7018);
+      await pass(17);
+      expect(resting()).toEqual([7013]);
+      const live = await doc();
+      const id = live.trades[0].id.replace("lv:limit:", "lv:confirm:");
+      // The same order, as one sent for a confirmed level: its ids on Propr are made of the call's.
+      await store.set("meta", "proprLive", JSON.stringify({ ...live, trades: [{ ...live.trades[0], id }] }), iso(at));
+      for (const o of fake.orders) for (const part of ["entry", "stop"]) if (o.intentId === m.idOf("acc", live.trades[0].at, live.trades[0].id, part)) o.intentId = m.idOf("acc", live.trades[0].at, id, part);
+      price = 6990;
+      await pass(4);
+      expect(resting()).toEqual([7013]);
+      price = 6930;
+      await pass(4);
+      expect(resting()).toEqual([7013]);
+    });
+    it("one the owner gave his own stop and target is not taken back to go out again without them", async () => {
+      await boxes(6985, 7018);
+      await pass(17);
+      const live = await doc();
+      expect(resting()).toEqual([7013]);
+      await store.set("meta", "proprLive", JSON.stringify({ ...live, trades: live.trades.map((t) => ({ ...t, mine: { stop: 7040, target: 6950 } })) }), iso(at));
+      price = 6990;
+      await pass(4);
+      expect(resting()).toEqual([7013]);
+    });
+    it("one not listed yet is waited for: never two orders with one of them followed by nobody", async () => {
+      await boxes(6985, 7018);
+      for (let i = 0; i < 20 && !fake.entries.length; i++) await pass();
+      expect(resting()).toEqual([7013]);
+      // Propr has it, its list does not show it for two and a half minutes.
+      for (const o of fake.orders) o.listedFrom = at + 150_000;
+      price = 6990;
+      await pass(7);
+      expect(resting()).toEqual([7013]);
+      await pass(5);
+      expect(resting()).toEqual([6985]);
+      expect((await doc()).trades.filter((t) => t.state !== "done")).toMatchObject([{ ticket: { entry: 6985 } }]);
+    });
+    it("one that filled while it was to make room is kept, with its stop", async () => {
+      await boxes(6985, 7018);
+      await pass(17);
+      const first = resting()[0];
+      expect([6985, 7013]).toContain(first);
+      price = first === 6985 ? 7008 : 6990;
+      // Its order fills as the cancel is on its way.
+      fake.fail = (method, path) => {
+        if (/cancel/.test(path) || method === "DELETE") {
+          const o = fake.on.find((x) => Number(x.price) === first && !x.reduceOnly);
+          if (o) fake.fill(o);
+        }
+        return null;
+      };
+      await pass(4);
+      fake.fail = null;
+      await pass(3);
+      expect(fake.positions.filter((p) => Number(p.quantity) > 0)).toHaveLength(1);
+      expect(fake.on.filter((o) => o.type === "stop_market")).toHaveLength(1);
+      expect(resting()).toEqual([]);
+      expect((await doc()).trades.filter((t) => t.state !== "done")).toMatchObject([{ state: "open" }]);
+    });
+    it("do not go out again once a day has passed since they were seen", async () => {
+      await boxes(6985);
+      await pass(17);
+      expect(resting()).toEqual([6985]);
+      price = 7065;
+      await pass(4);
+      at += 24 * 3600_000;
+      price = 7000;
+      await pass(3);
+      expect(resting()).toEqual([]);
+    });
+  });
   it("takes what the coaches already have on or waiting, when price is near, and gives it back when price leaves", async () => {
     await begin();
     const days = (n: number) => iso(now() - n * 86_400_000);
@@ -1979,6 +2434,29 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await tick();
     expect((await doc()).trades[0]).toMatchObject({ id: "far", state: "resting" });
     expect(fake.on.filter((o) => o.base === "ABC" && o.type === "limit")).toHaveLength(1);
+  });
+  it("does not take a list of calls that came back empty for every coach being out", async () => {
+    await begin();
+    await put(fresh({ id: "st", entry: 100, stop: 95 }));
+    await tick();
+    expect(fake.on.filter((o) => o.type === "limit")).toHaveLength(1);
+    // The connections drop as the calls are asked for: no rows, and no error.
+    const real = store.list;
+    let lost = 0;
+    store.list = async (collection, since) => (collection === "trades" ? (lost++, []) : real.call(store, collection, since));
+    try {
+      for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + i * 20_000).catch((err) => expect(String(err)).toContain("trades could not be read"));
+    } finally {
+      store.list = real;
+    }
+    expect(lost).toBe(3);
+    for (let i = 3; i < 6; i++) await m.proprLiveTick(now() + i * 20_000);
+    expect(fake.on.filter((o) => o.type === "limit")).toHaveLength(1);
+    expect((await doc()).trades).toMatchObject([{ id: "st", state: "resting" }]);
+    // The last call really deleted: its order is taken back.
+    await store.remove("trades", "st");
+    for (let i = 6; i < 9; i++) await m.proprLiveTick(now() + i * 20_000);
+    expect(fake.on).toEqual([]);
   });
   it("shows what is on the account while switched off, its own trades or not", async () => {
     await begin();

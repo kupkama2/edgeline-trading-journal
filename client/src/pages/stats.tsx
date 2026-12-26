@@ -1,3 +1,4 @@
+import { useLayout } from "@/lib/layout";
 /**
  * Everything the log adds up to, on one tab.
  *
@@ -45,6 +46,7 @@ const HALVES = [
 type Half = (typeof HALVES)[number]["id"];
 
 export default function Stats() {
+  const focus = useLayout().version === "v5";
   // The two old addresses still name a half, and following one has to switch
   // to it even when this page is already mounted — otherwise a bookmark to
   // /analysis silently shows whichever half was last looked at.
@@ -87,10 +89,10 @@ export default function Stats() {
         <div>
           <h1 className="text-xl font-bold tracking-tight">Stats</h1>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            {n} closed {n === 1 ? "trade" : "trades"} —{" "}
-            {half === "edge"
-              ? "what the record is worth, and where it comes from."
-              : "what your management and your habits are doing to it."}
+            {n} closed {n === 1 ? "trade" : "trades"}
+            {!focus && (half === "edge"
+              ? " — what the record is worth, and where it comes from."
+              : " — what your management and your habits are doing to it.")}
           </p>
         </div>
         {/* One switch for the whole page. R and dollars are not two

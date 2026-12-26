@@ -85,8 +85,8 @@ export interface CoachLevels {
 /** The price in steps of a fifth of a percent: the fading follows the price without redrawing on every tick. */
 const coarse = (last: number | null): number | null => (last != null && last > 0 ? Math.exp(Math.round(Math.log(last) * 500) / 500) : null);
 
-export function useCoachLevels(symbol: string | null, last: number | null, feed: "binance" | "hyperliquid" | "sheet" = "binance", solo: string | null = null): CoachLevels {
-  const sheet = useQuery<CallSheetData>({ queryKey: ["/api/call-sheet"], staleTime: 60_000 });
+export function useCoachLevels(symbol: string | null, last: number | null, feed: "binance" | "hyperliquid" | "sheet" = "binance", solo: string | null = null, post?: CallCtx): CoachLevels {
+  const sheet = useQuery<CallSheetData>({ queryKey: ["/api/call-sheet"], enabled: !post, staleTime: 60_000 });
   const [off, setOff] = useState<Set<string>>(readOff);
   const toggle = useCallback((id: string) => {
     setOff((prev) => {
@@ -114,6 +114,7 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
     }
   }, []);
   const ctx = useMemo<CallCtx | null>(() => {
+    if (post) return post;
     const d = sheet.data;
     if (!d?.calls?.length) return null;
     const meta = d.meta ?? {};
@@ -127,7 +128,7 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
       untracked: { trades: new Set<string>(meta.untracked?.trades ?? []), coaches: new Set<string>(meta.untracked?.coaches ?? []) },
       now: Date.now(),
     };
-  }, [sheet.data]);
+  }, [sheet.data, post]);
   const groupOrder = useMemo<string[]>(() => {
     const v = (sheet.data?.meta as { coachPrefs?: { groupOrder?: unknown } } | undefined)?.coachPrefs?.groupOrder;
     return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];

@@ -1,3 +1,4 @@
+import { useLayout } from "@/lib/layout";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { ConfirmButton } from "@/components/confirm-button";
 import { OrderStoryList } from "@/components/order-story";
@@ -589,7 +590,7 @@ export default function TradeView({ under = "/" }: { under?: string }) {
           /* Narrower while a form is open: four columns of prices at the
              reading width made every box twice the width of its number. */
           /* On a phone, the whole screen: a card a few pixels short of it only showed the page underneath at its edges. */
-          className={`max-h-[90vh] overflow-y-auto ${isNew || editing ? "max-w-3xl" : "max-w-4xl"} ${editing ? "pb-0" : ""} ${PHONE_SHEET}`}
+          className={`max-h-[90vh] overflow-y-auto ${isNew || editing ? "max-w-3xl" : "max-w-5xl"} ${editing ? "pb-0" : ""} ${PHONE_SHEET}`}
           onInteractOutside={(e) => innerOpen && e.preventDefault()}
           /* Always declined here; the listener below owns Escape. Sharing the
              key with the primitive lost a race: closing a stacked dialog
@@ -737,6 +738,7 @@ export function TradeBody({
    */
   onDismiss?: () => void;
 }) {
+  const chartFirst = useLayout().version === "v5";
   const { toast } = useToast();
   const deleteFill = useDeleteFill();
   const deleteTrade = useDeleteTrade();
@@ -923,6 +925,45 @@ export function TradeBody({
       ? Math.abs(trade.initialTarget - trade.entryPrice) /
         Math.abs(trade.entryPrice - trade.initialStop)
       : null;
+
+  const chart = (
+    <>
+      <PairPicker trade={trade} />
+
+      <Suspense fallback={null}>
+        <TradeChart
+          trade={trade}
+          draft={preview}
+          /*
+           * Drag a level, and it is written when you let go.
+           *
+           * Only on release: every figure on this page is derived from these
+           * four numbers, and writing on each pixel of the drag would be a
+           * hundred saves for one decision. The line follows the pointer
+           * regardless — the chart moves it locally — so the gesture looks
+           * live while only its outcome is recorded.
+           */
+          onLevel={(field, price, done) => {
+            // A closed trade is a record: its lines are corrected in the
+            // editor, never by a drag here (chart-levels.ts).
+            if (!done || trade.status === "closed") return;
+            updateTrade
+              .mutateAsync({ id: trade.id, trade: { [field]: price } as any })
+              .catch((err: any) =>
+                /* Said out loud, for the same reason an inline edit says it:
+                   the line springs back on the next read and a silent snap is
+                   indistinguishable from the drag never having worked. */
+                toast({
+                  title: "That didn't save",
+                  description: String(err?.message ?? err).slice(0, 160),
+                  variant: "destructive",
+                }),
+              );
+          }}
+        />
+      </Suspense>
+    </>
+  );
 
   return (
     <div className="space-y-4" data-testid={`page-trade-${trade.id}`}>
@@ -1222,6 +1263,7 @@ export function TradeBody({
         </div>
       </div>
 
+      {chartFirst && chart}
       {/* ------------------------------ result ------------------------------ */}
       <Card className="border-card-border bg-card p-4">
         {/*
@@ -1314,6 +1356,80 @@ export function TradeBody({
           </div>
         </div>
 
+        {!trade.scalp && (
+          <section aria-label="Trade levels" className="mb-4 border-b border-border/60 pb-3">
+            <div className="trade-levels grid grid-cols-2 gap-3 text-sm sm:grid-cols-4" data-testid="journal-levels">
+              <Fig
+                label="Entry"
+                icon="entry"
+                value={num(trade.entryPrice)}
+                testId="view-entry"
+                edit={editable("entryPrice", trade.entryPrice, true)}
+                onPreview={previewing("entryPrice")}
+              />
+              <Fig
+                label="Initial stop"
+                icon="stop"
+                value={<span className="text-loss">{num(trade.initialStop)}</span>}
+                testId="view-stop"
+                edit={editable("initialStop", trade.initialStop, true)}
+                onPreview={previewing("initialStop")}
+              />
+              <Fig
+                label={tps.length > 1 ? "Targets" : "Target"}
+                icon="target"
+                value={
+                  <span className="text-gain" data-testid="view-targets">
+                    {tps.map((x) => num(x)).join(" → ") || "—"}
+                    {trade.targetSource === "default" && (
+                      <span
+                        className="ml-1 text-[11px] text-muted-foreground"
+                        title="No target was set, so it is 1R. It follows the stop until you type one."
+                      >
+                        1R default
+                      </span>
+                    )}
+                  </span>
+                }
+                /* Only when there is one. With several the figure is a JOINED
+                   list, and a box that shows "120 → 140" but writes a single
+                   price would silently drop the rest of the plan. Those go
+                   through the editor, which has a field per target. */
+                edit={tps.length > 1 ? undefined : editable("initialTarget", trade.initialTarget)}
+                onPreview={tps.length > 1 ? undefined : previewing("initialTarget")}
+              />
+              {trade.exitPrice != null ? (
+                <Fig
+                  label="Exit"
+                  icon="exit"
+                  value={<span className="text-sky-400">{num(trade.exitPrice)}</span>}
+                  testId="view-exit"
+                  edit={editable("exitPrice", trade.exitPrice)}
+                  onPreview={previewing("exitPrice")}
+                />
+              ) : (
+                <Fig
+                  label="Size"
+                  value={sizeText}
+                  hint={sizeHint}
+                  testId="view-size"
+                  edit={editable("size", trade.size, true)}
+                />
+              )}
+            </div>
+
+            <LevelLadder
+              bare
+              className="mt-3"
+              direction={trade.direction}
+              entry={trade.entryPrice}
+              stop={trade.initialStop}
+              target={trade.initialTarget}
+              extraTps={tps.slice(1)}
+              exit={trade.exitPrice}
+            />
+          </section>
+        )}
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
           {trade.scalp ? (
             /* A scalp's figures are the two it actually has. The price-based
@@ -1567,40 +1683,7 @@ export function TradeBody({
 
       {/* Above the chart, because it is the reason there is no chart. A trade
           nothing can be read for says so once, here, with the fix attached. */}
-      <PairPicker trade={trade} />
-
-      <Suspense fallback={null}>
-        <TradeChart
-          trade={trade}
-          draft={preview}
-          /*
-           * Drag a level, and it is written when you let go.
-           *
-           * Only on release: every figure on this page is derived from these
-           * four numbers, and writing on each pixel of the drag would be a
-           * hundred saves for one decision. The line follows the pointer
-           * regardless — the chart moves it locally — so the gesture looks
-           * live while only its outcome is recorded.
-           */
-          onLevel={(field, price, done) => {
-            // A closed trade is a record: its lines are corrected in the
-            // editor, never by a drag here (chart-levels.ts).
-            if (!done || trade.status === "closed") return;
-            updateTrade
-              .mutateAsync({ id: trade.id, trade: { [field]: price } as any })
-              .catch((err: any) =>
-                /* Said out loud, for the same reason an inline edit says it:
-                   the line springs back on the next read and a silent snap is
-                   indistinguishable from the drag never having worked. */
-                toast({
-                  title: "That didn't save",
-                  description: String(err?.message ?? err).slice(0, 160),
-                  variant: "destructive",
-                }),
-              );
-          }}
-        />
-      </Suspense>
+      {!chartFirst && chart}
 
       {/* The question a finished trade is most often missing, asked where its
           answer is on screen. Gone once answered. */}
@@ -1634,7 +1717,7 @@ export function TradeBody({
       >
         <Card className="border-card-border bg-card p-4">
           <h2 className="mb-3 text-sm font-semibold tracking-tight">
-            {trade.scalp ? "The result" : "The plan"}
+            {trade.scalp ? "The result" : "Trade details"}
           </h2>
 
           {/* A scalp was recorded as a result, so there are no levels to draw
@@ -1653,93 +1736,12 @@ export function TradeBody({
           <>
 
           {/*
-            The four decisions, in the vocabulary the editor already speaks.
-            Entry, stop, target and exit carry an icon and a colour everywhere
-            else in the app; the view was the one place they were four
-            identical grey labels, so the same trade looked like two different
-            things depending on which window you were in.
-          */}
-          <div className="grid grid-cols-2 gap-3 font-mono text-sm sm:grid-cols-4">
-            <Fig
-              label="Entry"
-              icon="entry"
-              value={num(trade.entryPrice)}
-              testId="view-entry"
-              edit={editable("entryPrice", trade.entryPrice, true)}
-              onPreview={previewing("entryPrice")}
-            />
-            <Fig
-              label="Stop"
-              icon="stop"
-              value={<span className="text-loss">{num(trade.initialStop)}</span>}
-              testId="view-stop"
-              edit={editable("initialStop", trade.initialStop, true)}
-              onPreview={previewing("initialStop")}
-            />
-            <Fig
-              label={tps.length > 1 ? "Targets" : "Target"}
-              icon="target"
-              value={
-                <span className="text-gain" data-testid="view-targets">
-                  {tps.map((x) => num(x)).join(" → ") || "—"}
-                  {trade.targetSource === "default" && (
-                    <span
-                      className="ml-1 text-[11px] text-muted-foreground"
-                      title="No target was set, so it is 1R. It follows the stop until you type one."
-                    >
-                      1R default
-                    </span>
-                  )}
-                </span>
-              }
-              /* Only when there is one. With several the figure is a JOINED
-                 list, and a box that shows "120 → 140" but writes a single
-                 price would silently drop the rest of the plan. Those go
-                 through the editor, which has a field per target. */
-              edit={tps.length > 1 ? undefined : editable("initialTarget", trade.initialTarget)}
-              onPreview={tps.length > 1 ? undefined : previewing("initialTarget")}
-            />
-            {trade.exitPrice != null ? (
-              <Fig
-                label="Exit"
-                icon="exit"
-                value={<span className="text-sky-400">{num(trade.exitPrice)}</span>}
-                testId="view-exit"
-                edit={editable("exitPrice", trade.exitPrice)}
-                onPreview={previewing("exitPrice")}
-              />
-            ) : (
-              <Fig
-                label="Size"
-                value={sizeText}
-                hint={sizeHint}
-                testId="view-size"
-                edit={editable("size", trade.size, true)}
-              />
-            )}
-          </div>
-
-          {/* The same ladder the editor draws. It is the one thing that makes
-              four prices read as a trade rather than as four prices, and the
-              view was going without it. */}
-          <LevelLadder
-            bare
-            className="mt-3"
-            direction={trade.direction}
-            entry={trade.entryPrice}
-            stop={trade.initialStop}
-            target={trade.initialTarget}
-            extraTps={tps.slice(1)}
-            exit={trade.exitPrice}
-          />
-
-          {/*
             What price DID, in the same prices as what you decided.
 
             The strip at the top gives these in R, which is the right unit for
             comparing trades and the wrong one for reading a chart: "+2.00R"
-            does not tell you where to look. The four decisions are prices, so
-            the four facts are shown as prices beside them — and they are the
+            does not tell you where to look. The plan above is in prices, so
+            the four facts are shown as prices here — and they are the
             numbers most often typed in by hand, so they are editable in place
             like the rest.
           */}

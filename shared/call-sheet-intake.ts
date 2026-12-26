@@ -21,6 +21,7 @@ export const intakePostSchema = z.object({
   channelId: z.string().min(1).max(64),
   messageId: z.string().min(1).max(128),
   author: z.string().max(200).default(""),
+  editedAt: z.string().refine(s => Number.isFinite(Date.parse(s))).optional(),
   postedAt: z.string().refine((s) => Number.isFinite(Date.parse(s)), "postedAt must be a date"),
   text: z.string().max(40_000).default(""),
   links: z.array(z.string().max(2_000)).max(50).default([]),
@@ -46,10 +47,14 @@ export type PostStatus = "new" | "parsed" | "noise" | "failed" | "unassigned";
 export interface StoredPost extends IntakePost {
   status: PostStatus;
   receivedAt: string;
+  attribution?: string;
+  reading?: Pick<ParsedPost, "items" | "trades" | "headline">;
   coach?: string | null;
   parsedAt?: string;
   model?: string;
   error?: string;
+  /** When he last changed the words after they were first read. */
+  reworded?: string;
   /** Reads tried, whether a failure will fail the same way again, and when to try next. */
   tries?: number;
   permanent?: boolean;
@@ -275,6 +280,18 @@ export interface OpenTrade {
   /** The post that made it, and the last one that changed it. */
   postId?: string;
   lastPostId?: string;
+  sourcePosts?: string[];
+  stop?: number;
+  target?: number;
+  /** Closed already: only for the trades this post spoke of before. */
+  over?: boolean;
+  /** A post written after this one has spoken of it since. */
+  later?: boolean;
+  /** Whether one of those gave it a stop, a target. */
+  stopSince?: boolean;
+  targetSince?: boolean;
+  /** Made by a post written after this one. */
+  newer?: boolean;
 }
 const CLOSED = new Set(["win", "loss", "be", "closed"]);
 const levelKey = (l: { kind?: string; price?: unknown; priceHigh?: unknown }) => `${l.kind ?? "pivot"}|${Number(l.price)}|${l.priceHigh == null ? "" : Number(l.priceHigh)}`;
@@ -297,7 +314,57 @@ const middleOf = ([lo, hi]: [number, number]): number => Number(((lo + hi) / 2).
  * a document of its own, named after the post so a re-read overwrites rather
  * than duplicates. A video is the video's own document.
  */
-export function writesFor(parsed: ParsedPost, post: IntakePost, coach: string, existingCall: ExistingCall | null, openTrades: OpenTrade[] = []): CallWrite[] {
+/** Two entries this close, as a part of the price, are of one trade. */
+const NEAR = 0.05;
+const entryOf = (t: ParsedPost["trades"][number]): { entry?: number; entryZone?: [number, number] } => {
+  const from = t.entry ?? t.entryHigh;
+  const range = entryZoneOf(from, t.entryHigh);
+  return range ? { entry: middleOf(range), entryZone: range } : from != null ? { entry: from } : {};
+};
+
+/** What no later post gave a trade, from a post older than the last word on it. What a later post said stands, also when it said the trade goes on or is over. */
+function filling(t: ParsedPost["trades"][number], o: OpenTrade, me: string): CallWrite[] {
+  const data = { ...(o.entry == null ? entryOf(t) : {}), ...((o.stop == null || !o.stopSince) && t.stop != null && t.stop !== o.stop ? { stop: t.stop, ...(o.stop == null && t.invalidation ? { invalidation: t.invalidation } : {}) } : {}), ...((o.target == null || !o.targetSince) && t.target != null && t.target !== o.target ? { target: t.target } : {}) };
+  if (o.over || !Object.keys(data).length) return [];
+  // Kept among its posts, for an older one read after this to know who gave the level. The last word stays the newer post's.
+  const from = o.postId === me ? {} : { sourcePosts: [...new Set([...(o.sourcePosts ?? []), me])].slice(-12) };
+  return [{ op: "update", collection: "trades", id: o.id, data: { ...data, ...from } }];
+}
+
+/**
+ * A post read again after later ones changed the trades it spoke of: which of those each trade in it is, by market
+ * and side, then by entry, then by its place in the post. Null when nothing has moved on, and it is read as any other.
+ */
+function placed(parsed: ParsedPost, told: OpenTrade[], stem: string): Map<number, OpenTrade> | null {
+  if (!told.some((o) => o.later)) return null;
+  const pairs = parsed.trades.flatMap((t, i) => {
+    const { entry } = entryOf(t);
+    const exit = CLOSED.has(t.status);
+    return told.flatMap((o) => {
+      if (o.instrument !== t.instrument.toUpperCase() || o.side !== t.side) return [];
+      const off = entry == null || o.entry == null ? null : Math.abs(entry - o.entry) / o.entry;
+      // A plan at another price is a plan of its own; a trade he is in or out of is one already known.
+      if (t.status === "planned" && off != null && off > NEAR) return [];
+      // The same price first, then no price named, then another. An exit, or a trade he is in, is of a waiting plan only when no
+      // trade he was in is left; an exit is of one a newer post closed at another price last.
+      const price = (off == null ? 1 : off <= NEAR ? 0 : 2) + (exit && o.planned ? 3 : 0) + (exit && o.over && o.later && off != null && off > NEAR ? 4 : 0) + (t.status === "open" && o.planned && (off == null || off > NEAR) ? 3 : 0);
+      // An exit this post told before is that one, else it is of a trade still running.
+      const ended = !exit || (o.over && !o.later) ? 0 : o.over ? 2 : 1;
+      return [{ i, o, by: [price, off ?? 0, ended, o.id === `${stem}${i + 1}` ? 0 : 1, o.over ? 1 : 0] }];
+    });
+  });
+  const out = new Map<number, OpenTrade>();
+  const used = new Set<string>();
+  for (const { i, o } of pairs.sort((a, b) => a.by.map((x, n) => x - b.by[n]).find((d) => d !== 0) ?? 0)) {
+    if (out.has(i) || used.has(o.id)) continue;
+    out.set(i, o);
+    used.add(o.id);
+  }
+  return out;
+}
+
+/** `told`: every trade this post spoke of when it was read before, closed ones too. */
+export function writesFor(parsed: ParsedPost, post: IntakePost, coach: string, existingCall: ExistingCall | null, openTrades: OpenTrade[] = [], told: OpenTrade[] = []): CallWrite[] {
   const day = new Date(Date.parse(post.postedAt)).toISOString().slice(0, 10);
   const link = post.links[0];
   const out: CallWrite[] = [];
@@ -323,33 +390,70 @@ export function writesFor(parsed: ParsedPost, post: IntakePost, coach: string, e
       data: { date: day, source: coach, at: post.postedAt, format: post.source === "youtube" ? "video" : "text", ...(parsed.headline && !existingCall?.headline ? { headline: parsed.headline } : {}), ...(link && !existingCall?.link ? { link } : {}), items: [...keep, ...fresh] },
     });
   }
+  const me = postDocId(post);
   const used = new Set<string>();
+  const stem = `${day}-${slug(coach)}-${slug(post.messageId)}-`;
+  const places = placed(parsed, told, stem);
+  const paired = new Set([...(places?.values() ?? [])].map((o) => o.id));
+  const taken = new Set(told.map((o) => o.id));
   parsed.trades.forEach((t, i) => {
+    const known = places?.get(i);
+    const closed = CLOSED.has(t.status);
+    // An exit read late still ends the trade: staying in one he left costs more than leaving one early.
+    if (known?.later && (!closed || known.over)) {
+      out.push(...filling(t, known, me));
+      return;
+    }
     const instrument = t.instrument.toUpperCase();
-    const from = t.entry ?? t.entryHigh;
-    const range = entryZoneOf(from, t.entryHigh);
-    const entry = range ? { entry: middleOf(range), entryZone: range } : from != null ? { entry: from } : {};
+    const entry = entryOf(t);
+    const range = entry.entryZone;
     const rest = { ...(t.stop != null ? { stop: t.stop } : {}), ...(t.target != null ? { target: t.target } : {}), ...(t.r != null ? { r: t.r } : {}) };
     const ends = t.invalidation ? { invalidation: t.invalidation } : {};
-    const me = postDocId(post);
-    const closed = CLOSED.has(t.status);
-    const same = openTrades.filter((o) => o.instrument === instrument && o.side === t.side && !used.has(o.id));
+    const here = openTrades.filter((o) => o.instrument === instrument && o.side === t.side && !used.has(o.id) && !(places && o.later && taken.has(o.id) && o.id !== known?.id));
+    const same = here.filter((o) => !o.newer);
     // An exit is of a trade he is in before one still waiting.
-    const match = (closed ? same.find((o) => !o.planned) : undefined) ?? same[0];
+    const match = same.find((o) => o.id === known?.id) ?? (closed ? same.find((o) => !o.planned) : undefined) ?? same[0];
+    // A newer message is already in the same trade: this one, read late, tells how it began.
+    const begun = !match && t.status === "open" ? here.find((o) => o.newer && (o.entry == null || entry.entry == null ? !o.planned : Math.abs(entry.entry - o.entry) <= o.entry * NEAR)) : undefined;
+    if (begun) {
+      used.add(begun.id);
+      const [more] = filling(t, begun, me);
+      if (more || begun.planned) out.push({ op: "update", collection: "trades", id: begun.id, data: { ...more?.data, ...(begun.planned ? { status: t.status } : {}) } });
+      return;
+    }
     if (match && (closed || t.status === "open")) {
       used.add(match.id);
+      if (match.later && !closed) {
+        out.push(...filling(t, match, me));
+        return;
+      }
       // The same post read again (its picture came later) may correct itself, unless another has spoken since.
       const again = match.postId === me && (!match.lastPostId || match.lastPostId === me);
       // Else a range told again is where he meant to enter: it does not move the entry of a trade he is in or out of.
       const keep = !again && range && match.entry != null && (closed || !match.planned);
       // Nor does a later post change how a running trade's stop works: it could rest wider than the trade was sized for.
-      out.push({ op: "update", collection: "trades", id: match.id, data: { status: t.status, ...(keep ? {} : entry), ...rest, ...(again ? ends : {}), ...(closed ? { closedAt: post.postedAt } : {}), ...(t.note ? { note: t.note } : {}), ...(t.headline ? { headline: t.headline } : {}), lastPostId: me } });
+      const sourcePosts = [...new Set([...(match.sourcePosts ?? []), match.lastPostId, me].filter((x): x is string => !!x && x !== match.postId))].slice(-12);
+      out.push({ op: "update", collection: "trades", id: match.id, data: { ...(sourcePosts.length > 1 ? { sourcePosts } : {}), status: t.status, ...(keep ? {} : entry), ...rest, ...(again ? ends : {}), ...(closed ? { closedAt: post.postedAt } : {}), ...(t.note ? { note: t.note } : {}), ...(t.headline ? { headline: t.headline } : {}), lastPostId: me } });
       return;
     }
+    // One of its trades no newer message spoke of is corrected where it stands.
+    const own = places && !known ? told.find((o) => !o.later && !o.over && o.postId === me && o.instrument === instrument && !paired.has(o.id)) : undefined;
+    if (own) paired.add(own.id);
+    // A second reading that sees the trade itself otherwise (side, entry) comes too late to change it, and is no second trade.
+    const gone = !closed && places && !known && !own ? told.find((o) => o.later && o.postId === me && o.instrument === instrument && !paired.has(o.id)) : undefined;
+    if (gone) {
+      paired.add(gone.id);
+      return;
+    }
+    // Its usual place, unless another of this post's trades stands there and has moved on.
+    const stands = own ?? (known?.postId === me ? known : undefined);
+    let id = stands ? stands.id : `${stem}${i + 1}`;
+    if (places) for (let n = 1; id !== stands?.id && taken.has(id); n++) id = `${stem}${n}`;
+    taken.add(id);
     out.push({
       op: "set",
       collection: "trades",
-      id: `${day}-${slug(coach)}-${slug(post.messageId)}-${i + 1}`,
+      id,
       data: { source: coach, instrument, side: t.side, status: t.status, ...entry, ...rest, ...ends, date: day, openedAt: post.postedAt, note: t.note, ...(t.headline ? { headline: t.headline } : {}), postId: me },
     });
   });

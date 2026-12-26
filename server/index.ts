@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { requestLog } from "./request-log";
 import compression from "compression";
 import express, { Response, NextFunction } from 'express';
 import type { Request } from 'express';
@@ -57,22 +58,7 @@ export function log(message: string, source = "express") {
   console.log(`${formattedTime} [${source}] ${message}`);
 }
 
-/*
- * One line per API request: method, path, status, time. The response body
- * used to be appended in full — every trade, note and member email on each
- * refetch, and image payloads megabytes at a time — which cost a second
- * serialisation per request and kept the journal's contents in the host's
- * logs, where nobody had agreed to keep them.
- */
-app.use((req, res, next) => {
-  const start = Date.now();
-  const path = req.path;
-  res.on("finish", () => {
-    if (path.startsWith("/api")) log(`${req.method} ${path} ${res.statusCode} in ${Date.now() - start}ms`);
-  });
-  next();
-});
-
+app.use(requestLog(log));
 
 (async () => {
   // The one-time move to another database: nothing else starts while it runs (server/db-copy.ts).

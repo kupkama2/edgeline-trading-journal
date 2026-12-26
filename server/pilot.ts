@@ -10,7 +10,7 @@ import type { Express, Request, Response } from "express";
 import { callSheetStore } from "./storage";
 import { hyperliquidCoin, keptCandles, refreshSymbol } from "./call-sheet-prices";
 import { fetchHlFunding } from "./hyperliquid";
-import { PILOT_START, PILOT_VERSION, finish, newPosition, pilotTakes, stepPilot, wasFilled, withPosition, type PilotBar, type PilotDoc, type PilotFunding } from "@shared/pilot";
+import { PILOT_START, PILOT_VERSION, coachRisk, finish, newPosition, pilotTakes, stepPilot, tierRisk, wasFilled, withPosition, type PilotBar, type PilotDoc, type PilotFunding } from "@shared/pilot";
 import { LEVEL_HOLD_S, LEVEL_LIFE_S, levelPosId, runLevel, sameOrder, type PilotLevel } from "@shared/pilot-levels";
 import { levelSort } from "@shared/call-sheet-desk";
 import type { CallDoc, CoachTrade } from "@shared/call-sheet-view";
@@ -132,6 +132,8 @@ async function begunAgain(old: PilotDoc, trades: CoachTrade[], now: number): Pro
 export async function runPilot(now = Date.now()): Promise<{ moved: number; failed: string[] }> {
   let doc: PilotDoc = (await readPilot()) ?? { v: PILOT_VERSION, start: PILOT_START, from: Math.floor(now / 1000), positions: [] };
   const trades = (await callSheetStore.list("trades")).map((d) => ({ ...(parse<CoachTrade>(d.body) ?? ({} as CoachTrade)), id: d.id }));
+  // What the owner has each coach's trades risk. A trade that is on keeps the size it was filled at.
+  const sizes = parse<Record<string, unknown>>((await callSheetStore.get("meta", "pilotRisk"))?.body);
   const again = (doc.v ?? 1) < PILOT_VERSION;
   if (again) doc = await begunAgain(doc, trades, now);
   const first = !doc.updatedAt;
@@ -158,10 +160,10 @@ export async function runPilot(now = Date.now()): Promise<{ moved: number; faile
     if (pos ? pos.state === "done" : !pilotTakes(t, doc.from, now)) continue;
     const m = await prices(t.instrument, true);
     if (!m.funding) continue;
-    const next = stepPilot(pos, t, m.bars, doc.from, now, m.src, m.funding);
+    const next = stepPilot(pos, t, m.bars, doc.from, now, m.src, m.funding, coachRisk(sizes, String(t.source ?? "")));
     if (!next) continue;
     // Saved when something a reader would see changed; the bars read so far ride along with it.
-    const same = pos && pos.state === next.state && pos.stop === next.stop && pos.left === next.left && pos.target === next.target && pos.want === next.want && pos.via === next.via && pos.funding === next.funding;
+    const same = pos && pos.state === next.state && pos.stop === next.stop && pos.left === next.left && pos.target === next.target && pos.want === next.want && pos.via === next.via && (wasFilled(next) || pos.risk === next.risk) && pos.funding === next.funding;
     if (!same) moved++;
     doc = withPosition(doc, next);
   }
@@ -178,9 +180,9 @@ export async function runPilot(now = Date.now()): Promise<{ moved: number; faile
       read[id] = doc.levels?.[id] ?? pos?.seenAt ?? (again ? Math.max(l.at + READ_LATE_S, doc.from) : Math.max(l.at, Math.floor(now / 1000)));
       if (pos ? pos.state === "done" : !again && l.at < recent) continue;
       const m = await prices(l.instrument, false);
-      const next = runLevel(s, l, m.bars, read[id], now);
+      const next = runLevel(s, l, m.bars, read[id], now, pos && wasFilled(pos) ? pos.risk : tierRisk(2, coachRisk(sizes, l.source)));
       if (!next || (!pos && sameOrder(next, doc.positions))) continue;
-      const same = pos && pos.state === next.state && pos.stop === next.stop;
+      const same = pos && pos.state === next.state && pos.stop === next.stop && (wasFilled(next) || pos.risk === next.risk);
       if (!same) moved++;
       doc = withPosition(doc, next);
     }

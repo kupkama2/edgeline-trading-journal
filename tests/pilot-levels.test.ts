@@ -52,6 +52,14 @@ describe("confirm: the pullback after the candle", () => {
     expect(p.exit).toBe(102.75);
     expect(p.r).toBeGreaterThan(0);
   });
+  it("risks what its coach's trades are given, and works out the same trade again from the size it has", () => {
+    const bars = [...turn, bar(3, 103.5, 104, 101, 103), bar(4, 103, 106, 103, 105.5)];
+    const usual = runLevel("confirm", level(), bars, T0, NOW)!;
+    const p = runLevel("confirm", level(), bars, T0, NOW, 250)!;
+    expect(p.risk).toBeCloseTo(250);
+    expect(p.qty).toBeCloseTo(usual.qty * 5);
+    expect(runLevel("confirm", level(), bars, T0, NOW, p.risk)!.qty).toBeCloseTo(p.qty, 9);
+  });
   it("gives the same answer however often it is read", () => {
     const bars = [...turn, bar(3, 103.5, 104, 101, 103), bar(4, 103, 106, 103, 105.5)];
     expect(runLevel("confirm", level(), bars, T0, NOW)).toEqual(runLevel("confirm", level(), bars, T0, NOW));
