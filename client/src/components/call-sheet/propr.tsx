@@ -1,3 +1,4 @@
+import { useLayout } from "@/lib/layout";
 /**
  * The Propr account. Without a key on the server: what it would have sent, one line a call. With one: where the
  * account stands against its limits, its trades with the chart of each, Test, Start and Stop.
@@ -236,6 +237,8 @@ export const TradeRow = memo(function TradeRow({ t, pos, paper, scale, sheet, go
   // A row left as it was would keep its amounts on show when they are to be hidden.
   usePublicMode();
   const [shown, setShown] = useState(false);
+  const focus = useLayout().version === "v5";
+  const [managing, setManaging] = useState(false);
   const pnl = t.state === "open" ? pos?.pnl ?? null : t.filledAt ? t.pnl ?? 0 : null;
   const gap = t.gap ?? 0;
   const qc = useQueryClient();
@@ -306,32 +309,33 @@ export const TradeRow = memo(function TradeRow({ t, pos, paper, scale, sheet, go
   const call = t.id.startsWith("lv:") ? undefined : sheet.ctx.trades.find((x) => x.id === t.id);
   const conf = call ? callConfidence(call) : t.conf;
   const from = (t.filledAt ?? t.at) / 1000;
+  const requested = t.plan.entry - gap;
   const fillLine = t.fill != null && (
-            <span className="mr-auto tabular-nums" title="Where it was filled, against the entry asked for (in this market's prices) and the paper pilot's" data-testid={`propr-fill-${t.id}`}>
-              Fill {t.fill} · {hand ? "asked" : "coach"} {Number((t.plan.entry - gap).toPrecision(6))} · <b className={tone(-(fillCost(t) ?? 0))}>{rText(-(fillCost(t) ?? 0))}</b>
-              {paper ? ` · paper ${Number((paper.entry - gap).toPrecision(6))}${paper.r != null ? ` (${rText(paper.r)})` : ""}` : ""}
-            </span>
+    <span className="mr-auto tabular-nums" title="Where it was filled, against the entry asked for (in this market's prices) and the paper pilot's" data-testid={`propr-fill-${t.id}`}>
+      Fill {t.fill}
+      {(!focus || t.fill !== requested) && <> · {hand ? "asked" : "coach"} {Number(requested.toPrecision(6))} · <b className={tone(-(fillCost(t) ?? 0))}>{rText(-(fillCost(t) ?? 0))}</b></>}
+      {paper && (!focus || paper.entry !== t.plan.entry || paper.r != null) ? ` · paper ${Number((paper.entry - gap).toPrecision(6))}${paper.r != null ? ` (${rText(paper.r)})` : ""}` : ""}
+    </span>
   );
-  return (
-    <div className="border-b border-border/50">
-      <button type="button" onClick={() => setShown((x) => !x)} aria-expanded={shown} className="flex w-full items-center gap-1.5 px-1 py-2 text-left text-xs sm:gap-3 sm:text-sm tabular-nums hover:bg-secondary/50" data-testid={`propr-row-${t.id}`}>
-        <span className="h-4 w-0.5 shrink-0 rounded" style={{ background: coachColor(sheet.ctx, t.source) }} />
-        <span className="w-28 truncate text-muted-foreground max-sm:hidden">{hand ? "You" : coachName(sheet.ctx, t.source)}</span>
-        <b className="w-24 truncate"><SymbolIcon symbol={t.instrument} size={14} />{t.instrument}</b>
-        <span className="w-12"><SideWord side={t.ticket.side} /></span>
-        <ConfMark c={conf} className="w-16 max-sm:hidden" />
-        <span className="w-16 text-right text-muted-foreground sm:w-24" title={t.state === "done" ? "What it risked" : "At risk to the stop in force, fees included"} data-testid={`propr-risk-${t.id}`}>
-          {fmtFees(t.state === "open" ? stopRisk(t, pos?.qty) : t.ticket.risk)}
-        </span>
-        <b className={`w-24 text-right ${tone(pnl)}`}>{pnl == null ? "–" : fmtMoney(pnl)}</b>
-        <span className={`w-16 text-right ${tone(pnl)}`}>{pnl != null && t.ticket.risk > 0 ? rText(pnl / t.ticket.risk) : ""}</span>
-        <span className="ml-auto text-[11px] text-muted-foreground max-sm:hidden">{fmtCallTime((t.closedAt ?? t.filledAt ?? t.at) / 1000)}</span>
-      </button>
-      {shown && t.state === "done" && fillLine && <p className="flex px-1 pt-2 text-xs text-muted-foreground">{fillLine}</p>}
-      {shown && t.state !== "done" && (
-        <p className="flex flex-wrap items-center justify-end gap-2 px-1 pt-2 text-xs text-muted-foreground">
+  const controls = shown && (
+    <>
+      {focus && t.state !== "done" && (
+        <div className="flex flex-wrap items-center gap-2 bg-secondary/30 px-2 py-2 text-xs">
+          <span className="mr-auto flex flex-wrap items-center gap-2 text-muted-foreground">
+            {fillLine}
+            {t.quit ? "Closing…" : !managing && cutWaits(t) ? "Partial close pending" : null}
+          </span>
+          <button type="button" className="rounded-md border border-border bg-card px-3 py-2 font-medium hover:bg-secondary" aria-expanded={managing} onClick={() => setManaging(!managing)} data-testid={`propr-manage-${t.id}`}>
+            {managing ? "Hide controls" : t.state === "open" ? "Manage position" : "Manage order"}
+          </button>
+          {err && !managing && <span role="alert" className="w-full text-loss">{err}</span>}
+        </div>
+      )}
+      {t.state === "done" && fillLine && <p className="flex px-1 pt-2 text-xs text-muted-foreground">{fillLine}</p>}
+      {t.state !== "done" && (!focus || managing) && (
+        <div className={focus ? "flex flex-wrap items-center gap-3 border-y border-border bg-card p-3 text-xs text-muted-foreground [&_button]:min-h-9 [&_input]:min-h-9" : "flex flex-wrap items-center justify-end gap-2 px-1 pt-2 text-xs text-muted-foreground"}>
           {err && <span className="mr-auto text-loss">{err}</span>}
-          {!err && fillLine}
+          {!focus && !err && fillLine}
           {!t.quit && !hand && t.state === "resting" && !t.id.startsWith("lv:") && (
             <span className="flex items-center gap-1" title="This order's risk, against the usual size. It is sent again at that size, within the limits.">
               Risk
@@ -343,11 +347,6 @@ export const TradeRow = memo(function TradeRow({ t, pos, paper, scale, sheet, go
             </span>
           )}
           {!t.quit && cutWaits(t) && <span data-testid={`propr-cutting-${t.id}`}>Taking {(t.cuts?.at(-1)?.pct ?? 50) === 50 ? "half" : `${t.cuts?.at(-1)?.pct}%`} off…</span>}
-          {!t.quit && t.state === "open" && !cutWaits(t) && (
-            <button type="button" disabled={busy} onClick={cut} className="rounded border border-border px-2.5 py-1 font-medium text-foreground hover:bg-secondary disabled:opacity-50" title="Sells half of what is on, at the market" data-testid={`propr-cut-${t.id}`}>
-              Take half off
-            </button>
-          )}
           {!t.quit && (
             <>
               <label className="flex items-center gap-1.5" title="Your own stop on Propr, in this market's prices. Nearer only: never farther than the one the trade was sized to. Empty goes back to the coach's.">
@@ -356,17 +355,40 @@ export const TradeRow = memo(function TradeRow({ t, pos, paper, scale, sheet, go
               <label className="flex items-center gap-1.5" title="Your own target on Propr, in this market's prices. Empty goes back to the coach's, or to none.">
                 Target <input value={target ?? (targetNow == null ? "" : String(targetNow))} onChange={(e) => setTarget(e.target.value)} inputMode="decimal" className={`${field} ${t.mine?.target != null ? "border-sky-500/60" : ""}`} data-testid={`propr-target-${t.id}`} />
               </label>
-              <button type="button" disabled={busy} onClick={edit} className="rounded border border-primary bg-primary px-2.5 py-1 font-medium text-primary-foreground disabled:opacity-50" data-testid={`propr-edit-${t.id}`}>Set</button>
+              <button type="button" disabled={busy} onClick={edit} className="rounded border border-primary bg-primary px-2.5 py-1 font-medium text-primary-foreground disabled:opacity-50" data-testid={`propr-edit-${t.id}`}>{focus ? "Set levels" : "Set"}</button>
             </>
           )}
-          {t.quit ? "Closing…" : (
-            <button type="button" disabled={busy} onClick={quit} className="rounded border border-border px-2.5 py-1 font-medium text-foreground hover:bg-secondary disabled:opacity-50" title={t.state === "open" ? "Close the position at the market" : "Cancel the order. The call is not taken again."} data-testid={`propr-close-${t.id}`}>
+          {!t.quit && t.state === "open" && !cutWaits(t) && (
+            <button type="button" disabled={busy} onClick={cut} className={`rounded border border-border px-2.5 py-1 font-medium text-foreground hover:bg-secondary disabled:opacity-50 ${focus ? "sm:ml-auto" : ""}`} title="Sells half of what is on, at the market" data-testid={`propr-cut-${t.id}`}>
+              Take half off
+            </button>
+          )}
+          {t.quit ? (focus ? null : "Closing…") : (
+            <button type="button" disabled={busy} onClick={quit} className={`rounded border border-border px-2.5 py-1 font-medium hover:bg-secondary disabled:opacity-50 ${focus ? "text-loss" : "text-foreground"}`} title={t.state === "open" ? "Close the position at the market" : "Cancel the order. The call is not taken again."} data-testid={`propr-close-${t.id}`}>
               {t.state === "open" ? "Close trade" : "Cancel order"}
             </button>
           )}
-        </p>
+        </div>
       )}
-      {shown && call && <TradeUnfold ctx={sheet.ctx} t={call} go={go} ours={t.state === "open" && t.fill != null ? { from: t.filledAt ?? t.at, entry: t.fill + gap, stop: stopNow + gap, target: targetNow == null ? null : targetNow + gap } : true} />}
+    </>
+  );
+  return (
+    <div className="border-b border-border/50">
+      <button type="button" onClick={() => { setManaging(false); setShown((x) => !x); }} aria-expanded={shown} className="flex w-full items-center gap-1.5 px-1 py-2 text-left text-xs sm:gap-3 sm:text-sm tabular-nums hover:bg-secondary/50" data-testid={`propr-row-${t.id}`}>
+        <span className="h-4 w-0.5 shrink-0 rounded" style={{ background: coachColor(sheet.ctx, t.source) }} />
+        <span className="w-28 truncate text-muted-foreground max-sm:hidden">{hand ? "You" : coachName(sheet.ctx, t.source)}</span>
+        <b className="w-24 truncate"><SymbolIcon symbol={t.instrument} size={14} />{t.instrument}</b>
+        <span className="w-12"><SideWord side={t.ticket.side} /></span>
+        <ConfMark c={conf} className="w-16 max-sm:hidden" />
+        <span className="w-16 text-right text-muted-foreground sm:w-24" title={t.state === "done" ? "What it risked" : "At risk to the stop in force, fees included"} data-testid={`propr-risk-${t.id}`}>
+          {fmtFees(t.state === "open" ? stopRisk(t, pos?.qty) : t.ticket.risk)}
+        </span>
+        <b className={`w-24 text-right ${tone(pnl)}`}>{pnl == null ? "–" : fmtMoney(pnl)}</b>
+        {!focus && <span className={`w-16 text-right ${tone(pnl)}`}>{pnl != null && t.ticket.risk > 0 ? rText(pnl / t.ticket.risk) : ""}</span>}
+        <span className="ml-auto text-[11px] text-muted-foreground max-sm:hidden">{fmtCallTime((t.closedAt ?? t.filledAt ?? t.at) / 1000)}</span>
+      </button>
+      {!focus && controls}
+      {shown && call && <TradeUnfold ctx={sheet.ctx} t={call} go={go} belowChart={focus ? controls : null} ours={t.state === "open" && t.fill != null ? { from: t.filledAt ?? t.at, entry: t.fill + gap, stop: stopNow + gap, target: targetNow == null ? null : targetNow + gap } : true} />}
       {shown && !call && (
         <div className="space-y-2 pb-3">
           <Suspense fallback={<div style={{ height: 420 }} className="rounded-md border border-dashed border-border" />}>
@@ -375,11 +397,12 @@ export const TradeRow = memo(function TradeRow({ t, pos, paper, scale, sheet, go
               levels={[]}
               height={420}
               from={from}
-              position={{ from, to: t.closedAt ? t.closedAt / 1000 : null, entry: t.ticket.entry + gap, stop: (t.state === "done" ? t.ticket.stop : t.stop) + gap, target: t.ticket.target == null ? null : t.ticket.target + gap }}
+              position={{ from, to: t.closedAt ? t.closedAt / 1000 : null, entry: (t.fill ?? t.ticket.entry) + gap, stop: (t.state === "done" ? t.ticket.stop : t.stop) + gap, target: t.state === "done" ? (t.ticket.target == null ? null : t.ticket.target + gap) : targetNow == null ? null : targetNow + gap }}
               fallback={<p className="px-1 text-xs text-muted-foreground">No chart for this market.</p>}
               testId="propr-chart"
             />
           </Suspense>
+          {focus && controls}
           <p className="flex justify-between px-1 text-xs text-muted-foreground">
             <span>{[t.state === "done" ? t.how : "", conf ? confidenceSays(conf) : ""].filter(Boolean).join(" · ")}</span>
             {!hand && <button type="button" onClick={() => (t.id.startsWith("lv:") ? go("symbols", t.instrument) : go("traders", `trade:${t.id}`))} className="text-sky-400 underline-offset-2 hover:underline">
@@ -393,6 +416,7 @@ export const TradeRow = memo(function TradeRow({ t, pos, paper, scale, sheet, go
 });
 
 function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }>; unread: boolean; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
+  const focus = useLayout().version === "v5";
   const qc = useQueryClient();
   const [busy, setBusy] = useState<Press | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -456,7 +480,7 @@ function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }
             <span className="w-16 max-sm:hidden">Confidence</span>
             <span className="w-16 text-right sm:w-24">Risk</span>
             <span className="w-24 text-right">P&amp;L</span>
-            <span className="w-16 text-right">R</span>
+            {!focus && <span className="w-16 text-right">R</span>}
             <span className="ml-auto max-sm:hidden">Time</span>
           </div>
         )}

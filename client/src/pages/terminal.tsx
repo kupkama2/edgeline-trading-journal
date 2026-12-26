@@ -2010,7 +2010,8 @@ function ManagePanel({
   // Against the original risk: a stop moved to breakeven does not make the next tick a ten-R trade.
   const stopForR = ref.idea?.stop ?? t.initialStop ?? currentStop ?? null;
   const risk = stopForR != null ? Math.abs(t.entryPrice - stopForR) : null;
-  const rNow = pos && risk ? ((long ? 1 : -1) * (pos.markPrice - entry)) / risk : null;
+  const focus = useLayout().version === "v5";
+  const rNow = !focus && pos && risk ? ((long ? 1 : -1) * (pos.markPrice - entry)) / risk : null;
 
   const [stopIn, setStopIn] = useState(currentStop != null ? String(currentStop) : "");
   const [targetIn, setTargetIn] = useState(currentTarget != null ? String(currentTarget) : "");

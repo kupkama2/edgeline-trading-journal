@@ -1,3 +1,4 @@
+import { useLayout } from "@/lib/layout";
 import { useMemo } from "react";
 import { useLocation, useRoute } from "wouter";
 import { Card } from "@/components/ui/card";
@@ -39,6 +40,7 @@ function parseWeek(param: string | undefined): Date {
 }
 
 export default function Review() {
+  const focus = useLayout().version === "v5";
   const [, params] = useRoute("/review/:week");
   const [, navigate] = useLocation();
   const { data: trades, isLoading } = useTrades();
@@ -63,9 +65,9 @@ export default function Review() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-xl font-bold tracking-tight">The week in review</h1>
-          <p className="mt-0.5 text-xs text-muted-foreground">
+          {!focus && <p className="mt-0.5 text-xs text-muted-foreground">
             Read them in a row. Six trades together say things no one of them says.
-          </p>
+          </p>}
         </div>
         <div className="flex items-center gap-1">
           <Button
@@ -102,8 +104,8 @@ export default function Review() {
             {p.trades.length === 0
               ? "Nothing closed this week"
               : p.done
-                ? `All ${p.trades.length} gone over`
-                : `${p.reviewed} of ${p.trades.length} gone over`}
+                ? `All ${p.trades.length} reviewed`
+                : `${p.reviewed} of ${p.trades.length} reviewed`}
           </span>
           <div className="flex min-w-32 flex-1 items-center gap-1" data-testid="review-bar">
             {p.trades.map((t) => (
@@ -115,7 +117,7 @@ export default function Review() {
               />
             ))}
           </div>
-          {p.done && p.trades.length > 0 && (
+          {!focus && p.done && p.trades.length > 0 && (
             <span className="flex items-center gap-1 text-[12px] font-semibold text-gain">
               <Check className="h-3.5 w-3.5" /> done
             </span>
@@ -135,8 +137,7 @@ export default function Review() {
         </div>
         {!p.done && (
           <p className="mt-2 text-[12px] leading-snug text-muted-foreground">
-            Say what you see now that you could not see then. A trade with nothing to add is
-            still worth marking — going over it is the point, not the writing.
+            You can mark a trade reviewed without adding a note.
           </p>
         )}
       </Card>

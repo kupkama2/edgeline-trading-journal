@@ -1,3 +1,4 @@
+import { useLayout } from "@/lib/layout";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
 import { Card } from "@/components/ui/card";
@@ -134,6 +135,7 @@ export function ReviewTabBadge() {
  * messages about one debt is the second one being ignored.
  */
 export function ReviewDebtBanner({ pressure }: { pressure: ReviewPressure }) {
+  const focus = useLayout().version === "v5";
   const { mode, debt, shut } = pressure;
   if (mode === "off" || shut || debt.level === "clear") return null;
   const late = debt.level === "overdue";
@@ -167,7 +169,7 @@ export function ReviewDebtBanner({ pressure }: { pressure: ReviewPressure }) {
           >
             {debtSentence(debt)}
           </p>
-          <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">
+          {(!focus || (late && mode === "enforce")) && <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">
             {quiet
               ? "Tonight, while you still remember why. A minute a trade."
               : late && mode === "enforce" && debt.gate
@@ -177,7 +179,7 @@ export function ReviewDebtBanner({ pressure }: { pressure: ReviewPressure }) {
                   : late
                   ? "Every day it waits, the reasons get harder to remember and easier to invent."
                   : "Yesterday's, while it is still yesterday."}
-          </p>
+          </p>}
         </div>
         <Button asChild size="sm" variant={quiet ? "outline" : "default"} className="h-8 shrink-0 text-[12px]">
           <Link href={`/review/day/${target}`} data-testid="link-review-debt">
