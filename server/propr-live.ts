@@ -649,6 +649,15 @@ async function pass(now: number): Promise<void> {
   const tight = noRoom(doc.size, liveBook(doc, positions, [], fills, now), doc.trades);
   const crowded = new Set(Array.from(tight).filter((id) => counts && tightBefore.has(id)));
   if (counts) tightBefore = tight;
+  /** Whether a resting order, taken back now, would be sent again at another size: its market read, price near, and room for it. */
+  const otherSize = async (t: LiveTrade, call: CoachTrade): Promise<boolean> => {
+    if (!counts || !oldGone(now)) return false;
+    const on = await placed(doc, call, mid, read, now).catch(() => null);
+    if (!on || "waits" in on || !on.market) return false;
+    const book = liveBook({ ...doc, trades: doc.trades.filter((x) => x !== t) }, positions, [], fills, now);
+    const { ticket } = proprJudge(on.c, on.market, doc.size, book, now, doc.scale?.[t.id] ?? 1, brokeFor(doc, call));
+    return !!ticket && dayHolds(doc.size, book, ticket.risk) && Math.abs(ticket.risk - t.ticket.risk) > 0.1 * t.ticket.risk;
+  };
   // Whether any running trade's orders were read: a pass that read none of them is one that failed, said at its end.
   const sight = { read: 0, unread: null as unknown };
   for (const t of running()) {
@@ -690,7 +699,8 @@ async function pass(now: number): Promise<void> {
       // A breakout's order at the price of a minute ago that did not fill: looked at again, at the price now.
       const unfilled = t.state === "resting" && !level && t.ticket.market && call?.status === "planned" && now - t.at > 60_000 ? "did not fill" : null;
       const full = crowded.has(t.id) ? FULL : null;
-      const resized = t.state === "resting" && !level && !hand && ((doc.scale?.[t.id] ?? 1) !== (t.scale ?? 1) || (t.ticket.coin.includes(":") && call != null && clearCall(call) !== !!t.clear)) ? AGAIN[4] : null;
+      // Another size by the owner's word, or for how clear the call reads now: that one only when it goes straight out again.
+      const resized = t.state === "resting" && !level && !hand && ((doc.scale?.[t.id] ?? 1) !== (t.scale ?? 1) || (t.ticket.coin.includes(":") && call != null && clearCall(call) !== !!t.clear && (await otherSize(t, call)))) ? AGAIN[4] : null;
       const early = t.state === "resting" && !level && unsure(call) ? AGAIN[2] : null;
       const orders = await listed.of(t.ticket.coin).catch((err) => {
         sight.unread = err;

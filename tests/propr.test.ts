@@ -31,6 +31,7 @@ describe("propr: which calls it takes", () => {
     expect(judge(trade(), null).why).toBe("not a market it trades");
     expect(judge(trade({ instrument: "XAU" })).why).toBe("not a market it trades");
     expect(judge(trade(), { ...market, mid: undefined as unknown as number }).why).toBe("no live price");
+    expect(proprLater("no live price")).toBe(true);
     expect(judge(trade({ stop: null })).why).toBe("no usable entry and stop");
   });
   it("takes a trade the coach has been in for days only near his entry and untouched", () => {

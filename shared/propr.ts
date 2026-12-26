@@ -361,7 +361,6 @@ export function proprHeld(t: CoachTrade): boolean {
   return t.hold === true || (ladders(t) && !ladderZone(t));
 }
 
-/** How far the owner may scale one call's risk, down and up. */
 /** A timeframe not said is told by the stop: this near the entry, it is a low one. */
 const LTF_STOP = 0.01;
 /** A trade on a chart under an hour, or called a scalp or intraday one. */
@@ -378,11 +377,12 @@ export function clearCall(t: CoachTrade): boolean {
   const plan = pilotPlan(t);
   return !!plan && plan.target != null && !t.id.startsWith("me:") && !workedOut(t) && !lowTf(t, plan.entry, plan.stop);
 }
+/** How far the owner may scale one call's risk, down and up. */
 export const SCALE_MIN = 0.25;
 export const SCALE_MAX = 2;
 
 /** A reason that passes: the call is looked at again, not put aside. */
-export const proprLater = (why: string | null): boolean => !!why && /^(needs too much margin|could pass the day's limit|the day's loss limit is reached|already (long|short) |opposes the |waits for a breakout|price is past the breakout|price is past his zone|price is far from his zone)/.test(why);
+export const proprLater = (why: string | null): boolean => !!why && /^(no live price|needs too much margin|could pass the day's limit|the day's loss limit is reached|already (long|short) |opposes the |waits for a breakout|price is past the breakout|price is past his zone|price is far from his zone)/.test(why);
 
 const no = (why: string) => ({ ticket: null, why });
 

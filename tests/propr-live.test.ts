@@ -1595,8 +1595,23 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(t.sends).toEqual([]);
     expect(t.ticket.risk).toBeGreaterThan(2.3);
     expect(t.ticket.risk).toBeLessThanOrEqual(2.5);
-    // A clear one on a higher timeframe goes out at a crypto trade's risk, also when it rested small before.
+    // A clear one on a higher timeframe goes out at a crypto trade's risk, also when it rested small before. Not taken
+    // back while it could not go straight out again: just after a start, its price unread, or no room in the day.
     await put({ ...gold("g2"), tf: "4h" });
+    const stays = async () => {
+      for (let i = 0; i < 3; i++) await tick();
+      expect(fake.on.filter((o) => !o.reduceOnly).map((o) => o.orderId)).toEqual([fake.entries[0].orderId]);
+    };
+    m.setBegan(now());
+    await stays();
+    m.setBegan(0);
+    venueDown.mids = true;
+    await stays();
+    venueDown.mids = false;
+    // 262 of 275 lost in all: room for the small one alone.
+    fake.fills = [{ tradeId: "L", positionId: "x", base: "ZZZ", realizedPnl: "-262", fee: "0", executedAt: iso(now() - 2 * 86_400_000) }] as never;
+    await stays();
+    fake.fills = [];
     for (let i = 0; i < 4; i++) await tick();
     const on = fake.on.filter((o) => !o.reduceOnly);
     expect(on).toHaveLength(1);
