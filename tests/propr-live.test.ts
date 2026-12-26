@@ -328,7 +328,7 @@ class FakePropr {
       if (!this.attach && o.type === "stop_market" && body.orders.length > 1) continue;
       const row = { ...order(), triggerPrice: null, ...o, orderId: `O${++this.n}`, orderGroupId: body.orderGroupId ?? null, status: "open", cumulativeQuantity: "0", ...(this.late ? { listedFrom: Date.now() + this.late } : {}) };
       this.orders.push(row);
-      if (o.type === "market" || (o.type === "limit" && Number(o.price) >= this.mark)) this.fill(row);
+      if (o.type === "market" || (o.type === "limit" && (o.side === "sell" ? Number(o.price) <= this.mark : Number(o.price) >= this.mark))) this.fill(row);
     }
     return { status: 201, json: { data: [] } };
   }
@@ -2261,6 +2261,70 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       price = 7000;
       await pass(3);
       expect(resting()).toEqual([]);
+    });
+    it("the one price has come clearly nearer to takes the resting order's place, one order at a time", async () => {
+      await boxes(6972, 6985);
+      await pass(17);
+      // The nearest first, whichever was given first.
+      expect(resting()).toEqual([6985]);
+      // Nearer to the lower one, not by enough: they do not trade places at every tick between them.
+      await boxes(6985, 6972, 6980);
+      await pass(17);
+      expect(resting()).toEqual([6985]);
+      expect(fake.entries).toHaveLength(1);
+      // A box above the price is sold at its lower edge, 7013; price goes to it.
+      await boxes(6985, 6972, 6980, 7018);
+      await pass(17);
+      expect(resting()).toEqual([6985]);
+      price = 7008;
+      const most: number[] = [];
+      for (let i = 0; i < 4; i++) {
+        await pass();
+        most.push(resting().length);
+      }
+      expect(resting()).toEqual([7013]);
+      expect(Math.max(...most)).toBe(1);
+      const sale = (await doc()).trades.filter((t) => t.state !== "done");
+      expect(sale).toMatchObject([{ state: "resting", ticket: { side: "short" } }]);
+      // And back: the first is not put aside for having made room.
+      price = 6990;
+      await pass(4);
+      expect(resting()).toEqual([6985]);
+    });
+    it("makes room only for one that can go out", async () => {
+      await boxes(6985);
+      await pass(17);
+      await boxes(6985, 7018);
+      await pass(17);
+      price = 7008;
+      // The day has no room for a trade: what rests stays.
+      const live = await doc();
+      await store.set("meta", "proprLive", JSON.stringify({ ...live, testOther: { ...live.testOther, fee: 0.01 } }), iso(at));
+      await pass(4);
+      expect(resting()).toEqual([6985]);
+      expect(fake.entries).toHaveLength(1);
+    });
+    it("one that filled while it was to make room is kept, with its stop", async () => {
+      await boxes(6985, 7018);
+      await pass(17);
+      const first = resting()[0];
+      expect([6985, 7013]).toContain(first);
+      price = first === 6985 ? 7008 : 6990;
+      // Its order fills as the cancel is on its way.
+      fake.fail = (method, path) => {
+        if (/cancel/.test(path) || method === "DELETE") {
+          const o = fake.on.find((x) => Number(x.price) === first && !x.reduceOnly);
+          if (o) fake.fill(o);
+        }
+        return null;
+      };
+      await pass(4);
+      fake.fail = null;
+      await pass(3);
+      expect(fake.positions.filter((p) => Number(p.quantity) > 0)).toHaveLength(1);
+      expect(fake.on.filter((o) => o.type === "stop_market")).toHaveLength(1);
+      expect(resting()).toEqual([]);
+      expect((await doc()).trades.filter((t) => t.state !== "done")).toMatchObject([{ state: "open" }]);
     });
     it("do not go out again once a day has passed since they were seen", async () => {
       await boxes(6985);

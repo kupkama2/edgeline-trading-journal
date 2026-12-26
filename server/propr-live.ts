@@ -502,9 +502,9 @@ const FULL = "too much is on";
 /** The trades whose resting orders had no room on the loop's last pass. */
 let tightBefore = new Set<string>();
 /** A resting order taken back for one of these is not a decision: the call is looked at afresh on the next pass. */
-const AGAIN = [AWAY, "the coach is in", "waits for his trigger", FULL, "resized", "the day's loss limit is reached", "did not fill", "the coach changed it", "sent again with its wider stop"];
+const AGAIN = [AWAY, "the coach is in", "waits for his trigger", FULL, "resized", "the day's loss limit is reached", "did not fill", "the coach changed it", "sent again with its wider stop", "a nearer level"];
 /** Of those, the ones that say nothing against the trade itself: an order that filled while being taken back for one is kept. */
-const KEEP_IF_FILLED = [AWAY, "the coach is in", "resized", "did not fill", "sent again with its wider stop"];
+const KEEP_IF_FILLED = [AWAY, "the coach is in", "resized", "did not fill", "sent again with its wider stop", "a nearer level"];
 /** How many times an order is sent before it is no longer waited for (a pass every 20 s). */
 const STALE_SENDS = 4;
 /** Passes in a row the account must be missing from Propr's list before the challenge is taken as ended. */
@@ -512,9 +512,10 @@ const ACCOUNT_GONE_PASSES = 5;
 let accountGone = 0;
 /**
  * Of those, the ones that go straight out again, at the price or the size of now: the coach got in while ours waited, an
- * order at the price did not fill, another size or stop. Until the next pass nothing of the call is on the book.
+ * order at the price did not fill, another size or stop, or a level nearer to price takes its place. Until the next pass
+ * nothing of the call is on the book.
  */
-const RESENT = [AGAIN[1], AGAIN[4], AGAIN[6], AGAIN[7], AGAIN[8]];
+const RESENT = [AGAIN[1], AGAIN[4], AGAIN[6], AGAIN[7], AGAIN[8], AGAIN[9]];
 /** A pass took such an order back: one more is asked for when it ends. Once for each order, not again while its cancel is still to show. */
 let resend = false;
 /** In place of a met condition's wording: the coach changed it, and only this record's own check may mark it met again. */
@@ -778,6 +779,25 @@ async function pass(now: number): Promise<void> {
     const { ticket } = proprJudge(on.c, on.market, doc.size, book, now, doc.scale?.[t.id] ?? 1, brokeFor(doc, call));
     return !!ticket && dayHolds(doc.size, book, ticket.risk) && Math.abs(ticket.risk - t.ticket.risk) > 0.1 * t.ticket.risk;
   };
+  /**
+   * Whether another coach's level, clearly nearer to price, would go out now if this level's order did not hold the
+   * market: one order a market, and the level price is at was missed for one it had long left behind.
+   */
+  const nearerLevel = async (t: LiveTrade): Promise<boolean> => {
+    if (!counts || off || !oldGone(now) || !levels) return false;
+    const px = await read.mid(t.ticket.coin).catch(() => 0);
+    if (!(px > 0)) return false;
+    const book = liveBook({ ...doc, trades: doc.trades.filter((x) => x !== t) }, positions, [], fills, now);
+    for (const c of levels.fresh) {
+      if (!c.id.startsWith("lv:limit:") || otherMarket(c.instrument)?.coin !== t.ticket.coin) continue;
+      if (!(Math.abs(px - t.ticket.entry) - Math.abs(px - c.entry!) > OTHER.nearer * px)) continue;
+      const on = await placed(doc, c, mid, read, now).catch(() => null);
+      if (!on || "waits" in on || !on.market) continue;
+      const { ticket } = proprJudge(on.c, on.market, doc.size, book, now, doc.scale?.[c.id] ?? 1, brokeFor(doc, c));
+      if (ticket && dayHolds(doc.size, book, ticket.risk)) return true;
+    }
+    return false;
+  };
   // Whether any running trade's orders were read: a pass that read none of them is one that failed, said at its end.
   const sight = { read: 0, unread: null as unknown };
   for (const t of running()) {
@@ -822,13 +842,14 @@ async function pass(now: number): Promise<void> {
       // Another size by the owner's word, or for how clear the call reads now: that one only when it goes straight out again.
       const resized = t.state === "resting" && !level && !hand && ((doc.scale?.[t.id] ?? 1) !== (t.scale ?? 1) || (t.ticket.coin.includes(":") && call != null && clearCall(call) !== !!t.clear && (await otherSize(t, call)))) ? AGAIN[4] : null;
       const early = t.state === "resting" && !level && unsure(call) ? AGAIN[2] : null;
+      const nearer = t.state === "resting" && t.id.startsWith("lv:limit:") && !t.quit && (await nearerLevel(t)) ? AGAIN[9] : null;
       const orders = await listed.of(t.ticket.coin).catch((err) => {
         sight.unread = err;
         throw err;
       });
       sight.read++;
       const his = call ? shiftCall(call, t.gap ?? 0) : null;
-      const why = (t.quit ? QUIT : null) ?? off ?? early ?? late ?? unfilled ?? resized ?? widen ?? away ?? full;
+      const why = (t.quit ? QUIT : null) ?? off ?? early ?? late ?? unfilled ?? resized ?? widen ?? away ?? full ?? nearer;
       await follow(doc, t, his, orders, positions, now, why, fills);
       // Parts of its zone taken back for want of room: out again, the nearest first, as far as there is room now. The
       // loop's passes only, and not while the server this one replaces may still act on a record without them.
