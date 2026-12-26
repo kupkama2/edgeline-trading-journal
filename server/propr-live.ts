@@ -32,7 +32,7 @@ import { hlMarket, HlExchangeError } from "./hl-trade";
 import { levelCalls, otherReader, type OtherReader } from "./propr-other";
 import { ProprNoAnswer, ProprRefused, propr, proprKey, proprWrites, saveProprKey } from "./propr-api";
 import { tellPropr as tell } from "./propr-told";
-import { lastWords } from "./last-words";
+import { finished, lastWords } from "./last-words";
 import type { PxFill } from "@shared/propr-live";
 
 const LOCK = 7_205_512;
@@ -594,21 +594,15 @@ async function whoElse(now: number): Promise<void> {
   if (left?.boot === before && left.settled === true && Number(left.at) > began) beforeLeft = true;
 }
 /**
- * How long a server on its way out waits for what it is doing on the account (ms): an order cut off while Propr answers
- * is sent again by the next server, and a press of the owner's cut off between two steps is left half done.
+ * This server's last word, on SIGTERM: no new pass or press from here on, and what is under way is finished: an order cut
+ * off while Propr answers would be sent again by the next server, and a press cut off between two steps left half done.
+ * Then its name, for the server that replaces it. Nothing is said by one that never made a pass, nor by one whose work
+ * will not end (the next server waits its three minutes then).
  */
-const FINISH_MS = 20_000;
-/**
- * This server's last word, on SIGTERM: nothing new from here on, what is under way is finished (past `FINISH_MS` it holds
- * the lock until it or this server ends, and its orders are saved before they are sent), then its name, for the server
- * that replaces it. Nothing is said by one that never made a pass.
- */
-export async function sayLeft(now = Date.now()): Promise<void> {
+export async function sayLeft(now = Date.now(), ms?: number): Promise<void> {
   leaving = true;
   stopProprLive();
-  let timer: NodeJS.Timeout | undefined;
-  await Promise.race([Promise.allSettled(Array.from(working)), new Promise((r) => (timer = setTimeout(r, FINISH_MS)))]);
-  clearTimeout(timer);
+  if (!(await finished(working, ms))) return;
   if (before === undefined) return;
   await sayWord("proprLeft", { boot: BOOT, settled: oldGone(now), at: now });
   console.log("[propr-live] said that this server left");

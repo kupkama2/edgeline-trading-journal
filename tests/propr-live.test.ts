@@ -2638,9 +2638,15 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       let begun = false;
       expect(await old.alone(async () => (begun = true))).toBeNull();
       expect(begun).toBe(false);
+      // Work that will not end: nothing is said of having left.
+      await old.sayLeft(now(), 20);
+      expect(await word()).toBe(before);
       free();
       await leaving;
       await pass;
+      // Nor once the lock is free.
+      expect(await old.alone(async () => (begun = true))).toBeNull();
+      expect(begun).toBe(false);
     } finally {
       fake.hold = null;
       fake.holdOnly = null;
