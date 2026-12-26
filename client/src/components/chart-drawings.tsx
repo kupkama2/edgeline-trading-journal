@@ -352,7 +352,9 @@ export function useChartDrawings(
           if (l.id !== "fib-level" || l.kind !== "fib-retracement" || l.coeff == null) return undefined;
           const d = m.get(l.drawingId ?? "");
           // Kept out of the style: a copy made by Ctrl+drag keeps the style it was seen in, also once its levels are edited.
-          if (d && quietFib(baseOf(d))) return "";
+          // One still being placed has the style a new one gets.
+          const style = d ? baseOf(d) : l.drawingId === "__preview__" ? lib.defaultStyleFor("fib-retracement") : null;
+          if (style && quietFib(style)) return "";
           if (FIB_MAIN.includes(l.coeff)) return undefined;
           const lv = (d ? baseOf(d).levels : null)?.find((x: Lvl) => Math.abs(x.coeff - l.coeff!) < 1e-6 && isLine(x));
           return d && !lv ? "" : undefined;
