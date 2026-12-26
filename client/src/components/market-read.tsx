@@ -44,6 +44,12 @@ const signed = (s: number) => `${s > 0 ? "+" : s < 0 ? "−" : ""}${Math.abs(Mat
 const side = (s: number) => (s >= 15 ? "▲" : s <= -15 ? "▼" : "→");
 const kind = (r: TfRead) => (r.reg === 1 ? "trend" : r.reg === -1 ? "range" : "weak");
 
+/** A directional score during chop can look like a trade signal. Keep it available on inspection. */
+export function tileText(r: Pick<TfRead, "reg" | "rpos" | "score">, inspecting = false) {
+  if (r.reg !== -1) return readArrow(r.score) + " " + signed(r.score);
+  return "↔ " + (inspecting ? signed(r.score) : r.rpos > 0.8 ? "high" : r.rpos < 0.2 ? "low" : "mid");
+}
+
 /** The tiles, lowest first, with the chart interval each one opens; the week has no chart of its own. */
 const TILES = [
   ["5m", "5m"],
@@ -116,6 +122,13 @@ export interface ReadOverlay {
   band: { ms: number; points: BandPoint[]; label: string } | null;
 }
 export const NO_OVERLAY: ReadOverlay = { lines: [], band: null };
+export function uniqueTracks(overlay: ReadOverlay): ReadOverlay {
+  return {
+    band: overlay.band,
+    lines: [...new Map(overlay.lines.map(l => [l.title + "|" + l.price, l])).values()],
+    curves: [...new Map(overlay.curves?.map(c => [c.ms + "|" + c.label, c])).values()],
+  };
+}
 const TF_MS: Record<string, number> = { "5m": 300_000, "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "1D": 86_400_000, "1W": 604_800_000 };
 const line = (price: number | null, title: string, color: string, dotted = false): ContextLevel[] =>
   price == null ? [] : [{ price, priceHigh: null, title, color, fade: 1, dashed: false, dotted, zone: false, box: false, src: "read" }];
@@ -432,7 +445,9 @@ export const MarketRead = memo(function MarketRead({
       curves.push(...(o.curves ?? []));
       if (o.band && (what === hover || !band)) band = o.band;
     }
-    return lines.length || band || curves.length ? { lines, band, curves } : NO_OVERLAY;
+    // A pin, a horizon and HTF can all request the same curve. Later (inspected)
+    // averages replace faded HTF copies. Keep different timeframes distinct.
+    return lines.length || band || curves.length ? uniqueTracks({ lines, band, curves }) : NO_OVERLAY;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hover, pinned, htf, m5, m15, h1, h4, d1, weeks, ma, crypto, interval, older]);
   useEffect(() => onTrack(overlay), [overlay]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -503,13 +518,13 @@ export const MarketRead = memo(function MarketRead({
               onFocus={(e) => e.currentTarget.matches(":focus-visible") && setHover(tf)}
               onBlur={() => setHover(null)}
               onMouseEnter={() => setHover(tf)}
-              title={read ? `ADX ${Math.round(read.adx)} · RSI ${Math.round(read.rsi)} · band ${read.width.toFixed(1)} ATR${ranging ? ` · ${Math.round(read.rpos * 100)}% of the range` : ""}` : "Not enough candles yet"}
-              className={`${iv ? "cursor-pointer" : ""} outline-offset-[-1px] hover:brightness-125 focus-visible:brightness-125 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white ${on ? "outline outline-1 outline-[#F2F3F5]/70" : ""}`}
+              title={read ? `${tf} · ${kind(read)} ${signed(read.score)} · ADX ${Math.round(read.adx)} · RSI ${Math.round(read.rsi)} · band ${read.width.toFixed(1)} ATR${ranging ? ` · ${Math.round(read.rpos * 100)}% of the 50-bar range` : ""}` : "Not enough candles yet"}
+              className={`${iv ? "cursor-pointer" : ""} transition-[filter] motion-reduce:transition-none outline-offset-[-1px] hover:brightness-125 focus-visible:brightness-125 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white ${on ? "outline outline-1 outline-[#F2F3F5]/70" : ""}`}
               data-testid={`market-read-${tf}`}
             >
               <div className={`${cell} pt-0.5 font-semibold`} style={{ background: !read || ranging ? mix(NEUTRAL, 0.9) : fill(read.score) }}>
                 <div>{tf}</div>
-                <div className="text-[11px]">{read ? `${ranging ? "↔" : readArrow(read.score)} ${signed(read.score)}` : "·"}</div>
+                <div className="text-[11px]">{read ? tileText(read, hover === tf) : "·"}</div>
                 {!off("spark") ? <Spark values={read?.history ?? []} /> : <div className="h-0.5" />}
               </div>
               {!off("kinds") && (
@@ -703,7 +718,7 @@ function ScanRow({ name, symbol, feed, on, onOpen, onDetail, onScores, index }: 
             style={{ background: !r || ranging ? mix(NEUTRAL, 0.9) : fill(r.score) }}
             data-testid={`market-scan-${name}-${SCAN_TF[i]}`}
           >
-            {r ? `${ranging ? "↔" : readArrow(r.score)} ${signed(r.score)}` : "·"}
+            {r ? tileText(r) : "·"}
           </td>
         );
       })}

@@ -1,4 +1,4 @@
-import { entryRange, initialStop, isInferred, ownOf, tradeLadders, tradeLead, tradeTime } from "./call-sheet-trades";
+import { entryRange, initialStop, isInferred, ownOf, tradeLadders, tradeLead } from "./call-sheet-trades";
 import { fmtCallPrice, type CoachTrade } from "./call-sheet-view";
 import { firstOf } from "./pilot";
 import { namedTf, reclaimSays, triggerOf } from "./propr";
@@ -47,20 +47,4 @@ export function tradeReading(t: CoachTrade) {
     /** The coach named no timeframe: the rule uses the usual one. */
     fallback: !!rule?.close && t.condBy !== "you" && !namedTf(trigger + " " + (typeof t.tf === "string" ? t.tf : "")),
   };
-}
-
-/** A coach's settled trades, newest first. One closed without a word on how counts when its R is known, as in his total. */
-export function recentResults(trades: CoachTrade[], id: string) {
-  return trades
-    .filter((t) => t.source === id && (["win", "loss", "be"].includes(t.status) || (t.status === "closed" && Number.isFinite(t.r))))
-    .sort((a, b) => (tradeTime(b) || 0) - (tradeTime(a) || 0));
-}
-
-/** The wins or losses in a row up to now, from three on: two are no streak. */
-export function streakOf(results: CoachTrade[]) {
-  const latest = results[0]?.status;
-  if (latest !== "win" && latest !== "loss") return null;
-  const change = results.findIndex((t) => t.status !== latest);
-  const n = change < 0 ? results.length : change;
-  return n >= 3 ? { n, latest } : null;
 }

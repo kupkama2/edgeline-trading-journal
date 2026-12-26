@@ -1,6 +1,6 @@
 import { AuditButton } from "./audit";
 import { tradeReading } from "@shared/trade-reading";
-import { RecentResults, SetupReading } from "./trade-reading";
+import { SetupReading } from "./trade-reading";
 import { useLayout } from "@/lib/layout";
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -327,7 +327,6 @@ function CoachRecord({ ctx, p, who, fresh, go }: { ctx: CallCtx; p: CoachPerf; w
             </div>
           </div>
         )}
-        {focus && <RecentResults trades={p.tr} coach={p.id} open={id => go("traders", "trade:" + id)} />}
         {thin && <p className="text-xs text-muted-foreground">Small sample: treat this as a first read, not a ranking.</p>}
       </Card>
       {open.length > 0 && (
