@@ -123,6 +123,8 @@ export interface LiveTrade {
   stopSent?: number;
   /** A zone worked in parts: the orders resting beyond the first, once sent, each with the stop and target that come with it. */
   rungs?: { id: string; stop: string; target?: string }[];
+  /** The coach is out on a candle closing beyond `price`: the stop on the book is the wider `hard`, for a price that runs before the candle ends. */
+  soft?: { tf: string; price: number; hard: number };
   /** What those still resting would lose at the stop in force, and how many have filled. */
   rest?: number;
   added?: number;
@@ -283,7 +285,8 @@ export function liveBook(doc: ProprLive, positions: PxPosition[], orders: PxOrde
       book.sides.set(k.coin, k.side);
       continue;
     }
-    const fees = Math.max(0, k.risk - k.size * Math.abs(k.entry - k.stop));
+    // With the wider stop its risk was reckoned to that stop, so the fees are taken on their own.
+    const fees = t.soft ? k.size * k.entry * 2 * PROPR_FEE : Math.max(0, k.risk - k.size * Math.abs(k.entry - k.stop));
     const risk = Math.max(0, dir * (k.entry - t.stop)) * left + fees * (left / k.size);
     book.openRisk += risk;
     if (t.state === "open") book.filled! += risk;
@@ -327,6 +330,9 @@ export function wantedStop(t: LiveTrade, c: CoachTrade | null, nowSec: number, s
   const his = c && c.stopBy !== "you" && initialStop(c) != null ? stopAt(stopPath({ ...c, own: undefined }), nowSec) : null;
   if (his == null || !(his > 0)) return t.stop;
   const px = hlPrice(his, szDecimals);
+  // His stop still where a close takes it out: the book holds the wider one. Moved by him since, his is a price again.
+  // Never back out from a stop that has since been brought nearer than his price.
+  if (t.soft && Math.abs(px - hlPrice(t.soft.price, szDecimals)) <= px * EPS) return (t.ticket.side === "long" ? t.stop > px * (1 + EPS) : t.stop < px * (1 - EPS)) ? t.stop : hlPrice(t.soft.hard, szDecimals);
   return t.ticket.side === "long" ? Math.max(t.stop, px) : Math.min(t.stop, px);
 }
 
@@ -396,7 +402,7 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
     return out;
   }
   // Nor once the coach takes profit, the stop is moved by him or by the owner, or the owner takes some off: the zone has been worked.
-  if ((c && tradeEvents(c).some((e) => e.kind === "tp")) || t.cuts?.length || Math.abs(stop - t.ticket.stop) > t.ticket.stop * EPS) out.push(...pull);
+  if ((c && tradeEvents(c).some((e) => e.kind === "tp")) || t.cuts?.length || Math.abs(stop - (t.soft ? hlPrice(t.soft.hard, szDecimals) : t.ticket.stop)) > t.ticket.stop * EPS) out.push(...pull);
   // Told by what they do, not by how Propr names them: an order that takes the position off at a trigger price.
   const exits = mine.filter((o) => o !== entry && !theirs.has(o.intentId) && o.side === (long ? "sell" : "buy") && num(o.triggerPrice) > 0);
   // By its name where Propr gives one: a target the price has just reached must not read as a spare stop. Otherwise a target waits past the price, a stop behind it.
