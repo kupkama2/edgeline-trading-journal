@@ -4,7 +4,11 @@ import { useLayout } from "@/lib/layout";
 import { EntryGap, TradeRange } from "@/components/trade-range";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { Suspense, lazy, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { apiRequest } from "@/lib/queryClient";
+import { PROPR_LIVE } from "@/components/propr-act";
+import type { LiveData } from "./propr";
+import { COACH_MAX, COACH_MIN, PROPR_LIMITS, coachShare } from "@shared/propr";
 import { fmtAmount, fmtFees, fmtMoney } from "@shared/metrics";
 import { EquityCurve } from "@/components/equity-curve";
 import { coachIds, coachName, lastPrice } from "@shared/call-sheet-view";
@@ -63,21 +67,21 @@ function Figure({ what, title, children, cls = "" }: { what: string; title: stri
   );
 }
 
-/** What one coach's trades risk from here on. Those that are on keep the size they were filled at. */
-function CoachSize({ id, now }: { id: string; now: number }) {
+/** What one coach's trades risk from here on, on paper or on Propr. Those that are on keep the size they were filled at. */
+function CoachSize({ id, name, title, now, min, max, save }: { id: string; name: string; title: string; now: number; min: number; max: number; save: (usd: number) => Promise<unknown> }) {
   // What he typed; null while the box is untouched, which then shows the size in force.
   const [text, setText] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const save = async (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (text == null) return;
     const n = parseTypedNumber(text);
-    if (n == null || n < COACH_RISK_MIN || n > COACH_RISK_MAX) return setErr(`Between ${fmtAmount(COACH_RISK_MIN, 0)} and ${fmtAmount(COACH_RISK_MAX, 0)}.`);
+    if (n == null || n < min || n > max) return setErr(`Between ${fmtAmount(min, 0)} and ${fmtAmount(max, 0)}.`);
     setBusy(true);
     setErr(null);
     try {
-      await saveCallDoc("meta", "pilotRisk", { [id]: n }, true);
+      await save(n);
       setText(null);
     } catch {
       setErr("Couldn't save that. Try again.");
@@ -85,14 +89,39 @@ function CoachSize({ id, now }: { id: string; now: number }) {
     setBusy(false);
   };
   return (
-    <form onSubmit={save} className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground" data-testid="pilot-size">
-      <label className="flex items-center gap-1.5" title="Paper. Half when part of the setup was worked out. Trades already on keep their size. One position is at most 20× the $10,000 account, so a very close stop risks less.">
-        Risk per trade $
-        <input value={text ?? String(now)} onChange={(e) => (setText(e.target.value), setErr(null))} inputMode="decimal" className="w-20 rounded border border-border bg-background px-2 py-1 text-right text-xs tabular-nums text-foreground" data-testid="pilot-size-input" />
+    <form onSubmit={submit} className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground" data-testid={id}>
+      <label className="flex items-center gap-1.5" title={title}>
+        {name} $
+        <input value={text ?? String(now)} onChange={(e) => (setText(e.target.value), setErr(null))} inputMode="decimal" className="w-20 rounded border border-border bg-background px-2 py-1 text-right text-xs tabular-nums text-foreground" data-testid={`${id}-input`} />
       </label>
-      <button type="submit" disabled={busy || text == null} className="rounded border border-primary bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground disabled:opacity-50" data-testid="pilot-size-save">Set</button>
+      <button type="submit" disabled={busy || text == null} className="rounded border border-primary bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground disabled:opacity-50" data-testid={`${id}-save`}>Set</button>
       {err && <span className="text-loss">{err}</span>}
     </form>
+  );
+}
+/** One coach's two sizes, each on its own: paper, and the live one on Propr where an account is connected. */
+function CoachSizes({ id, paper }: { id: string; paper: number }) {
+  const qc = useQueryClient();
+  const live = useQuery<LiveData>({ queryKey: PROPR_LIVE }).data;
+  const usual = live?.enabled ? live.size * PROPR_LIMITS.risk : 0;
+  return (
+    <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+      <CoachSize id="pilot-size" name="Paper risk" title="Per trade. Half when part of the setup was worked out. Trades already on keep their size. One position is at most 20× the $10,000 account, so a very close stop risks less." now={paper} min={COACH_RISK_MIN} max={COACH_RISK_MAX} save={(n) => saveCallDoc("meta", "pilotRisk", { [id]: n }, true)} />
+      {live?.enabled && usual > 0 && (
+        <CoachSize
+          id="propr-size"
+          name="Propr risk"
+          title="Real orders, per trade. Half when part of the setup was worked out, an eighth on small trades beside crypto. Counts from the next call: orders already out keep their size. No room for a larger size that day: the usual one."
+          now={Math.round(usual * coachShare(live.coach, id, live.size) * 100) / 100}
+          min={usual * COACH_MIN}
+          max={usual * COACH_MAX}
+          save={async (n) => {
+            await apiRequest("POST", "/api/call-sheet/propr/live", { do: "coach", id, risk: n });
+            await qc.invalidateQueries({ queryKey: PROPR_LIVE });
+          }}
+        />
+      )}
+    </div>
   );
 }
 
@@ -267,7 +296,7 @@ export default function PilotSection({ sheet, arg, go }: Omit<SectionProps, "go"
         </div>
         {arg && (
           <div className="flex flex-wrap items-center justify-between gap-3">
-            {!amountsHidden() && <CoachSize key={arg} id={arg} now={coachRisk(sizes, arg)} />}
+            {!amountsHidden() && <CoachSizes key={arg} id={arg} paper={coachRisk(sizes, arg)} />}
             <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <input type="checkbox" checked={!off.includes(arg)} onChange={(e) => look({ ...view, off: e.target.checked ? off.filter((x) => x !== arg) : [...off, arg] })} data-testid="pilot-counted" />
               Counted in the total

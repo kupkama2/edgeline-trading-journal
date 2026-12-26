@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { callConfidence } from "../shared/pilot";
 import { condPatch, readCondition, reviewPatchOf, withOwn } from "../shared/call-sheet-trades";
-import { PROPR_LIMITS, closeStop, movedClose, proprHeld, proprCall, proprLater, closesTf, namedTf, trendBand, reclaimMet, reclaimOf, reclaimSays, triggerOf, proprBook, proprJudge, proprOrders, ulidOf, withDecision, type ProprBook, type ProprDecision, type ProprDoc, type ProprMarket } from "../shared/propr";
+import { COACH_MAX, COACH_MIN, PROPR_LIMITS, coachShare, proprLeverage, closeStop, movedClose, proprHeld, proprCall, proprLater, closesTf, namedTf, trendBand, reclaimMet, reclaimOf, reclaimSays, triggerOf, proprBook, proprJudge, proprOrders, ulidOf, withDecision, type ProprBook, type ProprDecision, type ProprDoc, type ProprMarket } from "../shared/propr";
 import type { PilotPos } from "../shared/pilot";
+import { shiftCall } from "../shared/propr-other";
 import type { CoachTrade } from "../shared/call-sheet-view";
 
 // Made-up coach, market and prices.
@@ -27,7 +28,11 @@ describe("propr: which calls it takes", () => {
     expect(judge(trade({ inferred: ["setup", "side"] })).why).toBe("not a call he made");
     expect(judge(trade({ status: "open" }), { ...market, mid: 102 }).why).toBe("price has left the entry");
     expect(judge(trade(), { ...market, mid: 94 }).why).toBe("price is past the stop");
-    expect(judge(trade(), { ...market, mid: 116 }).why).toBe("price is past the target");
+    expect(judge(trade(), { ...market, mid: 116 }).why).toBe("price got to the target first");
+    expect(judge(trade({ status: "open" }), { ...market, mid: 116 }).why).toBe("price is past the target");
+    // Said with price up there already: the limit waits for it to come back.
+    expect(proprJudge(trade(), { ...market, mid: 116 }, 5000, empty(), NOW, 1, false, 1, { beyond: true }).ticket).toEqual(judge().ticket);
+    expect(proprJudge(trade({ status: "open" }), { ...market, mid: 116 }, 5000, empty(), NOW, 1, false, 1, { beyond: true }).ticket).toBeNull();
     expect(judge(trade(), null).why).toBe("not a market it trades");
     expect(judge(trade({ instrument: "XAU" })).why).toBe("not a market it trades");
     expect(judge(trade(), { ...market, mid: undefined as unknown as number }).why).toBe("no live price");
@@ -41,10 +46,26 @@ describe("propr: which calls it takes", () => {
     expect(judge(old()).ticket!.risk).toBeCloseTo(judge().ticket!.risk, 0);
     expect(judge(trade({ status: "open", postedAt: undefined, date: "2026-02-28" })).ticket?.market).toBe(true);
     expect(judge(old(), { ...market, mid: 97 }).why).toBe("price is too near the stop");
+    // A scalp only for a day, whether he says so or its stop does.
+    expect(judge(old({ tf: "5m" })).why).toBe("seen too late");
+    expect(judge(old({ stop: 99.2 }), { ...market, mid: 100 }).why).toBe("seen too late");
+    expect(judge(old({ tf: "5m", postedAt: ago(23 * 60) })).ticket).not.toBeNull();
+    expect(judge(old({ tf: "5m", status: "planned" })).ticket).not.toBeNull();
+    // From when he got in, not from when he gave the plan.
+    expect(proprJudge(old({ tf: "5m" }), market, 5000, empty(), NOW, 1, false, 1, { inAt: NOW - 3600_000 }).ticket).not.toBeNull();
     expect(judge().ticket?.market).toBeUndefined();
     expect(judge(old(), { ...market, mid: 102 }).why).toBe("price has left the entry");
     expect(judge(old({ stopInitial: 95, stop: 100 })).why).toBe("he has changed it since");
     expect(judge(old({ events: [{ at: ago(60), kind: "tp", pct: 50 }] as never })).why).toBe("he has changed it since");
+  });
+  it("waits for price to come from his first step through the entry, past the stop too, and in another market's prices", () => {
+    const t = trade({ side: "short", entry: 100, stop: 105, target: 80, firstPrice: 106, firstDir: "above" });
+    for (const mid of [106, 104, 100]) expect(judge(t, { ...market, mid }).why).toBe("waits for a breakout");
+    expect(judge(t, { ...market, mid: 99.5 }).ticket).toMatchObject({ side: "short", market: true });
+    expect(judge(t, { ...market, mid: 98 }).why).toBe("price is past the breakout");
+    // One given at the entry itself is not come back from yet.
+    expect(judge(trade({ side: "short", entry: 100, stop: 105, target: 80, firstPrice: 100, firstDir: "above" }), { ...market, mid: 100 }).why).toBe("waits for a breakout");
+    expect(shiftCall(t, 6)).toMatchObject({ entry: 94, firstPrice: 100 });
   });
   it("rates a call by how much of it is the coach's own, and by what the owner checked or set", () => {
     expect(callConfidence(trade())).toEqual({ score: 100, entry: "given", stop: "given", target: "given" });
@@ -416,5 +437,53 @@ describe("propr: what a reclaim takes, by the coach's own rule", () => {
     expect(trendBand(flat(40, 100), "above")).toBeNull();
     expect(reclaimMet(r, 104, "above", flat(40, 120), [...flat(250, 99), 120])).toBe(false);
     expect(reclaimSays(r, "91.4", "above")).toBe("4h close above the 4h trend (91.4), 1h above its 200 EMA");
+  });
+});
+
+describe("propr: a coach's own size", () => {
+  const at = (share: number, m: ProprMarket = market, t = trade(), book = empty(), scale = 1) => proprJudge(t, m, 25_000, book, NOW, scale, false, share).ticket;
+  it("is his dollars against the usual ones, within bounds, and the usual size for everybody else", () => {
+    expect(coachShare({ "coach-a": 200 }, "coach-a", 25_000)).toBe(2);
+    expect(coachShare({ "coach-a": 200 }, "coach-b", 25_000)).toBe(1);
+    expect(coachShare({ "coach-a": 200 }, "constructor", 25_000)).toBe(1);
+    expect(coachShare(undefined, "coach-a", 25_000)).toBe(1);
+    expect(coachShare({ "coach-a": 9_999 }, "coach-a", 25_000)).toBe(COACH_MAX);
+    expect(coachShare({ "coach-a": 1 }, "coach-a", 25_000)).toBe(COACH_MIN);
+    expect(coachShare({ "coach-a": 200 }, "coach-a", 0)).toBe(1);
+  });
+  it("multiplies what the call would risk, halved and scaled as before", () => {
+    const usual = proprJudge(trade(), market, 25_000, empty(), NOW).ticket!.risk;
+    expect(at(1)!.risk).toBe(usual);
+    expect(at(2)!.risk / usual).toBeCloseTo(2, 1);
+    expect(at(0.5)!.risk / usual).toBeCloseTo(0.5, 1);
+    expect(at(2, market, trade({ inferred: ["stop"] }))!.risk / usual).toBeCloseTo(1, 1);
+    expect(at(2, market, trade(), empty(), 0.5)!.risk / usual).toBeCloseTo(1, 1);
+  });
+  it("goes in at the usual size when there is no margin for the larger one", () => {
+    const usual = at(1)!;
+    // Room for the usual order and a half more.
+    const book = { ...empty(), margin: PROPR_LIMITS.margin * 25_000 - ((usual.size * usual.entry) / proprLeverage(usual.coin)) * 1.5 };
+    expect(at(2, market, trade(), book)!.risk).toBe(usual.risk);
+  });
+  it("says the share an order was sized at, and that it fell back", () => {
+    expect(at(1)!.share).toBeUndefined();
+    expect(at(2)!.share).toBe(2);
+    const usual = at(1)!;
+    expect(at(2, market, trade(), { ...empty(), margin: PROPR_LIMITS.margin * 25_000 - ((usual.size * usual.entry) / proprLeverage(usual.coin)) * 1.5 })!.share).toBeUndefined();
+  });
+  it("holds the call's own scale and the coach's size together to what a coach may be set to", () => {
+    const usual = at(1)!.risk;
+    expect(at(2.5, market, trade(), empty(), 2)!.risk / usual).toBeCloseTo(2.5, 1);
+    expect(at(1, market, trade(), empty(), 2)!.risk / usual).toBeCloseTo(2, 1);
+  });
+  it("sizes a zone worked in parts the same way, and falls back the same way", () => {
+    const zone = trade({ source: "haven-loma", side: "short", entry: 822.5, entryZone: [815, 830], stop: 846, target: 735, postedAt: "2026-12-25T23:55:00Z" } as never);
+    const zoned = (share: number, book = empty()) => proprJudge(zone, { ...market, mid: 812 }, 25_000, book, Date.parse("2026-12-26T00:00:00Z"), 1, false, share).ticket!;
+    const one = zoned(1);
+    expect(one.rungs).toHaveLength(3);
+    expect(zoned(2).risk / one.risk).toBeCloseTo(2, 1);
+    expect(zoned(2).rungs![0].size / one.rungs![0].size).toBeCloseTo(2, 1);
+    const worth = [one, ...one.rungs!].reduce((x, r) => x + r.size * r.entry, 0) / proprLeverage(market.coin);
+    expect(zoned(2, { ...empty(), margin: PROPR_LIMITS.margin * 25_000 - worth * 1.5 }).risk).toBe(one.risk);
   });
 });

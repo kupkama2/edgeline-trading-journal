@@ -4,10 +4,15 @@ import type { IntakePost } from "../shared/call-sheet-intake";
 // A message read once and seen again (its embed or chart drawn later), through the real store
 // with the model stood in for. What comes out is what Pilot and Propr trade.
 const answers: object[][] = [];
+/** Runs once while the model is reading. */
+let during: (() => Promise<unknown>) | undefined;
 vi.mock("@anthropic-ai/sdk", () => ({
   default: class {
     messages = {
       create: async () => {
+        const meanwhile = during;
+        during = undefined;
+        await meanwhile?.();
         const trades = answers.shift();
         if (!trades) throw new Error("read more often than expected");
         return { stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({ kind: "trade", confidence: 0.95, coach: null, headline: "", items: [], video: null, trades }) }] };
@@ -322,5 +327,91 @@ describe.skipIf(!process.env.DATABASE_URL)("a post seen again", () => {
   it("counts the day's reviews to the limit and no further, however many ask at once", async () => {
     const took = await Promise.all(Array.from({ length: 12 }, () => store.reserveReview("2026-03-10", 5)));
     expect(took.filter(Boolean)).toHaveLength(5);
+  });
+  it("drains more than a batch without another timer or duplicate model reads", async () => {
+    vi.stubEnv("CALL_SHEET_DRAIN", "on");
+    try {
+      for (let i=0; i<26; i++) {
+        answers.push([]);
+        await intake.ingestPost(post({messageId: "burst-"+i, postedAt:at(i)}));
+      }
+      await Promise.all([intake.runIntake(), intake.runIntake()]);
+      expect(answers).toHaveLength(0);
+      expect(await store.postCounts()).toEqual({parsed:26});
+    } finally { vi.unstubAllEnvs(); }
+  });
+  it("reads one bounded batch at a time while continuous reading is not switched on", async () => {
+    for (let i = 0; i < 26; i++) await intake.ingestPost(post({ messageId: "batch-" + i, postedAt: at(i) }));
+    answers.push(...Array.from({ length: 26 }, () => []));
+    await intake.runIntake();
+    expect(answers).toHaveLength(1);
+    expect(await store.postCounts()).toEqual({ parsed: 25, new: 1 });
+  });
+  it("reads the fuller copy at once when a chart is drawn while the message is being read", async () => {
+    await intake.ingestPost(post());
+    during = () => intake.ingestPost(post({ imageUrls: IMAGE }));
+    answers.push([long()], [long({ stop: 95 })]);
+    await intake.parsePending(25, Date.parse(at(1)));
+    expect(answers).toHaveLength(0);
+    expect(await trades()).toMatchObject([{ entry: 100, stop: 95 }]);
+    expect(await store.postCounts()).toEqual({ parsed: 1 });
+  });
+  it("does not read past the day's limit for a fuller copy", async () => {
+    // A day of its own: the limit is counted by the server's day.
+    const later = Date.parse("2026-03-12T14:00:00Z");
+    vi.stubEnv("CALL_SHEET_PARSE_DAILY_MAX", "2");
+    try {
+      for (const i of [0, 1]) await intake.ingestPost(post({ messageId: "cap-" + i, postedAt: at(i) }));
+      during = () => intake.ingestPost(post({ messageId: "cap-0", imageUrls: IMAGE }));
+      answers.push([], [], []);
+      await intake.parsePending(25, later);
+      expect(answers).toHaveLength(1);
+      expect(await store.postCounts()).toEqual({ parsed: 1, new: 1 });
+    } finally { vi.unstubAllEnvs(); }
+  });
+  it("keeps a fuller message queued when an older read finishes late", async () => {
+    const {id} = await intake.ingestPost(post());
+    const row = (await store.get("posts", id))!;
+    await intake.ingestPost(post({imageUrls: IMAGE}));
+    expect(await store.finishPost(id, row.version, row.body, at(1))).toBe(false);
+    expect(JSON.parse((await store.get("posts", id))!.body)).toMatchObject({status:"new",imageUrls:IMAGE});
+  });
+  it("only lets the owner replay a saved post and leaves every stored version alone", async () => {
+    const express = (await import("express")).default;
+    const {registerCallSheetRoutes} = await import("../server/call-sheet-api");
+    const app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => {
+      if (req.headers.owner) (req as any).account = { isOwner:true };
+      next();
+    });
+    registerCallSheetRoutes(app);
+    const server = app.listen(0,"127.0.0.1");
+    await new Promise(resolve => server.once("listening",resolve));
+    try {
+      const base = "http://127.0.0.1:" + (server.address() as any).port + "/api/call-sheet/intake-";
+      const now = new Date().toISOString();
+      const id = "discord__a";
+      await store.set("posts", id, JSON.stringify({...post({messageId:"a",postedAt:now}),receivedAt:now,
+        status:"noise",coach:COACH,result:{kind:"noise",writes:0}}),now);
+      const stamp = () => store.stamp(["posts","trades","calls","meta","videos","brain"]);
+      const before = await stamp();
+      const headers = {owner:"yes","Content-Type":"application/json"};
+      const replay = (owner:boolean,confirm:boolean) => fetch(base+"replay",{
+        method:"POST",headers:owner ? headers : {},body:JSON.stringify({id,confirm}),
+      });
+      expect((await replay(false,true)).status).toBe(404);
+      expect((await replay(true,false)).status).toBe(400);
+      expect(await (await fetch(base+"report",{headers})).json()).toMatchObject({candidates:[id]});
+      answers.push([long()]);
+      expect(await (await replay(true,true)).json()).toMatchObject({original:{kind:"noise"},opus:{kind:"trade"}});
+      expect(await stamp()).toBe(before);
+      expect(answers).toHaveLength(0);
+      // Failed attempts count toward the day's hundred too, and past it nothing reaches the model.
+      for (let i = 1; i < 100; i++) expect((await replay(true, true)).status).toBe(502);
+      answers.push([long()]);
+      expect((await replay(true, true)).status).toBe(429);
+      expect(answers).toHaveLength(1);
+    } finally { server.close(); }
   });
 });

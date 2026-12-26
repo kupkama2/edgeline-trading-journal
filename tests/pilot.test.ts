@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PILOT_RISK, PILOT_RISK_INFERRED, PILOT_START, bookOf, coachRisk, inView, netOf, newPosition, pilotPlan, pilotReasons, pilotTakes, stepPilot, tally, wasFilled, wayOf, withPosition, type PilotBar, type PilotDoc, type PilotFunding, type PilotPos } from "../shared/pilot";
+import { PILOT_RISK, PILOT_RISK_INFERRED, PILOT_START, bookOf, coachRisk, inView, netOf, newPosition, pilotPlan, pilotReasons, pilotTakes, pricedAs, stepPilot, tally, wasFilled, wayOf, withPosition, type PilotBar, type PilotDoc, type PilotFunding, type PilotPos } from "../shared/pilot";
 import type { CoachTrade } from "../shared/call-sheet-view";
 
 // Made-up coach, market and prices.
@@ -87,6 +87,19 @@ describe("pilot: one trade through the bars", () => {
     // Gapped over: filled where it opened, not at a price that never traded.
     expect(follow(t, [bar(5, 98, 99, 97, 98), bar(10, 102, 103, 101, 102)], FROM, NOW)!.entry).toBe(102);
   });
+  it("waits for the first of two steps before anything else counts", () => {
+    // A short under 98 once price has been above 104: under it before that is not the trade.
+    const t = trade({ side: "short", entry: 98, stop: 105, target: 88, firstPrice: 104, firstDir: "above" });
+    const early = [bar(5, 101, 101, 97, 99), bar(10, 99, 103, 97, 101)];
+    expect(follow(t, early, FROM, NOW)).toMatchObject({ state: "waiting" });
+    const swept = [...early, bar(15, 101, 104.5, 97, 102)];
+    expect(follow(t, swept, FROM, NOW)).toMatchObject({ state: "waiting", first: bar(15, 0, 0, 0, 0).t });
+    expect(follow(t, [...swept, bar(20, 102, 102, 97.5, 97.6)], FROM, NOW)).toMatchObject({ state: "open", entry: 98 });
+    // Moved by him since: waited for anew.
+    const moved = stepPilot(follow(t, swept, FROM, NOW)!, { ...t, firstPrice: 104.2 } as CoachTrade, [bar(20, 102, 102, 97.5, 97.6)], FROM, NOW)!;
+    expect(moved.state).toBe("waiting");
+    expect(moved.first).toBeUndefined();
+  });
   it("waits for the coach's trigger, then rests at his entry", () => {
     const t = trade({ entry: 100, stop: 95, triggerPrice: 104, triggerDir: "above" });
     const before = [bar(5, 101, 102, 99, 101)];
@@ -98,6 +111,21 @@ describe("pilot: one trade through the bars", () => {
     const w = follow(trade(), [bar(5, 110, 111, 109, 110)], FROM, NOW)!;
     const p = stepPilot(w, trade({ entry: 108, stop: 106 }), [bar(10, 110, 110, 107, 108)], FROM, NOW)!;
     expect(p).toMatchObject({ state: "open", entry: 108, stop0: 106, qty: 50 });
+  });
+  it("keeps a filled trade on the prices it filled at when the call is put under another market, and moves a waiting one", () => {
+    const moved = trade({ instrument: "ABD" });
+    const waiting = follow(trade(), [bar(5, 104, 105, 102, 103)], FROM, NOW)!;
+    expect(pricedAs(null, moved)).toBe("ABD");
+    expect(pricedAs(waiting, moved)).toBe("ABD");
+    expect(stepPilot(waiting, moved, [bar(10, 103, 104, 102, 103)], FROM, NOW)).toMatchObject({ state: "waiting", instrument: "ABD" });
+    // The entry lies between the two markets: a buy below the first is a breakout on the second, and is not filled early.
+    expect(waiting.via).toBe("limit");
+    const under = stepPilot(waiting, moved, [bar(10, 97, 98, 96, 97)], FROM, NOW)!;
+    expect(under).toMatchObject({ state: "waiting", via: "stop" });
+    const open = follow(trade(), [bar(5, 101, 101, 99, 100)], FROM, NOW)!;
+    expect(open.state).toBe("open");
+    expect(pricedAs(open, moved)).toBe("ABC");
+    expect(stepPilot(open, moved, [bar(10, 100, 102, 99, 101)], FROM, NOW)).toMatchObject({ state: "open", instrument: "ABC", entry: open.entry });
   });
   it("skips a trade already past its stop or its target", () => {
     const t = trade({ status: "open", openedAt: iso(1) });
