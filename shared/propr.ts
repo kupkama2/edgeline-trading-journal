@@ -276,7 +276,32 @@ export function proprCall(t: CoachTrade): CoachTrade {
 const LADDER = { source: /^haven-loma$/, from: Date.UTC(2026, 11, 25) / 1000 };
 /** The owner's split of such a zone: this share at its near edge, the rest in equal parts at these shares of the way to its far edge. */
 export const LADDER_PARTS = { first: 1 / 3, at: [0.25, 0.5, 0.75] } as const;
-const ladders = (t: CoachTrade): boolean => (t.status === "planned" || t.status === "open") && LADDER.source.test(String(t.source ?? "")) && (saidSec(t) ?? 0) >= LADDER.from;
+const hisWay = (t: CoachTrade): boolean => LADDER.source.test(String(t.source ?? "")) && (saidSec(t) ?? 0) >= LADDER.from;
+const ladders = (t: CoachTrade): boolean => (t.status === "planned" || t.status === "open") && hisWay(t);
+/** Where the stop on the book sits when the coach gets out on a candle's close: this many of his risk from his entry, to three figures (865 for 822.5 and 846, as the owner put it). */
+export const CLOSE_STOP_R = 1.8;
+const CLOSE_TF: Record<string, CloseTf> = { h1: "1h", h2: "2h", h4: "4h", d1: "1d", "1h": "1h", "2h": "2h", "4h": "4h", "1d": "1d" };
+/**
+ * That coach's stop where it is a candle closing beyond a price, said in one plain line ("H4 close above 846") that
+ * names his stop: he is out on that close, and the stop resting on the book is a wider one for a price that runs
+ * before the candle ends. Null for anything said another way: then his stop is a price, as ever.
+ */
+export function closeStop(t: CoachTrade): { tf: CloseTf; price: number; dir: "above" | "below"; hard: number } | null {
+  if (!hisWay(t) || (t.side !== "long" && t.side !== "short") || typeof t.entry !== "number") return null;
+  const said = /^\s*(H1|H2|H4|D1|1h|2h|4h|1d)\s+close\s+(above|below)\s+\$?(\d[\d,]*(?:\.\d+)?)\s*$/i.exec(String((t as { invalidation?: unknown }).invalidation ?? ""));
+  const stop = initialStop(t);
+  if (!said || stop == null) return null;
+  const price = Number(said[3].replace(/,/g, ""));
+  const dir = said[2].toLowerCase() as "above" | "below";
+  if (!(price > 0) || Math.abs(price - stop) > stop * 1e-9 || dir !== (t.side === "short" ? "above" : "below")) return null;
+  const per = Math.abs(stop - t.entry);
+  if (!(per > 0) || (t.side === "short" ? stop <= t.entry : stop >= t.entry)) return null;
+  // To three figures (865, not 864.8) where that stays between 1.5 and 2.2 of his risk from his entry; as reckoned otherwise.
+  const exact = t.entry + (t.side === "short" ? 1 : -1) * CLOSE_STOP_R * per;
+  const round = Number(exact.toPrecision(3));
+  const far = Math.abs(round - t.entry) / per;
+  return { tf: CLOSE_TF[said[1].toLowerCase()], price, dir, hard: far >= 1.5 && far <= 2.2 ? round : exact };
+}
 /**
  * The zone such a call is entered across: `near` is the edge price reaches first, `far` the one toward the stop.
  * Null for any other call, and for a zone that does not lie between the stop and the target.

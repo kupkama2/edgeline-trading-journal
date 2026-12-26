@@ -79,6 +79,18 @@ describe("propr live: what a trade needs", () => {
     const t = live({ qty: 2, cuts: [{ at: "mine", pct: 50 }], took: ["mine"] });
     expect(steps(t, c, filled, [filled, stopAt(95)], pos({ quantity: "1" }))).toEqual([{ do: "reduce", at, positionId: "p1", qty: 0.5 }]);
   });
+  it("holds the wider stop while the coach's is a candle close, follows him nearer, and never backs out again", () => {
+    const t = { ticket: { side: "short", stop: 846 }, stop: 846, soft: { tf: "4h", price: 846, hard: 865 } } as LiveTrade;
+    const c = (stop: number) => ({ id: "z", side: "short", entry: 822.5, stop: 846, stopInitial: 846, stopNow: stop, events: stop === 846 ? [] : [{ at: "2026-12-26T02:00:00Z", kind: "stop", price: stop }] }) as never;
+    const at = Date.parse("2026-12-26T03:00:00Z") / 1000;
+    expect(wantedStop(t, c(846), at, 2)).toBe(865);
+    expect(wantedStop({ ...t, stop: 865 }, c(846), at, 2)).toBe(865);
+    expect(wantedStop({ ...t, stop: 865 }, c(830), at, 2)).toBe(830);
+    // Brought nearer and his stop then written as 846 again: it stays where it is.
+    expect(wantedStop({ ...t, stop: 830 }, c(846), at, 2)).toBe(830);
+    expect(wantedStop({ ...t, stop: 865 }, null, at, 2)).toBe(865);
+    expect(wantedStop({ ...t, stop: 865, mine: { stop: 840 } }, c(846), at, 2)).toBe(840);
+  });
   it("knows its stop however Propr names it, waits for one just sent, and clears the copies", () => {
     // Listed under another type and with no position side: still an order that sells at 95.
     const odd = stopAt(95, { type: "stop", positionSide: "" });
@@ -1080,6 +1092,61 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(fake.on.filter((o) => o.base === "SOL")).toHaveLength(1);
     // The position keeps its stop.
     expect(fake.on.filter((o) => o.base === "BTC" && o.type === "stop_market")).toHaveLength(1);
+  });
+  it("is out on the coach's candle close, with a wider stop on the book meanwhile, and keeps working his zone", async () => {
+    await begin();
+    await put(fresh({ id: "cs", source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115, invalidation: "H4 close below 92" } as never));
+    for (let i = 0; i < 3; i++) await tick();
+    // Every part goes out with the wider stop (1.8 of his risk from his entry, to three figures), never his price.
+    expect(fake.on.filter((o) => o.type === "stop_market").map((o) => o.triggerPrice)).toEqual(["87.2", "87.2", "87.2", "87.2"]);
+    expect((await doc()).trades[0]).toMatchObject({ state: "resting", stop: 87.2, soft: { tf: "4h", price: 92, hard: 87.2 } });
+    // One sent before this was built, still resting whole with his price as its stop, is taken back and sent again.
+    const old = await doc();
+    const was = fake.entries.map((o) => o.intentId);
+    await store.set("meta", "proprLive", JSON.stringify({ ...old, trades: old.trades.map(({ soft: _s, ...t }) => ({ ...t, stop: 92, ticket: { ...t.ticket, risk: 20 } })) }), iso(Date.now()));
+    for (let i = 0; i < 8; i++) await m.proprLiveTick(now() + 400_000 + i * 20_000);
+    const again = fake.on.filter((o) => !o.reduceOnly);
+    expect(again).toHaveLength(4);
+    expect(again.some((o) => was.includes(o.intentId))).toBe(false);
+    expect(fake.on.filter((o) => o.type === "stop_market").map((o) => o.triggerPrice)).toEqual(["87.2", "87.2", "87.2", "87.2"]);
+    // What it may lose is counted to the wider stop from the start: every part filled, stopped at 87.2.
+    const k = (await doc()).trades[0].ticket;
+    expect(k.risk).toBeCloseTo([{ entry: k.entry, size: k.size }, ...k.rungs!].reduce((x, r) => x + r.size * (r.entry - 87.2 + r.entry * 0.0015), 0), 1);
+    fake.fill(again.find((o) => Number(o.price) === k.entry)!);
+    for (let i = 0; i < 4; i++) await m.proprLiveTick(now() + 600_000 + i * 20_000);
+    // On: the position's stop is the wider one, and the parts still resting stay.
+    const d = await doc();
+    expect(d.trades[0]).toMatchObject({ id: "cs", state: "open", stop: 87.2, soft: { tf: "4h", price: 92 } });
+    const qty = Number(fake.positions[0].quantity);
+    expect(fake.on.filter((o) => o.type === "stop_market" && Number(o.quantity) >= qty - 1e-9).map((o) => o.triggerPrice)).toEqual(["87.2"]);
+    expect(fake.on.filter((o) => !o.reduceOnly)).toHaveLength(3);
+    // A candle that closed below his price before the fill is not the one; one that closes there after it is.
+    const H4 = 14_400_000;
+    const end = Math.floor((now() + 5 * 3_600_000) / H4) * H4;
+    bars.ABC = [{ t: end - 4 * H4, c: 91 }, { t: end - 3 * H4, c: 91 }];
+    await m.proprLiveTick(now() + 700_000);
+    expect((await doc()).trades[0].how).toBeUndefined();
+    bars.ABC.push({ t: end - H4, c: 91.5 });
+    for (let i = 0; i < 6; i++) await m.proprLiveTick(end + 60_000 + i * 20_000);
+    expect((await doc()).trades[0]).toMatchObject({ id: "cs", state: "done", how: "4h close below 92" });
+    expect(fake.on).toEqual([]);
+    expect(Number(fake.positions[0].quantity)).toBe(0);
+    delete bars.ABC;
+  });
+  it("keeps a part that fills while an older ladder is taken back for its wider stop", async () => {
+    await begin();
+    await put(fresh({ id: "cs", source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115, invalidation: "H4 close below 92" } as never));
+    for (let i = 0; i < 3; i++) await tick();
+    const old = await doc();
+    await store.set("meta", "proprLive", JSON.stringify({ ...old, trades: old.trades.map(({ soft: _s, ...t }) => ({ ...t, stop: 92 })) }), iso(Date.now()));
+    fake.fill(fake.on.find((o) => !o.reduceOnly && Number(o.price) === old.trades[0].ticket.entry)!);
+    for (let i = 0; i < 16; i++) await m.proprLiveTick(now() + 400_000 + i * 30_000);
+    const t = (await doc()).trades.filter((x) => x.id === "cs");
+    expect(t).toHaveLength(1);
+    expect(t[0]).toMatchObject({ state: "open", stop: 87.2, soft: { price: 92 } });
+    const qty = Number(fake.positions[0].quantity);
+    expect(qty).toBeGreaterThan(0);
+    expect(fake.on.some((o) => o.type === "stop_market" && o.triggerPrice === "87.2" && Number(o.quantity) >= qty - 1e-9)).toBe(true);
   });
   it("ends a breakout whose orders keep going unfilled", async () => {
     await begin();

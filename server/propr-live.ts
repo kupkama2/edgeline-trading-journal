@@ -21,7 +21,7 @@ import { ownOf, postedAtSec } from "@shared/call-sheet-trades";
 import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
-import { BAND_BARS, CLOSE_FROM, CLOSE_MS, closesTf, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
+import { BAND_BARS, CLOSE_FROM, CLOSE_MS, closesTf, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
 import { LIVE_LIMITS, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, num, outOrder, results, stopOrder, targetOrder, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder } from "@shared/propr-live";
 import { callConfidence, pilotPlan, wasFilled, type PilotDoc } from "@shared/pilot";
 import { callSheetStore } from "./storage";
@@ -162,7 +162,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
     t.rungs = [];
     k.rungs.forEach((r, i) => {
       const part = (p: string) => idOf(account, t.at, t.id, `${p}${i + 2}`);
-      const { orderGroupId, orders: group } = proprOrders(account, { ...k, entry: r.entry, size: r.size }, part);
+      const { orderGroupId, orders: group } = proprOrders(account, { ...k, entry: r.entry, size: r.size, stop: t.stop }, part);
       t.rungs!.push({ id: part("entry"), stop: part("stop"), ...(k.target != null ? { target: part("target") } : {}) });
       queue(t, { orderGroupId, orders: group });
     });
@@ -375,9 +375,9 @@ interface Waits {
 const QUIT = "closed by you";
 const AWAY = "price went away";
 /** A resting order taken back for one of these is not a decision: the call is looked at afresh on the next pass. */
-const AGAIN = [AWAY, "the coach is in", "waits for his trigger", "too much is on", "resized", "the day's loss limit is reached", "did not fill", "the coach changed it"];
+const AGAIN = [AWAY, "the coach is in", "waits for his trigger", "too much is on", "resized", "the day's loss limit is reached", "did not fill", "the coach changed it", "sent again with its wider stop"];
 /** Of those, the ones that say nothing against the trade itself: an order that filled while being taken back for one is kept. */
-const KEEP_IF_FILLED = [AWAY, "the coach is in", "resized", "did not fill"];
+const KEEP_IF_FILLED = [AWAY, "the coach is in", "resized", "did not fill", "sent again with its wider stop"];
 /** How many times an order is sent before it is no longer waited for (a pass every 20 s). */
 const STALE_SENDS = 4;
 /** Passes in a row the account must be missing from Propr's list before the challenge is taken as ended. */
@@ -393,6 +393,14 @@ const brokeFor = (doc: ProprLive, c: CoachTrade): boolean => {
   const plan = b && pilotPlan(c);
   // A condition he has added since makes the entry the pullback after it.
   return !!plan && plan.side === b.side && plan.entry === b.entry && !triggerOf(c);
+};
+/**
+ * The wider stop a trade of the coach who is out on a candle's close holds on the book, when the trade is sized to
+ * his price: on this market, not one beside crypto, and not with the owner's own stop.
+ */
+const wideStop = (c: CoachTrade | undefined | null, k: { coin: string; stop: number }, gap: number | undefined, szDecimals: number): { tf: string; price: number; hard: number } | null => {
+  const cs = c && !gap && !k.coin.includes(":") && c.stopBy !== "you" ? closeStop(c) : null;
+  return cs && Math.abs(cs.price - k.stop) <= cs.price * 1e-6 ? { tf: cs.tf, price: cs.price, hard: hlPrice(cs.hard, szDecimals) } : null;
 };
 /** Before this, a condition could be marked met on a touch alone. */
 const SEEDED_BEFORE = Date.UTC(2026, 11, 25, 18, 35);
@@ -529,6 +537,21 @@ async function pass(now: number): Promise<void> {
     if (level && !levels && !t.how) continue;
     const call = level ? levels?.running.get(t.id) : calls.get(t.id);
     try {
+      // The coach who is out on a candle's close: once ours is on, sized to his stop, the book's stop goes to the wider
+      // one and his rule is watched here, on candles that ended after the fill. The owner's own stop stands over it.
+      const wide = !level && !t.soft && t.mine?.stop == null ? wideStop(call, t.ticket, t.gap, (await hlMarket(t.ticket.coin)).szDecimals) : null;
+      // One on before this was built takes the wider stop now; one still resting whole is sent again with it.
+      if (wide && t.state === "open") {
+        t.soft = wide;
+        // Counted to there from now; a stop already brought nearer than his price stays where it is.
+        if (Math.abs(t.stop - hlPrice(wide.price, (await hlMarket(t.ticket.coin)).szDecimals)) <= wide.price * 1e-6) t.stop = wide.hard;
+      }
+      const widen = wide && t.state === "resting" ? AGAIN[8] : null;
+      if (t.soft && t.state === "open" && !t.how && t.mine?.stop == null) {
+        const long = t.ticket.side === "long";
+        const last = (await closesOf(t.ticket.coin, t.soft.tf as CloseTf, 1, now)).at(-1);
+        if (last != null && closedSince(t.ticket.coin, t.soft.tf as CloseTf, 1, t.filledAt ?? now) >= 1 && (long ? last < t.soft.price : last > t.soft.price)) t.how = `${t.soft.tf} close ${long ? "below" : "above"} ${hlWire(t.soft.price)}`;
+      }
       const px = t.state !== "resting" || level ? 0 : await (t.ticket.coin.includes(":") ? read.mid : mid)(t.ticket.coin);
       const away = px > 0 && !t.ticket.market && Math.abs(px - t.ticket.entry) > PROPR_LIMITS.leave * px ? AWAY : null;
       // The coach got in while ours waited, or an order at the price did not fill: looked at again, at the price now.
@@ -545,7 +568,7 @@ async function pass(now: number): Promise<void> {
         throw err;
       });
       sight.read++;
-      await follow(doc, t, call ? shiftCall(call, t.gap ?? 0) : null, orders, positions, now, (t.quit ? QUIT : null) ?? off ?? early ?? late ?? unfilled ?? resized ?? away ?? full);
+      await follow(doc, t, call ? shiftCall(call, t.gap ?? 0) : null, orders, positions, now, (t.quit ? QUIT : null) ?? off ?? early ?? late ?? unfilled ?? resized ?? widen ?? away ?? full);
     } catch (err) {
       // One trade's trouble must not leave the others unwatched.
       console.error(`[propr-live] ${t.ticket.coin}: ${said(err)}`);
@@ -629,6 +652,12 @@ async function pass(now: number): Promise<void> {
         seenNow ??= await listed.all();
         const book = liveBook(doc, positions, seenNow, day);
         let { ticket, why } = over ? { ticket: null, why: "over before it was seen" as string | null } : proprJudge(c, market, doc.size, book, now, doc.scale?.[his.id] ?? 1, brokeFor(doc, his));
+        // The coach who is out on a candle's close: on, its stop on the book is the wider one, so what it may lose
+        // is counted to there from the start.
+        const wide = ticket && market && !market.other ? wideStop(c, ticket, gap, market.szDecimals) : null;
+        if (ticket && wide) ticket = { ...ticket, risk: Math.round([{ entry: ticket.entry, size: ticket.size }, ...(ticket.rungs ?? [])].reduce((x, r) => x + r.size * (Math.abs(r.entry - wide.hard) + r.entry * 2 * PROPR_FEE), 0) * 100) / 100 };
+        // The cap on what is filled holds for the wider figure too, the same one the running trade is held to.
+        if (ticket && wide && (book.filled ?? book.openRisk) + ticket.risk > PROPR_LIMITS.openRisk * doc.size * (1 + 1e-9)) [ticket, why] = [null, "too much is at risk already"];
         if (ticket && !dayHolds(doc.size, book, ticket.risk)) [ticket, why] = [null, "could pass the day's limit"];
         // Seen short of its entry: remembered, so that it is taken as price goes through, not on a pullback after.
         // Not one whose condition is beyond its entry: there the entry is the pullback he wants, and stays a resting order.
@@ -647,8 +676,9 @@ async function pass(now: number): Promise<void> {
         doc = withDecision(doc, { id: c.id, at: new Date(now).toISOString(), source: String(c.source ?? ""), instrument: c.instrument, side: String(c.side ?? ""), ticket, why }) as ProprLive;
         if (!ticket || !market) continue;
         const plan = pilotPlan(c)!;
-        const { orderGroupId, orders } = proprOrders(account, ticket, (part) => idOf(account, now, c.id, part));
-        const t: LiveTrade = { id: c.id, source: String(c.source ?? ""), instrument: c.instrument, ticket, leverage: market.leverage ?? 1, ...(gap ? { gap } : {}), at: now, posted: posted * 1000, plan: { entry: plan.entry, stop: plan.stop }, conf: callConfidence(c), ...(doc.scale?.[his.id] ? { scale: doc.scale[his.id] } : {}), state: "resting", stop: ticket.stop, took: [], sends: [{ orderGroupId, orders, sent: 0 }], n: 0 };
+        // Sent with the wider stop from the start: the book never shows one that would take it out on a touch of his price.
+        const { orderGroupId, orders } = proprOrders(account, wide ? { ...ticket, stop: wide.hard } : ticket, (part) => idOf(account, now, c.id, part));
+        const t: LiveTrade = { id: c.id, source: String(c.source ?? ""), instrument: c.instrument, ticket, leverage: market.leverage ?? 1, ...(gap ? { gap } : {}), at: now, posted: posted * 1000, plan: { entry: plan.entry, stop: plan.stop }, conf: callConfidence(c), ...(doc.scale?.[his.id] ? { scale: doc.scale[his.id] } : {}), state: "resting", stop: wide ? wide.hard : ticket.stop, ...(wide ? { soft: wide } : {}), took: [], sends: [{ orderGroupId, orders, sent: 0 }], n: 0 };
         // Sent with the owner's own stop or target: they stand, as ones set on the trade do, when the coach gets in.
         const mine = { ...(his.stopBy === "you" ? { stop: ticket.stop } : {}), ...(his.targetBy === "you" && ticket.target != null ? { target: ticket.target } : {}) };
         if (Object.keys(mine).length) t.mine = mine;
