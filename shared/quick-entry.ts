@@ -14,16 +14,15 @@
  */
 import { contractFor, looksLikeFuturesContract } from "./symbols";
 import { conflictWarning, directionWarning, readDirection } from "./direction";
+import { parseTypedNumber } from "./loose-number";
 import { missingRisk } from "./trade-helpers";
 
 export type SizeUnit = "base" | "quote";
 
 /** An empty or half-typed box is not a price: Number("") is 0, and a zero is a level. */
 export const priceOrNull = (v: unknown): number | null => {
-  const t = String(v ?? "").trim().replace(/,/g, "");
-  if (t === "") return null;
-  const n = Number(t);
-  return isFinite(n) ? n : null;
+  if (typeof v === "number") return isFinite(v) ? v : null;
+  return parseTypedNumber(String(v ?? ""));
 };
 
 export interface UnitRead {
@@ -137,6 +136,9 @@ export function quickEntry(v: QuickInput, ctx: QuickContext): QuickAnswer {
   const initialStop = priceOrNull(v.stop);
   const initialTarget = priceOrNull(v.target);
   if (entryPrice == null || !(entryPrice > 0)) return { kind: "fix", message: "An entry price is needed." };
+  // Text that is no number is not an empty box: saved as none, the level would be lost without a word.
+  if (initialStop == null && v.stop.trim()) return { kind: "fix", message: "The stop is not a number." };
+  if (initialTarget == null && v.target.trim()) return { kind: "fix", message: "The target is not a number." };
   if ((initialStop != null && !(initialStop > 0)) || (initialTarget != null && !(initialTarget > 0))) return { kind: "fix", message: "A level cannot be zero or less: clear the box if there is none." };
 
   // The same sentences the full form says, from the same reader.

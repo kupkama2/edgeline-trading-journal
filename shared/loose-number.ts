@@ -53,3 +53,40 @@ export function cleanNumberText(raw: string | null | undefined): string {
   if (!/^\d*\.?\d*$/.test(out) || out === "." || out === "") return "";
   return (negative ? "-" : "") + out;
 }
+
+/** One number as a hand types it: at most one mark, or thousands grouped by three with another mark for the decimals. */
+const TYPED = /^(?:\d+[.,]?\d*|[.,]\d+|[1-9]\d{0,2}([.,\s'’_])\d{3}(?:\1\d{3})*(?:(?!\1)[.,]\d+)?)$/;
+
+/**
+ * A price or an amount typed by hand. As the loose reading, but a slip of the keys is no number: a paste may group
+ * oddly, while "12.5." or "12 5" typed into a risk box is twelve and a half, and never 125.
+ */
+export function parseTypedNumber(raw: string | null | undefined): number | null {
+  const t = String(raw ?? "").trim();
+  // As a number prints itself when it is very small: "1e-7".
+  if (/^\d+(\.\d+)?e-\d+$/i.test(t)) return Number(t);
+  // Without its sign, currency and unit; the loose reading decides whether those are ones it knows.
+  if (!TYPED.test(t.replace(/^[^\d.,]+|[^\d.,]+$/g, ""))) return null;
+  return parseLooseNumber(t);
+}
+
+/** How many times off the prices around it a level can be before it is a slip of the keys, not a level. */
+const LEVEL_FAR = 5;
+
+/**
+ * What a level's box asks for: undefined when nothing changed, null when it was emptied (the owner's own goes, if he had
+ * one), the new price, or NaN for text that is no price near this trade, which the caller must refuse rather than send:
+ * as JSON it would be null, and take his level away. `near` is a price of the same market, the level now or the entry:
+ * it tells "1,195" the decimal from "1,195" the thousands.
+ */
+export function levelEdit(text: string, was: number | null | undefined, own: number | null | undefined, near: number): number | null | undefined {
+  const t = text.trim();
+  if (t === "") return own == null ? undefined : null;
+  const plain = Number(t);
+  // A mark at the end or doubled is a slip, and the loose reading would make "79.5." 795.
+  const slip = /[.,]$|[.,]{2}/.test(t);
+  const readings = slip ? [] : Number.isFinite(plain) ? [plain] : [parseTypedNumber(t), /^\d+,\d+$/.test(t) ? Number(t.replace(",", ".")) : null];
+  const n = readings.find((x) => x != null && x > 0 && x < near * LEVEL_FAR && x > near / LEVEL_FAR);
+  if (n == null) return NaN;
+  return n === was ? undefined : n;
+}

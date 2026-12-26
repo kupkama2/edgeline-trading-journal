@@ -4,6 +4,7 @@
  */
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { levelEdit } from "@shared/loose-number";
 import { fmtFees, fmtMoney } from "@shared/metrics";
 import { coachName } from "@shared/call-sheet-view";
 import { CONF_BANDS, callConfidence, confidenceSays } from "@shared/pilot";
@@ -138,15 +139,20 @@ function TradeRow({ t, pos, paper, scale, sheet, go }: { t: LiveTrade; pos?: Liv
   const [err, setErr] = useState<string | null>(null);
   const stopNow = t.mine?.stop ?? t.stop;
   const targetNow = t.mine?.target ?? t.ticket.target;
-  const [stop, setStop] = useState(String(stopNow));
-  const [target, setTarget] = useState(targetNow == null ? "" : String(targetNow));
+  // What he typed; null while a box is untouched, which then shows the level in force, the coach's changes included.
+  const [stop, setStop] = useState<string | null>(null);
+  const [target, setTarget] = useState<string | null>(null);
   const send = async (body: object) => {
     setBusy(true);
     setErr(null);
     pressedAt = Date.now();
-    await apiRequest("POST", "/api/call-sheet/propr/live", { ...body, id: t.id }).catch((e) => setErr(plain(e)));
+    const ok = await apiRequest("POST", "/api/call-sheet/propr/live", { ...body, id: t.id }).then(
+      () => true,
+      (e) => (setErr(plain(e)), false),
+    );
     await qc.invalidateQueries({ queryKey: LIVE });
     setBusy(false);
+    return ok;
   };
   /** One name for a half taken off, kept until the server has answered or the record shows it: pressed again before that, it is the same half. */
   const cutKey = useRef<string | null>(null);
@@ -181,9 +187,16 @@ function TradeRow({ t, pos, paper, scale, sheet, go }: { t: LiveTrade; pos?: Liv
   const quit = () => send({ do: "close" });
   /** Only what was changed is sent; an emptied field takes the owner's own away. */
   const edit = () => {
-    const one = (text: string, was: number | null | undefined, own: number | undefined) => (text.trim() === "" ? (own == null ? undefined : null) : Number(text) === was ? undefined : Number(text));
-    const body = { stop: one(stop, stopNow, t.mine?.stop), target: one(target, targetNow, t.mine?.target) };
-    if (body.stop !== undefined || body.target !== undefined) void send({ do: "edit", ...body });
+    setErr(null);
+    const body = {
+      stop: stop == null ? undefined : levelEdit(stop, stopNow, t.mine?.stop, stopNow),
+      target: target == null ? undefined : levelEdit(target, targetNow, t.mine?.target, targetNow ?? stopNow),
+    };
+    if (Number.isNaN(body.stop) || Number.isNaN(body.target)) return setErr(`${Number.isNaN(body.stop) ? "Stop" : "Target"} is not a price near this trade.`);
+    // Only what was sent: something typed while it was on its way stays.
+    const done = () => (setStop((x) => (x === stop ? null : x)), setTarget((x) => (x === target ? null : x)));
+    if (body.stop === undefined && body.target === undefined) return done();
+    void send({ do: "edit", ...body }).then((ok) => ok && done());
   };
   const field = "w-24 rounded border border-border bg-background px-2 py-1 text-right text-xs tabular-nums text-foreground";
   const call = t.id.startsWith("lv:") ? undefined : sheet.ctx.trades.find((x) => x.id === t.id);
@@ -234,10 +247,10 @@ function TradeRow({ t, pos, paper, scale, sheet, go }: { t: LiveTrade; pos?: Liv
           {!t.quit && (
             <>
               <label className="flex items-center gap-1.5" title="Your own stop on Propr, in this market's prices. Nearer only: never farther than the one the trade was sized to. Empty goes back to the coach's.">
-                Stop <input value={stop} onChange={(e) => setStop(e.target.value)} inputMode="decimal" className={`${field} ${t.mine?.stop != null ? "border-sky-500/60" : ""}`} data-testid={`propr-stop-${t.id}`} />
+                Stop <input value={stop ?? String(stopNow)} onChange={(e) => setStop(e.target.value)} inputMode="decimal" className={`${field} ${t.mine?.stop != null ? "border-sky-500/60" : ""}`} data-testid={`propr-stop-${t.id}`} />
               </label>
               <label className="flex items-center gap-1.5" title="Your own target on Propr, in this market's prices">
-                Target <input value={target} onChange={(e) => setTarget(e.target.value)} inputMode="decimal" className={`${field} ${t.mine?.target != null ? "border-sky-500/60" : ""}`} data-testid={`propr-target-${t.id}`} />
+                Target <input value={target ?? (targetNow == null ? "" : String(targetNow))} onChange={(e) => setTarget(e.target.value)} inputMode="decimal" className={`${field} ${t.mine?.target != null ? "border-sky-500/60" : ""}`} data-testid={`propr-target-${t.id}`} />
               </label>
               <button type="button" disabled={busy} onClick={edit} className="rounded border border-primary bg-primary px-2.5 py-1 font-medium text-primary-foreground disabled:opacity-50" data-testid={`propr-edit-${t.id}`}>Set</button>
             </>
