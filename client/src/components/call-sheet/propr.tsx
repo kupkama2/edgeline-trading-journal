@@ -150,7 +150,7 @@ function HandOrder({ o }: { o: DeskOrder }) {
   );
 }
 function HandPosition({ p }: { p: DeskPosition }) {
-  const s = useProprSend();
+  const s = useProprSend(`position ${p.id}`, true);
   // What he typed; null while a box is untouched, which then shows the level on the account.
   const [stop, setStop] = useState<string | null>(null);
   const [target, setTarget] = useState<string | null>(null);
@@ -493,7 +493,7 @@ function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }
           )}
         </div>
       )}
-      {group("Open", open, others.length + seen.length > 0 && [...others.map((p) => <HandPosition key={`${p.id} ${p.stop} ${p.target}`} p={p} />), ...seen.map((p) => <HandRow key={p.id} id={p.id} coin={p.coin} side={p.side} pnl={p.pnl} what="">Propr did not give its orders</HandRow>)])}
+      {group("Open", open, others.length + seen.length > 0 && [...others.map((p) => <HandPosition key={p.id} p={p} />), ...seen.map((p) => <HandRow key={p.id} id={p.id} coin={p.coin} side={p.side} pnl={p.pnl} what="">Propr did not give its orders</HandRow>)])}
       {group("Orders", resting, loose.length > 0 && loose.map((o) => <HandOrder key={o.id} o={o} />))}
       {group("Closed", done)}
       {d.waiting.length > 0 && (

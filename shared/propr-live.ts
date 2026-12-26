@@ -360,6 +360,8 @@ export function mineProblem(t: LiveTrade, mine: { stop?: number; target?: number
   const bad = (x: number | undefined) => x != null && !(Number.isFinite(x) && x > 0);
   if (bad(stop) || bad(target)) return "That is not a price.";
   if (stop != null && dir * (stop - t.ticket.stop) < 0) return "The stop can be moved nearer, not farther than the one the trade was sized to.";
+  // An order still waiting: a stop on the wrong side of its entry would close it at the market as it fills.
+  if (stop != null && t.state === "resting" && dir * (t.ticket.entry - stop) <= 0) return "The stop has to be behind the entry.";
   if (stop != null && mark != null && mark > 0 && dir * (mark - stop) <= 0) return "That stop is past the price now. Use Close trade.";
   if (target != null && dir * (target - (mark != null && mark > 0 && t.state === "open" ? mark : t.ticket.entry)) <= 0) return "The target has to be past the price.";
   if (stop != null && target != null && dir * (target - stop) <= 0) return "The target has to be past the stop.";
