@@ -396,7 +396,15 @@ curl -X POST "https://<host>/api/call-sheet/push" \
 curl "https://<host>/api/call-sheet/pull?collection=meta&id=coachPrefs" -H "Authorization: Bearer $CALL_SHEET_TOKEN"
 curl "https://<host>/api/call-sheet/pull?collection=calls&since=2026-01-05T00:00:00.000Z" -H "Authorization: Bearer $CALL_SHEET_TOKEN"
 curl "https://<host>/api/call-sheet/pull?collection=trades&ids=1" -H "Authorization: Bearer $CALL_SHEET_TOKEN"
+
+# what the last week's reading left undone: {"gaps":[{key, kind, source, what}]}
+curl "https://<host>/api/call-sheet/gaps" -H "Authorization: Bearer $CALL_SHEET_TOKEN"
 ```
+
+A gap is a scheduled show with no video, a video not read, a plan with a price
+that no trade carries, a trade with no entry, side or stop, or a trade saved
+twice. One that is right as it is gets settled with its key and the reason:
+`{"op":"update","collection":"meta","id":"gapsDone","data":{"<key>":"cancelled"}}`.
 
 Collections: `calls` (id `<date>__<coach>`), `trades`, `videos`, `days`,
 `meta` and `candles`. `meta/sources` names the coaches

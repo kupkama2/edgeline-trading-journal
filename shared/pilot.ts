@@ -291,6 +291,12 @@ export interface PilotFunding {
 }
 
 /**
+ * Whose bars a trade is followed on. A call can be put under another market later (an S&P call saved as the future that
+ * was read off a cash index chart): what was filled stays on the prices it was filled at, a waiting order moves with it.
+ */
+export const pricedAs = (pos: PilotPos | null, t: Pick<CoachTrade, "instrument">): string => (pos && wasFilled(pos) ? pos.instrument : t.instrument);
+
+/**
  * One trade's position moved on through the bars after the last one read. `pos` null: the pilot has not seen the
  * trade yet. Returns the position as it stands (null when there is nothing to take), never the object passed in.
  * The bars must be over: each is read once. `src` is where they come from, which says what kind of market it is.
@@ -319,6 +325,8 @@ export function stepPilot(pos: PilotPos | null, t0: CoachTrade, bars: PilotBar[]
   const closedAt = coachDone ? secOf(t.closedAt) : null;
   const expires = secOf(t.expiresAt) ?? p.seenAt + PILOT_WAIT_MS / 1000;
   if (p.state === "waiting") {
+    // Another market's prices: which way round the entry lies, and whether his trigger has been, is seen anew on them.
+    if (p.instrument !== t.instrument) p = { ...p, instrument: t.instrument, via: undefined };
     if (src) p.market = marketOf(p.instrument, src);
     // He changed the order before it filled: so does the pilot.
     const plan = pilotPlan(t);
