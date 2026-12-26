@@ -50,6 +50,8 @@ export interface StoredPost extends IntakePost {
   finishedAt?: string;
   status: PostStatus;
   receivedAt: string;
+  /** When a fuller copy put it in line to be read again. */
+  queuedAt?: string;
   attribution?: string;
   reading?: Pick<ParsedPost, "items" | "trades" | "headline">;
   coach?: string | null;

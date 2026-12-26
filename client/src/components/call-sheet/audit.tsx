@@ -1,3 +1,4 @@
+import { fmtMoney, fmtR } from "@shared/metrics";
 import { PlaybookReview, ReviewResults } from "./playbook";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -26,7 +27,11 @@ function Decision({ name, value, plan }: { name: string; value: Outcome; plan: O
       </div>
       <p>{value.detail}</p>
       {differences.length > 0 && <p className="tabular-nums text-muted-foreground">{differences.join(" · ")}</p>}
-      {!!value.at && <p className="text-muted-foreground">{when(value.at)}</p>}
+      {value.recorded || value.filled || value.closed ? <dl className="space-y-1 pt-1 text-muted-foreground">
+        {([["Recorded",value.recorded],["Filled",value.filled],["Ended",value.closed]] as const).map(([label,at]) =>
+          at ? <div key={label} className="flex flex-wrap justify-between gap-1"><dt>{label}</dt><dd>{when(at)}</dd></div> : null)}
+      </dl> : value.at ? <p className="text-muted-foreground">{when(value.at)}</p> : null}
+      {(value.resultR != null || value.pnl != null) && <p className="font-medium tabular-nums">Result · {value.resultR != null ? fmtR(value.resultR) : fmtMoney(value.pnl)}</p>}
     </div>
   );
 }
@@ -46,7 +51,15 @@ function Edited({ before, after }: { before: string; after: string }) {
   return <>{after.slice(0,start)}<mark className="bg-amber-500/25 text-foreground">{after.slice(start,cut)}</mark>{after.slice(cut)}</>;
 }
 
+function elapsed(a?:string,b?:string) {
+  const ms = Date.parse(b ?? "")-Date.parse(a ?? "");
+  if (!Number.isFinite(ms) || ms < 0) return null;
+  if (ms >= 3600000) return Math.floor(ms/3600000)+"h "+Math.floor(ms/60000%60)+"m";
+  return ms < 60000 ? (ms/1000).toFixed(1)+"s" : Math.floor(ms/60000)+"m "+Math.floor(ms/1000%60)+"s";
+}
 function Message({ post: p }: { post: SourcePost }) {
+  const delivery = elapsed(p.postedAt,p.receivedAt);
+  const processing = elapsed(p.queuedAt ?? p.receivedAt,p.finishedAt);
   const discord = p.source !== "youtube";
   const link = p.url && /^https:\/\/(?:[a-z]+\.)?discord\.com\/channels\/\d+\/\d+\/\d+$/.test(p.url) ? p.url : null;
   return (
@@ -56,6 +69,9 @@ function Message({ post: p }: { post: SourcePost }) {
         <span className="text-muted-foreground">{p.channelName} · {when(p.postedAt)}</span>
         {link && <a className="ml-auto inline-flex items-center gap-1 hover:underline" href={link} target="_blank" rel="noreferrer">Open Discord <ExternalLink size={12}/></a>}
       </div>
+      {discord && (delivery || processing) && <p className="text-xs text-muted-foreground">
+        {[delivery && "Delivery " + delivery, processing && "Queue + parsing " + processing].filter(Boolean).join(" · ")}
+      </p>}
       <blockquote className="max-h-56 overflow-y-auto whitespace-pre-wrap rounded-md border-l-2 border-primary bg-secondary/60 p-3 text-sm">{p.text || "No text captured"}{p.images > 0 && <span className="block text-xs text-muted-foreground">{p.images} image(s) attached</span>}</blockquote>
       {p.editedAt && <p className="text-xs text-muted-foreground">Already edited when captured · {when(p.editedAt)}</p>}
       {p.edits.length > 0 && <div className="space-y-2 rounded-md border border-amber-500/40 p-3">

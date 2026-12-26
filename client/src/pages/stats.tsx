@@ -1,3 +1,4 @@
+import { Practice } from "@/components/chart/practice";
 import { useLayout } from "@/lib/layout";
 /**
  * Everything the log adds up to, on one tab.
@@ -125,6 +126,7 @@ export default function Stats() {
         <span className="mr-auto text-xs text-muted-foreground" aria-live="polite">{isLoading ? "Loading…" : n + (n === 1 ? " closed trade" : " closed trades")}</span>
         <div className="order-last flex w-full flex-wrap items-center gap-2 sm:order-none sm:w-auto empty:hidden">
           <ChapterSwitch compact />
+          <Practice trades={scoped}/>
           <StatsFilters count={n} />
         </div>
         <DenomToggle />

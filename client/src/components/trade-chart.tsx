@@ -516,6 +516,7 @@ export function Candles({
   exitMs,
   loadPage,
   seriesKey,
+  zoomKey, zoomMemory,
   held = false,
   height = HEIGHT,
   entryActions,
@@ -585,6 +586,8 @@ export function Candles({
   loadPage?: (before: number) => Promise<{ candles?: Candle[] }>;
   /** What "a new set of bars" means when there is no trade id: the symbol. */
   seriesKey?: string;
+  zoomKey?: string;
+  zoomMemory?: Map<string,number>;
   /** The bars are still the ones shown before (another market's or timeframe's), kept up until the asked ones are in. */
   held?: boolean;
   height?: number;
@@ -779,6 +782,25 @@ export function Candles({
   const exhaustedRef = useRef(false);
   /** Charts already replaced, not yet taken apart. */
   const gone = useRef<IChartApi[]>([]);
+  // Remember horizontal scale only, and only once the owner has zoomed. Reopen on the latest candle, never an old trade or price range.
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!zoomKey || !zoomMemory || !host) return;
+    let zoomed = false;
+    const mark = () => void (zoomed = true);
+    // The wheel, a pinch, or a pull on the time axis.
+    const by = ["wheel", "pointerdown"] as const;
+    for (const e of by) host.addEventListener(e, mark, { capture: true, passive: true });
+    return () => {
+      for (const e of by) host.removeEventListener(e, mark, { capture: true });
+      // The chart as it is on leaving: the one of the first market is made after this effect has run.
+      const spacing = zoomed && api.current?.chart.timeScale().options().barSpacing;
+      if (!spacing || !Number.isFinite(spacing)) return;
+      zoomMemory.delete(zoomKey);
+      zoomMemory.set(zoomKey, spacing);
+      if (zoomMemory.size > 48) zoomMemory.delete(zoomMemory.keys().next().value!);
+    };
+  }, [zoomKey,zoomMemory]);
   const api = useRef<{
     chart: IChartApi;
     series: ISeriesApi<"Candlestick">;
@@ -2565,7 +2587,11 @@ export function Candles({
       } else if (from != null) {
         const i = candles.findIndex((k) => k.t >= from);
         if (i > 12) a.chart.timeScale().setVisibleLogicalRange({ from: i - 12, to: candles.length + 3 + aheadRef.current });
-      } else showLatest(a.chart, candles.length);
+      } else {
+        const spacing = zoomKey && zoomMemory?.get(zoomKey);
+        showLatest(a.chart, candles.length);
+        if (spacing) a.chart.timeScale().applyOptions({barSpacing:spacing});
+      }
     }
   }, [candles, direction, entryMs, exitMs, epoch, visibleUntil, events, fills, candleStyle]);
 

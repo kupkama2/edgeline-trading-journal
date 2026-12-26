@@ -36,7 +36,7 @@ export function report(rows: Row[], now: number): IntakeReport {
     posts: today.length, words: today.reduce((n,p) => n + (p.text.match(/\S+/g)?.length ?? 0), 0),
     measured: measured.length, tokens: usage.reduce((n,u) => n + u.input + u.output,0), cost: estimate(usage),
     delivery: percentiles(today.map(p => Date.parse(p.receivedAt) - time(p))),
-    completion: percentiles(today.filter(p => p.status === "noise" || p.status === "parsed").map(p => Date.parse(p.finishedAt ?? "") - Date.parse(p.receivedAt))),
+    completion: percentiles(today.filter(p => p.status === "noise" || p.status === "parsed").map(p => Date.parse(p.finishedAt ?? "") - Date.parse(p.queuedAt ?? p.receivedAt))),
     week: { saved: rows.length, edited: rows.filter(r => r.post.reworded || r.post.editedAt).length, eligible: candidates.length },
     candidates: candidates.slice(0,100).map(r => r.id),
     available: remaining(now), drain: process.env.CALL_SHEET_DRAIN === "on",

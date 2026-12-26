@@ -148,7 +148,7 @@ export function useTerminalCandles(symbol: string | null, interval: string, feed
   });
 }
 /** How bars a chart draws are read, whoever asks for them. */
-const drawn = {
+export const drawn = {
   // One answer refused (the exchange asks for a pause, a dropped connection) must not take the chart away: asked
   // again at once, and soon after that. A market that is not there is not asked for again.
   retry: (n: number, e: Error) => n < 3 && !/^4(?!08|29)\d\d\b/.test(e.message),

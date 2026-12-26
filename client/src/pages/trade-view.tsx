@@ -1550,7 +1550,7 @@ export function TradeBody({
                 >
                   {m.managementDeltaR != null ? (
                     <>
-                      vs leaving the plan alone:{" "}
+                      vs original plan{" "}
                       <span
                         className={
                           m.managementDeltaR >= 0 ? "text-gain" : "text-loss"
@@ -1561,7 +1561,7 @@ export function TradeBody({
                       </span>
                     </>
                   ) : (
-                    "your call, not the plan's — log the no-management outcome to price it"
+                    "Original outcome not logged"
                   )}
                 </span>
               )}
