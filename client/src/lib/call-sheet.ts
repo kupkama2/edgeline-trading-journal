@@ -160,6 +160,8 @@ export function useCallSheet(bars: "all" | "last" | "none" = "all"): CallSheet {
     gcTime: bars === "all" ? Infinity : undefined,
     // One lost request would otherwise leave the page without candles until the next price word.
     retry: 2,
+    // Nor does a longer fault: asked again until an answer comes, while the tab is in front.
+    refetchInterval: (q) => (q.state.status === "error" ? 15_000 : false),
   });
   // No reader may have been there to keep them current (the alerts read the last bars alone). Candles read before
   // this reader came, and written to since (a price word, or a lost line, marks them), are not shown until

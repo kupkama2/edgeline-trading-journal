@@ -335,8 +335,12 @@ async function sendBuilt(req: Request, res: Response, name: string, tag: string,
 type Ahead = "docs" | "candles";
 const ahead: Record<Ahead, { stamp: string; left: number; look: Promise<boolean> | null } | null> = { docs: null, candles: null };
 const SHEET_STAMP = ["calls", "days", "trades", "videos", "meta"];
-const stampOf = (what: Ahead) => (what === "docs" ? callSheetStore.stamp(SHEET_STAMP, META_OUT.filter((id) => id !== "artifactSync")) : callSheetStore.stamp(["candles"]));
-/** True when the documents are not the ones last looked at (a write of this server's own counts too): what was read and built is let go. */
+const stampOf = (what: Ahead) => (what === "docs" ? callSheetStore.stamp(SHEET_STAMP, META_OUT.filter((id) => id !== "artifactSync")) : callSheetStore.seeCandles());
+/**
+ * True when the documents are not the ones last looked at: what was read and built is let go. For the sheet a write
+ * of this server's own counts too. For the candles only another server's does, and the store lets go of those
+ * documents alone (callSheetStore.seeCandles); all of them go at the first look, and at one that failed.
+ */
 function look(what: Ahead): Promise<boolean> {
   const a = ahead[what]!;
   a.look ??= stampOf(what)
@@ -347,7 +351,7 @@ function look(what: Ahead): Promise<boolean> {
       // Taken before whatever is read next, so a write in between shows at the next look. A look that failed keeps the old one.
       const first = a.stamp === "";
       a.stamp = now ?? a.stamp;
-      callSheetStore.reread(what);
+      if (what === "docs" || first || now == null) callSheetStore.reread(what);
       // The other open pages are told by whoever finds it: a later look finds nothing new. Not for a look that failed, or an outage would have the pages asking in a circle.
       if (now != null && !first) tellPage(what === "candles");
       return true;
@@ -555,9 +559,11 @@ export function registerCallSheetRoutes(app: Express): void {
   /** The "Levels" indicator built from the sheet as it is now, to paste into TradingView's Pine editor. */
   app.get("/api/call-sheet/pine", async (_req: Request, res: Response) => sendPine(res));
 
+  // The page asks for every symbol it holds, in the order of the alphabet: one past the end would have no price now and no word that it has none.
+  const LIVE_SYMBOLS = 1000;
   /** The price now of the symbols asked for, where it can be had cheaply: laid over the last candle by the page between price runs. */
   app.get("/api/call-sheet/last", async (req: Request, res: Response) => {
-    const symbols = Array.from(new Set(String(req.query.symbols ?? "").toUpperCase().split(","))).filter((k) => /^[A-Z0-9]{1,12}$/.test(k)).slice(0, 120);
+    const symbols = Array.from(new Set(String(req.query.symbols ?? "").toUpperCase().split(","))).filter((k) => /^[A-Z0-9]{1,12}$/.test(k)).slice(0, LIVE_SYMBOLS);
     res.setHeader("Cache-Control", "private, no-store");
     if (typeof req.query.coins === "string") {
       res.json(await orderMids(req.query.coins.split(",").slice(0, 120)));
@@ -588,6 +594,8 @@ export function registerCallSheetRoutes(app: Express): void {
     }
     const since = /^\d{1,15}$/.test(String(req.query.since ?? "")) ? Number(req.query.since) : null;
     if (since != null) {
+      // What another server wrote is noted first, so it is among what changed.
+      await proven("candles");
       const gen = callSheetGen.candles;
       const delta = await candlesDelta(since, gen);
       if (delta) return void (await sendBuilt(req, res, "candles-delta", `W/"cd-${since}-${gen}-${lastPriceRun?.at ?? 0}"`, `{${delta},"prices":${JSON.stringify(lastPriceRun)}}`));
