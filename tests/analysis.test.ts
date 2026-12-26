@@ -88,11 +88,11 @@ describe("drawdown", () => {
       trade({ exitTime: localIso(2026, 8, 3 + i, 10), exitPrice: 100 + 10 * r }),
     );
     const dd = drawdown(days);
-    expect(dd.maxDrawdownR).toBe(3); // peak 2 → trough -1
-    expect(dd.troughDay).toMatch(/2026-08-05/);
-    expect(dd.troughLengthDays).toBe(2);
-    expect(dd.recovered).toBe(true);
-    expect(dd.currentDrawdownR).toBe(0);
+    expect(dd.r.max).toBe(3); // peak 2 → trough -1
+    expect(dd.r.troughDay).toMatch(/2026-08-05/);
+    expect(dd.r.days).toBe(2);
+    expect(dd.r.recovered).toBe(true);
+    expect(dd.r.current).toBe(0);
     expect(dd.bestDay!.r).toBe(4);
     expect(dd.worstDay!.r).toBe(-2);
     expect(dd.equityR.map((e) => e.cumulativeR)).toEqual([2, 1, -1, 3]);
@@ -103,8 +103,26 @@ describe("drawdown", () => {
       trade({ exitTime: localIso(2026, 8, 3 + i, 10), exitPrice: 100 + 10 * r }),
     );
     const dd = drawdown(days);
-    expect(dd.recovered).toBe(false);
-    expect(dd.currentDrawdownR).toBe(3);
+    expect(dd.r.recovered).toBe(false);
+    expect(dd.r.current).toBe(3);
+  });
+
+  // [day, exit price, size, stop]: entry is 100 throughout.
+  const book = (...rows: [number, number, number, (number | null)?][]) =>
+    drawdown(rows.map(([day, exitPrice, size, initialStop = 90]) => trade({ exitTime: localIso(2026, 8, day, 10), exitPrice, size, initialStop })));
+
+  it("counts a loss without a stop in the dollar drawdown, which R cannot see", () => {
+    const dd = book([3, 110, 100], [4, 70, 100, null], [5, 102, 100]);
+    expect(dd.r).toMatchObject({ max: 0, troughDay: null, current: 0 });
+    expect(dd.pnl).toMatchObject({ max: 3000, days: 1, recovered: false, current: 2800 });
+    expect(dd.pnl.troughDay).toMatch(/2026-08-04/);
+  });
+
+  it("finds the dollar drawdown on the dollar curve when sizes differ", () => {
+    // R: +1, -1, +0.5, -1. Dollars: +100, -100, +900, -20.
+    const dd = book([3, 110, 10], [4, 90, 10], [5, 105, 180], [6, 90, 2]);
+    expect(dd.r).toMatchObject({ max: 1.5, days: 3, recovered: false });
+    expect(dd.pnl).toMatchObject({ max: 100, days: 1, recovered: true, current: 20 });
   });
 });
 

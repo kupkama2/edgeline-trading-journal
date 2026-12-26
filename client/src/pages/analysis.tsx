@@ -215,6 +215,7 @@ export default function Analysis({ embedded = false, overview = false }: { embed
 
   const closed = useMemo(() => closedTrades(scoped), [scoped]);
   const dd = useMemo(() => drawdown(scoped), [scoped]);
+  const fall = denom === "USD" ? dd.pnl : dd.r;
   const st = useMemo(() => streaks(scoped), [scoped]);
   const sim = useMemo(
     () => simulate(scoped, { horizon, runs: 2000, blockSize: blocky ? 4 : 1 }),
@@ -326,20 +327,20 @@ export default function Analysis({ embedded = false, overview = false }: { embed
             /* Both legs negated: a drawdown is a fall, and fmtR signs its
                input — so the positive magnitude the module reports would
                print as "+2.00R", which reads as a gain. */
-            value={fig(-dd.maxDrawdownR, -dd.maxDrawdownPnL)}
+            value={fig(-dd.r.max || 0, -dd.pnl.max || 0)}
             hint={
-              dd.troughDay
-                ? `${dd.troughLengthDays}d to ${dd.troughDay}${dd.recovered ? " · recovered" : " · not recovered"}`
+              fall.troughDay
+                ? `${fall.days}d to ${fall.troughDay}${fall.recovered ? " · recovered" : " · not recovered"}`
                 : "no decline yet"
             }
-            tone={dd.maxDrawdownR > 0 ? "bad" : undefined}
+            tone={fall.max > 0 ? "bad" : undefined}
             testId="stat-max-drawdown"
           />
           <Stat
             label="Currently"
-            value={dd.currentDrawdownR > 0 ? fig(-dd.currentDrawdownR, -dd.currentDrawdownPnL) : "at highs"}
-            hint={dd.currentDrawdownR > 0 ? "below your peak" : "no open drawdown"}
-            tone={dd.currentDrawdownR > 0 ? "bad" : "good"}
+            value={fall.current > 0 ? fig(-dd.r.current, -dd.pnl.current) : "at highs"}
+            hint={fall.current > 0 ? "below your peak" : "no open drawdown"}
+            tone={fall.current > 0 ? "bad" : "good"}
           />
           <Stat
             label="Longest win run"

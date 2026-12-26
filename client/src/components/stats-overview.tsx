@@ -43,7 +43,7 @@ export function StatsOverview({ trades, tags }: { trades: TradeWithTags[]; tags:
   const metrics = [
     ["Win rate", a.winRate == null ? "—" : Math.round(a.winRate * 100) + "%"],
     ["Avg win / loss", [a.avgWinR, a.avgLossR].map(x => x == null ? "—" : Math.abs(x).toFixed(1) + "R").join(" / ")],
-    ["Max drawdown", usd ? fmtMoney(-dd.maxDrawdownPnL || 0) : a.drawdown ? fmtR(-a.drawdown.r, 1) : "0R"],
+    ["Max drawdown", usd ? fmtMoney(-dd.pnl.max || 0) : a.drawdown ? fmtR(-a.drawdown.r, 1) : "0R"],
   ];
   return (
     <section data-tour="stats-answer" data-testid="card-stats-answer" className={`grid overflow-hidden rounded-xl border border-card-border bg-card ${factors ? "lg:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)]" : ""}`}>
@@ -53,7 +53,7 @@ export function StatsOverview({ trades, tags }: { trades: TradeWithTags[]; tags:
             {usd ? "Net P&L" : "Net R"}
             <strong className={`text-2xl font-semibold tracking-tight tabular-nums ${total == null ? "" : tone(total)}`}>{usd ? fmtMoney(total) : fmtR(total, 1)}</strong>
           </h2>
-          <span className="text-xs text-muted-foreground">{a.measured < a.trades ? `${a.trades - a.measured} without a stop` : "Daily equity"}</span>
+          <span className="text-xs text-muted-foreground">{a.measured < a.trades ? `${a.trades - a.measured} without R` : "Daily equity"}</span>
         </div>
         {points.length >= 2 && total != null ? <div className="mt-4">
           <EquityCurve compact key={usd ? "usd" : "r"} points={points} onSelect={day => { setJumpDay(day); navigate("/calendar"); }} />
