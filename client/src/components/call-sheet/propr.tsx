@@ -89,10 +89,10 @@ function KeyForm({ saved }: { saved?: boolean }) {
 function Meter({ what, title: hint, value, end, good }: { what: string; title: string; value: number; end: number; good?: boolean }) {
   const used = Math.min(1, Math.max(0, (good ? value : -value) / end));
   return (
-    <div className="min-w-[9rem] flex-1 space-y-1" title={hint} data-testid={`propr-meter-${what.toLowerCase()}`}>
-      <p className="flex items-baseline justify-between gap-2 text-[11px] text-muted-foreground">
+    <div className="min-w-0 space-y-2" title={hint} data-testid={`propr-meter-${what.toLowerCase()}`}>
+      <p className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
         {what}
-        <span className="tabular-nums"><b className={`text-sm ${tone(value)}`}>{fmtMoney(value)}</b> / {fmtFees(end)}</span>
+        <span className="ml-auto tabular-nums"><b className={`text-sm ${tone(value)}`}>{fmtMoney(value)}</b> / {fmtFees(end)}</span>
       </p>
       <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
         <div className={`h-full rounded-full ${good ? "bg-gain" : "bg-loss"}`} style={{ width: `${used * 100}%` }} />
@@ -306,7 +306,7 @@ function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }
   };
   const running = d.trades.some((t) => t.state !== "done");
   const button = (what: Press, name: string, main: boolean) => (
-    <button type="button" disabled={!!busy} onClick={() => press(what)} className={`rounded border px-2.5 py-1 text-xs font-medium disabled:opacity-50 ${main ? "border-primary bg-primary text-primary-foreground" : "border-border hover:bg-secondary"}`} data-testid={`propr-${what}`}>
+    <button type="button" disabled={!!busy} onClick={() => press(what)} className={`rounded-md border px-3 py-2 text-xs font-medium disabled:opacity-50 ${main ? "border-primary bg-primary text-primary-foreground" : "border-border hover:bg-secondary"}`} data-testid={`propr-${what}`}>
       {busy === what ? `${name}…` : name}
     </button>
   );
@@ -342,9 +342,9 @@ function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }
   return (
     <section className="space-y-5" data-testid="propr-live">
       <div className="flex flex-wrap items-center gap-2">
-        <h3 className={title}>Propr <span className="font-normal normal-case tracking-normal">{d.size > 0 ? `${fmtFees(d.size)} · ` : ""}{d.on ? "on" : "off"}</span></h3>
+        <h3 className={title}>Account <span className="font-normal normal-case tracking-normal">{d.size > 0 ? `${fmtFees(d.size)} · ` : ""}{d.on ? "on" : "off"}</span></h3>
         {old && <span className="text-xs text-amber-500">read {fmtCallTime(d.at! / 1000)}</span>}
-        <span className="ml-auto flex gap-2">
+        <span className="ml-auto flex flex-wrap justify-end gap-2">
           {ready && d.testOther?.state !== "passed" && button("testOther", "Test other markets", false)}
           {d.on ? button("stop", "Stop", false) : (
             <>
@@ -356,17 +356,17 @@ function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }
       </div>
       {(err ?? d.halted ?? failed) && <p className="text-xs text-loss" data-testid="propr-problem">{err ?? d.halted ?? `Test failed: ${failed}`}</p>}
       {d.size > 0 && d.total != null && (
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-end gap-x-8 gap-y-3">
+        <div className="space-y-4 rounded-xl border border-card-border bg-card p-4 shadow-sm">
+          <div className="grid items-end gap-x-6 gap-y-4 md:grid-cols-[auto_repeat(3,minmax(0,1fr))]">
             <p className="flex flex-col">
-              <span className="text-[11px] text-muted-foreground">Equity</span>
-              <b className="text-2xl tabular-nums" data-testid="propr-equity">{fmtFees(d.size + d.total)}</b>
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Equity</span>
+              <b className="text-2xl tracking-tight tabular-nums" data-testid="propr-equity">{fmtFees(d.size + d.total)}</b>
             </p>
             <Meter what="Today" title="From midnight UTC, open trades included. Propr ends the account at this loss." value={d.day ?? 0} end={PROPR_RULES.day * d.size} />
             <Meter what="Total" title="Propr ends the account at this loss" value={d.total} end={PROPR_RULES.total * d.size} />
             <Meter what="Target" title="Passes the challenge" value={d.total} end={PROPR_RULES.target * d.size} good />
           </div>
-          <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs tabular-nums text-muted-foreground">
+          <div className="flex flex-wrap gap-x-6 gap-y-2 border-t border-border pt-3 text-xs tabular-nums text-muted-foreground">
             <span title="Lost if every open stop is hit">At risk <b className="text-foreground">{fmtFees(open.reduce((s, t) => s + stopRisk(t, posOf(t)?.qty), 0))}</b></span>
             {done.length > 0 && <span title="Winning trades of those closed">Won <b className="text-foreground">{wins}/{done.length}</b></span>}
             {fills.cost != null && <span title={`What the fills cost against the coaches' own entries, on average over ${fills.n} filled trades. Negative is a better price than his.`} data-testid="propr-fill-cost">Fills <b className="text-foreground">{rText(-fills.cost)}</b></span>}

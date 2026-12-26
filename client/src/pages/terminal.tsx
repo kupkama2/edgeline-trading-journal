@@ -27,6 +27,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Activity, AlertTriangle, AlignLeft, AreaChart, ArrowLeftRight, ArrowUpDown, BarChart3, Bell, BellOff, ChartColumnBig, ChevronDown, ChevronsRightLeft, Crosshair, DollarSign, Droplets, ExternalLink, Flame, Gauge, Layers, List, Loader2, Maximize2, Minimize2, MoveVertical, Newspaper, Percent, Pin, PinOff, Rows3, Ruler, Scale, Sigma, Spline, Star, Users, Waves, X, type LucideIcon } from "lucide-react";
 import { LoadBar } from "@/components/load-bar";
 import { FoldedWatchlist, Watchlist, letGo, useWatchlistKeys } from "@/components/terminal/watchlist";
+import { useLayout } from "@/lib/layout";
 import { useLocation, useRoute } from "wouter";
 import { CoachPanel, LevelCard, useMaValues } from "@/components/coach-chart";
 import { linkNames, readLine as readSaid } from "@shared/plan-links";
@@ -235,6 +236,7 @@ function useSteady<A extends unknown[], R>(fn: (...a: A) => R): (...a: A) => R {
 
 function TerminalScreen({ view }: { view: View }) {
   const session = useQuery<SessionResponse>({ queryKey: ["/api/session"] });
+  const focus = useLayout().version === "v5";
   const allowed = session.data?.terminal === true;
   const status = useTerminalStatus(allowed);
   const [account, setAccount] = useState<string | null>(view.current?.account || null);
@@ -257,11 +259,13 @@ function TerminalScreen({ view }: { view: View }) {
   }
 
   return (
-    <div className="space-y-4" data-testid="page-terminal">
+    <div className={focus ? "space-y-2" : "space-y-4"} data-testid="page-terminal">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <Crosshair className="h-5 w-5 text-primary" />
-          <h1 className="text-xl font-bold tracking-tight">Terminal</h1>
+          {!focus && <Crosshair className="h-5 w-5 text-primary" />}
+          <h1 className={focus ? "sr-only" : "text-xl font-bold tracking-tight"}>Terminal</h1>
+          {focus && acct && accounts.length === 1 && <span className="text-sm font-semibold">{acct.name}</span>}
+          {focus && !accounts.length && !status.isLoading && <span className="text-xs font-medium text-muted-foreground" title="No trading key connected. Manage keys in Settings.">Chart only</span>}
           {acct && <EnvBadge env={acct.env} />}
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -288,7 +292,7 @@ function TerminalScreen({ view }: { view: View }) {
         </div>
       </div>
 
-      {accounts.length === 0 && !status.isLoading && (
+      {!focus && accounts.length === 0 && !status.isLoading && (
         <p className="text-xs text-muted-foreground" data-testid="text-terminal-no-key">
           Chart only: no account holds a trading key. Save a Binance key in Settings to send orders from here.
         </p>
@@ -1164,6 +1168,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
     [rules, hlNames],
   );
   // The same functions from one tick to the next, always doing what the latest drawing of the page would.
+  const focusLayout = useLayout().version === "v5";
   const listOpenRow = useSteady((m: ListMarket) => setSymbol(m.charted));
   const listFold = useSteady(() => foldList(false));
   const listUnfold = useSteady(() => foldList(true));
@@ -1232,6 +1237,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
           <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 overflow-hidden bg-card px-3 py-1.5" data-testid="bar-terminal-ticker">
             <Input
               ref={symbolInput}
+              aria-label="Market symbol"
               list="terminal-symbols"
               value={symbol}
               onChange={(e) => setSymbol(e.target.value.toUpperCase().trim())}
@@ -1258,9 +1264,24 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
               <>
                 <Tick k="Mark" v={tk.mark != null ? num(tk.mark) : "—"} />
                 <Tick k="24h change" v={tk.changePct != null ? `${tk.change != null ? num(tk.change) : ""} ${tk.changePct >= 0 ? "+" : ""}${tk.changePct.toFixed(2)}%` : "—"} tone={tk.changePct == null ? "" : up ? UP : DOWN} />
+                {focusLayout ? (
+                  <Popover>
+                    <PopoverTrigger asChild>
+                      <button type="button" className="rounded-md border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground">24h range</button>
+                    </PopoverTrigger>
+                    <PopoverContent className="flex w-auto flex-wrap gap-5 p-3" align="start">
+                      <Tick k="High" v={tk.high != null ? num(tk.high) : "—"} />
+                      <Tick k="Low" v={tk.low != null ? num(tk.low) : "—"} />
+                      <Tick k={`Volume (${quote})`} v={tk.quoteVolume != null ? fmtAmount(tk.quoteVolume, 0) : "—"} />
+                    </PopoverContent>
+                  </Popover>
+                ) : (
+                  <>
                 <Tick k="24h high" v={tk.high != null ? num(tk.high) : "—"} />
                 <Tick k="24h low" v={tk.low != null ? num(tk.low) : "—"} />
                 <Tick k={`24h vol (${quote})`} v={tk.quoteVolume != null ? fmtAmount(tk.quoteVolume, 0) : "—"} />
+                  </>
+                )}
                 <Tick k="Funding / countdown" v={`${tk.fundingRate != null ? `${(tk.fundingRate * 100).toFixed(4)}%` : "—"}${fundingIn != null ? ` / ${hhmmss(fundingIn)}` : ""}`} tone={tk.fundingRate != null ? (tk.fundingRate >= 0 ? UP : DOWN) : ""} />
               </>
             )}

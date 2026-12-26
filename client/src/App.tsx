@@ -17,7 +17,8 @@ import { DenomProvider } from "@/lib/denom";
 import { LayoutProvider, useLayout } from "@/lib/layout";
 import { PublicModeProvider } from "@/lib/public-mode";
 import { ChapterProvider } from "@/lib/chapters";
-import { LoginGate } from "@/components/login-gate";
+import { useQuery } from "@tanstack/react-query";
+import { LoginGate, type SessionResponse } from "@/components/login-gate";
 import NotFound from "@/pages/not-found";
 import { adminOnly, adminOrDemo } from "@/components/admin-only";
 import Journal from "@/pages/journal";
@@ -59,6 +60,8 @@ const CallSheet = adminOnly(lazy(() => import("@/pages/call-sheet")), NotFound);
 const Today = lazy(() => import("@/pages/today"));
 function Home() {
   const { version } = useLayout();
+  const session = useQuery<SessionResponse>({ queryKey: ["/api/session"] });
+  if (version === "v5" && session.data?.admin && session.data.terminal) return <Terminal />;
   return version !== "v2" ? <Today /> : <Journal />;
 }
 
@@ -106,6 +109,7 @@ function AppRouter() {
       <Switch location={onTrade ? lastPage.current : location}>
         {/* Home is the journal under V2 and the Today page under V3; the journal keeps an address of its own either way. */}
         <Route path="/" component={Home} />
+        <Route path="/today" component={Today} />
         <Route path="/journal" component={Journal} />
         <Route path="/calendar" component={Daily} />
         {/* The old address, kept working: it is in bookmarks and in every

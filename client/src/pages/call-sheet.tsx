@@ -1,3 +1,4 @@
+import { useLayout } from "@/lib/layout";
 import { CallAlertsSwitch } from "@/components/call-alerts";
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useRoute } from "wouter";
@@ -166,6 +167,7 @@ const hoursSince = (v: string | number | null | undefined): number | null => {
 export default function CallSheetPage() {
   const [, params] = useRoute("/calls/:tab?/:arg?");
   const [, navigate] = useLocation();
+  const focus = useLayout().version === "v5";
   const sheet = useCallSheet();
   const page = useCallPage(sheet);
   const urlTab: TabId = TABS.some((t) => t.id === params?.tab) ? (params?.tab as TabId) : "pilot";
@@ -177,6 +179,15 @@ export default function CallSheetPage() {
   // A trade that is no longer on the sheet falls through to the traders page, which says so.
   if (!tradeUrl || (!tradeOpen && !sheet.loading)) under.current = { tab: urlTab, arg: urlArg };
   const { tab, arg } = under.current;
+  const tracking = focus && (tab === "pilot" || tab === "propr");
+  const tabs = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const bar = tabs.current;
+    const selected = bar?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (bar && selected && bar.scrollWidth > bar.clientWidth) {
+      bar.scrollLeft = selected.offsetLeft - (bar.clientWidth - selected.offsetWidth) / 2;
+    }
+  }, [tab]);
   const go = (t: TabId, a?: string | null) => navigate(`/calls/${t}${a ? `/${encodeURIComponent(a)}` : ""}`);
   const feed = sheet.data?.meta.feed as { lastRunAt?: string | number; lastChangeAt?: string | number } | undefined;
   const prices = sheet.prices;
@@ -213,21 +224,21 @@ export default function CallSheetPage() {
   const Section = { desk: DeskSection, symbols: SymbolsSection, coaches: CoachesSection, videos: VideosSection, traders: TradersSection, pilot: PilotSection, propr: ProprSection }[tab];
 
   return (
-    <div className="mx-auto w-full max-w-[1500px] space-y-4 px-3 py-4 max-sm:px-0 max-sm:pt-0 sm:px-5" data-testid="page-call-sheet">
-      <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
+    <div className="mx-auto w-full max-w-[1500px] space-y-4" data-testid="page-call-sheet">
+      <header className="flex flex-wrap items-end gap-x-4 gap-y-2">
         <div>
-          <h1 className="text-lg font-semibold tracking-tight">Call sheet</h1>
-          <p className="text-xs text-muted-foreground max-sm:hidden">Bias and levels from every coach, charted and tracked.</p>
+          <h1 className="text-xl font-bold tracking-tight">{tracking ? (tab === "pilot" ? "Pilot" : "Propr") : "Call sheet"}</h1>
+          {!focus && <p className="text-xs text-muted-foreground max-sm:hidden">Bias and levels from every coach, charted and tracked.</p>}
         </div>
         {/* When each half last ran, so a quiet page is told apart from a stopped one. */}
-        <p className="text-[11px] text-muted-foreground" data-testid="text-call-status">
+        <p className="ml-auto text-xs text-muted-foreground" data-testid="text-call-status">
           <span className={stale ? "font-medium text-amber-500" : ""} title={stale ? "The hourly reading of the coaches' channels has not written for a while: check that the task is running." : undefined}>
             Coaches read {ago(lastRead)}
           </span>{" "}
           · prices {prices ? `${ago(prices.at)}${prices.failed.length ? ` (no feed: ${prices.failed.join(", ")})` : ""}` : prices === null ? "not read yet" : "…"}
         </p>
         {sheet.data?.copy && <RefreshNow copy={sheet.data.copy} />}
-        <CopyIndicator />
+        {!tracking && <CopyIndicator />}
         {intake?.counts && (intake.counts.new || intake.counts.failed || intake.counts.unassigned) ? (
           <p className="w-full text-[11px] text-muted-foreground sm:w-auto" data-testid="text-call-intake" title="Posts the intake holds: waiting to be read, failed after its tries, or from a channel with no coach mapped">
             intake: new {intake.counts.new ?? 0} · <span className={intake.counts.failed ? "text-loss" : ""}>failed {intake.counts.failed ?? 0}</span> · unassigned {intake.counts.unassigned ?? 0}
@@ -240,15 +251,15 @@ export default function CallSheetPage() {
           </p>
         )}
       </header>
-      <div className="flex flex-wrap gap-1 border-b border-border max-sm:-mx-4 max-sm:flex-nowrap max-sm:gap-0 max-sm:overflow-x-auto max-sm:px-1 max-sm:[scrollbar-width:none]" role="tablist" aria-label="Call sheet sections">
-        {TABS.map((t) => (
-          <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => go(t.id)} className={`-mb-px shrink-0 whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium ${tab === t.id ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`} data-testid={`tab-calls-${t.id}`}>
+      {!tracking && <div ref={tabs} className="relative flex gap-1 overflow-x-auto rounded-lg border border-border bg-muted/40 p-1 [scrollbar-width:none]" role="tablist" aria-label="Call sheet sections">
+        {TABS.filter((t) => !focus || (t.id !== "pilot" && t.id !== "propr")).map((t) => (
+          <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => go(t.id)} className={`flex shrink-0 grow items-center justify-center whitespace-nowrap rounded-md px-2 py-2 text-[13px] font-medium transition-colors ${tab === t.id ? "bg-card font-semibold text-foreground shadow-sm ring-1 ring-inset ring-border" : "text-muted-foreground hover:bg-secondary hover:text-foreground"}`} data-testid={`tab-calls-${t.id}`}>
             {t.label}
-            <kbd className="ml-1.5 hidden rounded border border-border px-1 text-[11px] font-normal text-muted-foreground lg:inline">{TABS.indexOf(t) + 1}</kbd>
+            <kbd className="ml-2 hidden font-mono text-[11px] font-normal text-muted-foreground xl:inline">{TABS.indexOf(t) + 1}</kbd>
             {t.id === "videos" && newVideos > 0 && <span className="ml-1.5 text-[11px] tabular-nums text-primary">{newVideos}</span>}
           </button>
         ))}
-      </div>
+      </div>}
       {sheet.loading ? (
         <p className="py-16 text-center text-sm text-muted-foreground">Loading calls…</p>
       ) : sheet.error ? (

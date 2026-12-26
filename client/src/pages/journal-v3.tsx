@@ -1,4 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { useLayout } from "@/lib/layout";
 import { Link, useLocation } from "wouter";
 import { ClipboardPaste, EyeOff, SlidersHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -55,6 +56,7 @@ export default function JournalV3() {
   const feeAccounts = useMemo(() => new Set(accountSettings.filter((a) => a.makerFee > 0 || a.takerFee > 0).map((a) => a.name.trim().toLowerCase())), [accountSettings]);
   const { data: marks } = useMarks((trades ?? []).some((t) => t.status === "open" && !t.contract?.trim()));
   const { data: tags = [] } = useMistakeTags();
+  const focus = useLayout().version === "v5";
   const { activeStyleId, scope } = useStyleFilter();
   const [, navigate] = useLocation();
 
@@ -148,7 +150,7 @@ export default function JournalV3() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-baseline gap-x-3">
           <h1 className="text-xl font-bold tracking-tight">Journal</h1>
-          <span className="hidden font-mono text-[11px] text-muted-foreground md:inline">J K move · Enter opens · ] next to review · N full form</span>
+          {!focus && <span className="hidden font-mono text-[11px] text-muted-foreground md:inline">J K move · Enter opens · ] next to review · N full form</span>}
         </div>
         <div className="flex items-center gap-1">
           <Button variant="ghost" size="sm" className={`h-8 px-2 text-xs ${filtered ? "text-primary" : "text-muted-foreground"}`} onClick={() => setFiltersOpen((x) => !x)} aria-expanded={filtersOpen} data-testid="button-toggle-filters">
@@ -175,6 +177,7 @@ export default function JournalV3() {
 
       <QuickEntryBar onLogged={setPicked} />
 
+      <div className={focus && selectedTrade ? "journal-workspace" : "contents"}>
       {/* ------------------------------- the list ------------------------------ */}
       <div className="space-y-3" data-testid="journal-list">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -182,10 +185,10 @@ export default function JournalV3() {
           {chip("open", `Open ${open.length}`)}
           {chip("unreviewed", `Not reviewed ${unreviewed.length}`)}
           <span className="ml-auto font-mono text-xs text-muted-foreground" data-testid="text-open-count">
-            {open.length} open
+            {!focus && `${open.length} open`}
             {exposure.trades > 0 && (
               <>
-                {" · "}
+                {!focus && " · "}
                 {/* Amber, not the loss colour: what the stops would cost, not money lost. */}
                 <span className="font-semibold text-amber-500">{fmtR(-exposure.r)}</span> at risk
               </>
@@ -201,7 +204,7 @@ export default function JournalV3() {
           <>
             {show !== "unreviewed" && (
               <div className="space-y-1.5">
-                {shownOpen.length === 0 && <p className="px-3 py-2 text-xs text-muted-foreground">Nothing open.</p>}
+                {shownOpen.length === 0 && (!focus || show === "open" || !closed.length) && <p className="px-3 py-2 text-xs text-muted-foreground">Nothing open.</p>}
                 {openLines.map((x) => {
                   if (x.kind === "pair")
                     return (
@@ -241,7 +244,7 @@ export default function JournalV3() {
               </div>
             )}
 
-            {show === "unreviewed" && unreviewed.length === 0 && <p className="px-3 py-2 text-sm text-gain">Every closed trade has been gone over.</p>}
+            {show === "unreviewed" && unreviewed.length === 0 && <p className="px-3 py-2 text-sm text-gain">All trades reviewed.</p>}
             {shownDays.map((g, i) => (
               <div key={g.key} data-testid={`day-${g.key}`} data-tour={i === 0 ? "journal-day" : undefined}>
                 <div className="flex items-baseline gap-2 border-b border-border/50 px-3 pb-1">
@@ -289,7 +292,7 @@ export default function JournalV3() {
             <h2 className="text-base font-bold">
               {selectedTrade.symbol} <span className="font-normal text-muted-foreground">{selectedTrade.direction}</span>{" "}
               <span className="text-[11px] font-normal text-muted-foreground">
-                the selected row · {selectedTrade.status === "closed" ? (isReviewed(selectedTrade) ? "reviewed" : "not reviewed yet") : "open"}
+                {selectedTrade.status === "closed" ? (isReviewed(selectedTrade) ? "reviewed" : "not reviewed yet") : "open"}
               </span>
             </h2>
             <span className="flex items-center gap-3 text-xs">
@@ -320,7 +323,7 @@ export default function JournalV3() {
           {closed.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5">
               <span className="text-xs text-muted-foreground" data-testid="pane-progress">
-                {unreviewed.length === 0 ? "Every closed trade has been gone over." : `${closed.length - unreviewed.length} of ${closed.length} closed trades gone over · ${unreviewed.length} to go`}
+                {unreviewed.length === 0 ? "All trades reviewed." : `${closed.length - unreviewed.length} of ${closed.length} reviewed`}
               </span>
               {next != null && (
                 <Button size="sm" variant="outline" className="h-8" onClick={goNext} data-testid="pane-next">
@@ -331,6 +334,8 @@ export default function JournalV3() {
           )}
         </Card>
       )}
+
+      </div>
 
       <ImportTradesDialog open={importing} seedRows={null} seedPositions={null} onClose={() => setImporting(false)} />
       <ResolveTradeDialog trade={resolving} onClose={() => setResolving(null)} />

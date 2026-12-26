@@ -142,3 +142,26 @@ export function activeHref(groups: PlaceGroup[], location: string): string | nul
   if (!best && (location === "/dashboard" || location === "/analysis")) return "/stats";
   return best;
 }
+
+/** V5 gives the owner one row for charting, discovery and tracking. */
+export function focusPlaces(session: SessionResponse | undefined): PlaceGroup[] {
+  const groups = placesFor(session);
+  if (!session?.admin) return groups;
+  const all = groups.flatMap((g) => g.places);
+  const primary = all.filter((p) => ["/terminal", "/screener", "/calls"].includes(p.href));
+  return [
+    {
+      name: "Trading",
+      places: [
+        ...primary.map((p) => p.href === "/calls" ? { ...p, href: "/calls/desk" } : p),
+        { href: "/calls/pilot", label: "Pilot", icon: CandlestickChart, key: "p" },
+        { href: "/calls/propr", label: "Propr", icon: BarChart3, key: "r" },
+      ],
+    },
+    ...groups.map((g) => ({
+      ...g,
+      places: g.places.filter((p) => !primary.includes(p)).map((p) =>
+        p.href === "/" && session.terminal ? { ...p, href: "/today" } : p),
+    })).filter((g) => g.places.length),
+  ];
+}

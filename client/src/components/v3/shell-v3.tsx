@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { useMarks, useTrades } from "@/lib/data";
 import { fmtMoney, fmtR } from "@shared/metrics";
 import { todayBoard } from "@shared/today";
-import { activeHref, mainPlaces, moveItem, orderedGroups, pinPlace, placesFor, readNavPrefs, writeNavPrefs, type NavPrefs, type Place, type PlaceGroup } from "@/components/v3/nav";
+import { focusPlaces, activeHref, mainPlaces, moveItem, orderedGroups, pinPlace, placesFor, readNavPrefs, writeNavPrefs, type NavPrefs, type Place, type PlaceGroup } from "@/components/v3/nav";
 
 /**
  * The V3 layout: the three places the day is spent in across the top, one
@@ -27,7 +27,7 @@ function Kbd({ children }: { children: React.ReactNode }) {
 
 /** A place in the sidebar: a full row when the sidebar is wide, an icon over a short name when it is a rail. */
 function PlaceLink({ p, active, wide, hidden }: { p: Place; active: boolean; wide: boolean; hidden?: boolean }) {
-  const on = active ? "bg-secondary font-semibold text-foreground" : "text-muted-foreground hover:bg-secondary/50 hover:text-foreground";
+  const on = active ? "bg-secondary font-semibold text-foreground ring-1 ring-inset ring-foreground/10" : "text-muted-foreground hover:bg-secondary/50 hover:text-foreground";
   const cls = wide ? `flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px] transition-colors ${on}` : `flex h-9 items-center gap-2 rounded-md px-2.5 text-[13px] transition-colors md:h-12 md:w-[52px] md:flex-col md:justify-center md:gap-0.5 md:px-0 ${on}`;
   const inner = (
     <>
@@ -142,9 +142,12 @@ function useWide(): boolean {
  * `docked` is the V4 arrangement: on a wide window the sidebar stays down the left with its groups named,
  * and the top bar says where you are instead of listing places. On a narrow one it is V3.
  */
-export function ShellV3({ session, strip, foot, docked = false, children }: { session: SessionResponse | undefined; strip: React.ReactNode; foot: React.ReactNode; docked?: boolean; children: React.ReactNode }) {
-  const dock = useWide() && docked;
+export function ShellV3({ session, strip, foot, docked = false, focus = false, notices, children }: { session: SessionResponse | undefined; strip: React.ReactNode; foot: React.ReactNode; docked?: boolean; focus?: boolean; notices?: React.ReactNode; children: React.ReactNode }) {
+  const [statusOpen, setStatusOpen] = useState(false);
   const [location, navigate] = useLocation();
+  const trading = focus && !!session?.admin;
+  const terminal = trading && ((location === "/" && session?.terminal) || location === "/terminal" || location.startsWith("/terminal/"));
+  const dock = useWide() && docked && !trading;
   // How the reader arranged the two bars, kept on this device; edit mode is where they change it.
   const [prefs, setPrefs] = useState<NavPrefs>(readNavPrefs);
   const [editing, setEditing] = useState(false);
@@ -152,7 +155,7 @@ export function ShellV3({ session, strip, foot, docked = false, children }: { se
     setPrefs(p);
     writeNavPrefs(p);
   };
-  const groups = useMemo(() => orderedGroups(placesFor(session), prefs), [session, prefs]);
+  const groups = useMemo(() => orderedGroups(trading ? focusPlaces(session) : placesFor(session), prefs), [session, prefs, trading]);
   const main = useMemo(() => mainPlaces(session, prefs), [session, prefs]);
   const topHrefs = main.map((p) => p.href);
   const setTop = (top: string[]) => save({ ...prefs, top });
@@ -180,7 +183,10 @@ export function ShellV3({ session, strip, foot, docked = false, children }: { se
     if (!g?.places.some((p) => p.href === d.href)) return;
     moveSide(d.href, () => g.places.findIndex((p) => p.href === target));
   };
-  const active = activeHref(groups, location.startsWith("/trade/") ? "/journal" : location);
+  const current = terminal ? "/terminal" : location.startsWith("/trade/") ? "/journal" : location;
+  const active = trading && (location === "/calls" || location.startsWith("/calls/"))
+    ? location === "/calls" ? "/calls/pilot" : activeHref(groups, location) ?? "/calls/desk"
+    : activeHref(groups, current);
   const [jump, setJump] = useState(false);
   const [help, setHelp] = useState(false);
   /*
@@ -211,10 +217,28 @@ export function ShellV3({ session, strip, foot, docked = false, children }: { se
   const flat = groups.flatMap((g) => g.places);
 
   return (
-    <div className={`min-h-screen bg-background text-foreground ${dock ? "pl-[218px]" : ""}`} data-testid="shell-v3" data-docked={dock ? "1" : undefined}>
+    <div className={`min-h-screen bg-background text-foreground ${dock ? "pl-[218px]" : ""}`} data-layout={focus ? "focus" : undefined} data-testid="shell-v3" data-docked={dock ? "1" : undefined}>
       <header className="pt-safe px-safe sticky top-0 z-30 border-b border-border/70 bg-background/95 backdrop-blur">
         <div className="flex items-center gap-1 px-2 py-1.5 md:px-4">
-          {dock ? (
+          {focus ? (
+            <>
+              {!dock && (
+                <button type="button" onClick={open.rail} aria-label="All pages" aria-expanded={shown} className="rounded-md p-2 hover:bg-secondary">
+                  <Menu className="h-4 w-4" />
+                </button>
+              )}
+              {trading && (
+                <nav aria-label="Trading" className="hidden items-center gap-1 lg:flex">
+                  {groups[0].places.map((p) => <PlaceLink key={p.href} p={p} wide active={active === p.href} />)}
+                </nav>
+              )}
+              <button type="button" onClick={() => setJump(true)} aria-label="Find a page" className={`flex min-w-0 items-center gap-2 rounded-md p-2 text-sm text-muted-foreground hover:bg-secondary hover:text-foreground ${trading ? "lg:ml-auto" : "sm:w-56 sm:border sm:border-border sm:bg-card"}`}>
+                <Search className="h-4 w-4 shrink-0" />
+                {!trading && <span className="hidden sm:inline">Find a page</span>}
+                {!trading && <span className="ml-auto hidden sm:inline"><Kbd>Ctrl K</Kbd></span>}
+              </button>
+            </>
+          ) : dock ? (
             <p className="flex min-w-0 items-center gap-1.5 px-2 text-[13px]" data-testid="v4-crumb">
               <span className="text-muted-foreground">Edgeline</span>
               <span className="text-muted-foreground/60">/</span>
@@ -275,7 +299,7 @@ export function ShellV3({ session, strip, foot, docked = false, children }: { se
                   key={p.href}
                   href={p.href}
                   aria-current={on ? "page" : undefined}
-                  className={`flex h-9 items-center gap-1.5 rounded-md px-2.5 text-[13px] transition-colors sm:px-3 ${on ? "bg-secondary font-semibold text-foreground" : "text-muted-foreground hover:bg-secondary/50 hover:text-foreground"}`}
+                  className={`flex h-9 items-center gap-1.5 rounded-md px-2.5 text-[13px] transition-colors sm:px-3 ${on ? "bg-secondary font-semibold text-foreground ring-1 ring-inset ring-foreground/10" : "text-muted-foreground hover:bg-secondary/50 hover:text-foreground"}`}
                   data-testid={`v3-main-${p.label.toLowerCase().replace(/\s+/g, "-")}`}
                   title={`${p.label} · G ${key(p.key)}`}
                 >
@@ -287,19 +311,36 @@ export function ShellV3({ session, strip, foot, docked = false, children }: { se
           </nav>
             </>
           )}
-          {editing && !dock && (
+          {editing && !dock && !focus && (
             <button type="button" onClick={() => setEditing(false)} className="ml-2 shrink-0 rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground" data-testid="v3-edit-done">
               Done
             </button>
           )}
-          <span className="ml-auto flex shrink-0 items-center gap-1.5" data-testid="v3-strip-foot">
+          <span className={`flex shrink-0 items-center gap-1.5 ${trading ? "ml-auto lg:ml-0" : "ml-auto"}`} data-testid="v3-strip-foot">
+            {focus ? (
+              <button type="button" aria-controls="market-status" aria-expanded={statusOpen} onClick={() => setStatusOpen(!statusOpen)} className="flex items-center gap-1 rounded-md p-1.5 text-xs font-medium hover:bg-secondary" aria-label="Session details">
+                <span className="hidden min-[360px]:inline">Session</span>
+                <ChevronDown className={`h-4 w-4 transition-transform ${statusOpen ? "rotate-180" : ""}`} />
+              </button>
+            ) : (
             <button type="button" onClick={() => setJump(true)} className="hidden h-9 w-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground sm:flex" title="Jump to a page · Ctrl K" aria-label="Jump to a page" data-testid="v3-jump">
               <Search className="h-4 w-4" />
             </button>
+            )}
             {foot}
           </span>
         </div>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/50 px-3 py-1 md:px-5" data-testid="v3-strip">
+        {trading && (
+          <nav aria-label="Trading" className="flex justify-around border-t border-border py-1 lg:hidden">
+            {groups[0].places.map((p) => (
+              <Link key={p.href} href={p.href} aria-current={active === p.href ? "page" : undefined} className={`rounded-md px-1.5 py-2 text-xs font-medium ${active === p.href ? "bg-secondary text-foreground" : "text-muted-foreground"}`}>
+                {p.href === "/terminal" ? p.label : p.short ?? p.label}
+              </Link>
+            ))}
+          </nav>
+        )}
+        {notices && <div className="flex flex-wrap gap-2 px-4 pb-2 empty:hidden">{notices}</div>}
+        <div id="market-status" className={`${focus && !statusOpen ? "hidden" : "flex"} flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/50 px-3 py-1 md:px-5`} data-testid="v3-strip">
           {strip}
         </div>
       </header>
@@ -323,7 +364,7 @@ export function ShellV3({ session, strip, foot, docked = false, children }: { se
         <nav aria-label="All pages" className="flex flex-col">
           {groups.map((g, gi) => (
             <div key={g.name} className={`flex flex-col gap-px ${dock ? "mt-3" : gi ? "mt-1.5 border-t border-border/60 pt-1.5" : ""}`}>
-              {dock && <p className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground/70">{g.name}</p>}
+              {(dock || focus) && <p className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground/70">{g.name}</p>}
               {g.places.map((p, i) =>
                 editing ? (
                   <div
@@ -346,7 +387,7 @@ export function ShellV3({ session, strip, foot, docked = false, children }: { se
                     </button>
                     <button
                       type="button"
-                      hidden={dock}
+                      hidden={dock || focus}
                       onClick={() => setTop(pinPlace(topHrefs, p.href, !topHrefs.includes(p.href)))}
                       aria-pressed={topHrefs.includes(p.href)}
                       className={`rounded p-0.5 hover:text-foreground ${topHrefs.includes(p.href) ? "text-primary" : "text-muted-foreground"}`}
@@ -375,13 +416,13 @@ export function ShellV3({ session, strip, foot, docked = false, children }: { se
             </>
           ) : (
             <button type="button" onClick={() => setEditing(true)} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-secondary/50 hover:text-foreground" tabIndex={shown ? 0 : -1} data-testid="v3-edit">
-              <Pencil className="h-3 w-3" /> {dock ? "Reorder" : "Edit bars"}
+              <Pencil className="h-3 w-3" /> {dock || focus ? "Reorder" : "Edit bars"}
             </button>
           )}
         </div>
       </aside>
 
-      <main className={`mx-auto ${dock ? "max-w-6xl" : "max-w-5xl"} px-3 py-5 max-sm:pb-24 md:px-6 md:py-6`}>{children}</main>
+      <main className={terminal ? "p-2 max-sm:pb-24 md:px-4" : `mx-auto ${focus ? "max-w-[1560px]" : dock ? "max-w-6xl" : "max-w-5xl"} px-3 py-5 max-sm:pb-24 md:px-6 md:py-6`}>{children}</main>
 
       {/* The jump list and its search library load on the first Ctrl K, not with every page. */}
       {jump && (
