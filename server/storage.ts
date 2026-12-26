@@ -785,8 +785,10 @@ export class DatabaseStorage implements IStorage {
 
   /** The journal's trades among these ids: the ones a day's debrief names. Someone else's id finds nothing. */
   async listTradesByIds(ids: number[]): Promise<TradeWithTags[]> {
-    if (ids.length === 0) return [];
-    return this.tradesWhere(and(this.owns(trades), eq(trades.paper, false), inArray(trades.id, ids)));
+    // A number the id column cannot hold is no trade's id: passed over, where Postgres would refuse the whole read.
+    const real = ids.filter((id) => id > 0 && id <= 2_147_483_647);
+    if (real.length === 0) return [];
+    return this.tradesWhere(and(this.owns(trades), eq(trades.paper, false), inArray(trades.id, real)));
   }
 
   /** The journal's trades whose way in (limit or market) was never recorded: what the venue is asked about. */
