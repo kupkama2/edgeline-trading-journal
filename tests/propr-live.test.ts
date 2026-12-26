@@ -2582,6 +2582,50 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
         }
         expect(stops()).toEqual(["95"]);
       });
+    /** Propr says yes to a cancel, and the order fills or stays all the same. */
+    const cancelsFor = (then: (o: any) => void) => {
+      const real = fake.handle.bind(fake);
+      fake.handle = (url, method, body) => {
+        const c = url.match(/orders\/([^/]+)\/cancel$/);
+        const o = c && fake.orders.find((x) => x.orderId === decodeURIComponent(c[1]));
+        if (!o || o.status !== "open") return real(url, method, body);
+        then(o);
+        return { status: 201, json: o };
+      };
+    };
+    it("does not call an order cancelled on Propr's yes alone", async () => {
+      await begin();
+      handPos();
+      fake.orders.push(stopAt(95, { positionId: "H" }), order({ orderId: "tp", intentId: "tp", type: "take_profit_limit", side: "sell", triggerPrice: "120" }));
+      cancelsFor(() => {});
+      await expect(desk.deskDo({ do: "cancel", order: "tp" }, nonce())).rejects.toThrow(/does not say what became/);
+      // By now the list is believed again, and the order can be cancelled again.
+      const real = Date.now;
+      const spy = vi.spyOn(Date, "now").mockImplementation(() => real() + 18_000);
+      fake.handle = FakePropr.prototype.handle.bind(fake);
+      cancelsFor((o) => void ((o.status = "filled"), (o.cumulativeQuantity = o.quantity)));
+      expect(await desk.deskDo({ do: "cancel", order: "tp" }, nonce())).toBe("It had filled first.");
+      spy.mockRestore();
+    });
+    it("keeps the stop of a stop entry that fills after Propr took its cancel, also when Propr does not say that it opens", async () => {
+      await begin();
+      stray(105, { type: "stop_limit", triggerPrice: "105", reduceOnly: undefined });
+      cancelsFor((o) => {
+        if (o.orderId !== "E") return void (o.status = "cancelled");
+        // Filled two looks later.
+        const real = fake.handle.bind(fake);
+        let looks = 0;
+        fake.handle = (url, method, body) => {
+          if (method === "GET" && /\/orders\?.*offset=0/.test(url) && ++looks === 3) {
+            Object.assign(o, { status: "filled", cumulativeQuantity: "2" });
+            handPos();
+          }
+          return real(url, method, body);
+        };
+      });
+      expect(await desk.deskDo({ do: "cancel", order: "E" }, nonce())).toMatch(/with its stop/);
+      expect(fake.on.filter((o) => o.type === "stop_market").map((o) => o.triggerPrice)).toEqual(["90"]);
+    });
     it("nor on a position it does not follow", async () => {
       await begin();
       handPos();

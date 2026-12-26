@@ -276,7 +276,7 @@ async function cancelOrder(n: Now, o: DeskPx, ms: number, nonce: string): Promis
   let left: DeskPx[] = [];
   let on: PxPosition | null = null;
   const end = await seek(async () => {
-    [left, on] = await Promise.all([propr.orders(account) as Promise<DeskPx[]>, propr.positions(account).then(onOf)]);
+    [left, on] = await Promise.all([propr.orders(account, undefined, true) as Promise<DeskPx[]>, propr.positions(account).then(onOf)]);
     const x = left.find((y) => y.orderId === o.orderId);
     if (x && isLive(x)) return null;
     // A position that grew is a fill, whether or not the order says so; an order that filled has one to show.

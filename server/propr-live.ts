@@ -945,7 +945,7 @@ export const until = async <T>(read: () => Promise<T | null | undefined | false>
 async function clear(account: string, coin: string): Promise<boolean> {
   return !!(await until(async () => {
     try {
-      const orders = (await propr.orders(account, coin)).filter(isLive);
+      const orders = (await propr.orders(account, coin, true)).filter(isLive);
       // Under its short name too: a test that failed because Propr calls it that must still close it.
       const pos = (await propr.positions(account)).filter((p) => p.base === coin || (coin.includes(":") && p.base === coin.split(":")[1]));
       if (!orders.length && !pos.length) return true;
@@ -987,7 +987,7 @@ async function runTest(which: "test" | "testOther"): Promise<LiveTest> {
     if (which === "testOther") step("Crypto is tested", doc.test?.state === "passed" && doc.account === account);
     if (doc.account !== account) Object.assign(doc, { account, trades: [], decisions: [], day: undefined, total: undefined, testOther: undefined, levels: undefined });
     doc.size = size;
-    const busyCoin = (await propr.positions(account)).some((p) => p.base === TEST) || (await propr.orders(account, TEST)).some(isLive);
+    const busyCoin = (await propr.positions(account)).some((p) => p.base === TEST) || (await propr.orders(account, TEST, true)).some(isLive);
     step(`${TEST} is free`, !busyCoin);
     const { szDecimals } = await hlMarket(TEST);
     const mid = which === "test" ? (await fetchAllMidsNow())[TEST] : await otherReader(Date.now()).mid(TEST);
@@ -1003,7 +1003,7 @@ async function runTest(which: "test" | "testOther"): Promise<LiveTest> {
     await propr.send(account, orders, orderGroupId);
     const pos = await until(async () => (await propr.positions(account)).find((p) => p.base === TEST));
     step("Order filled", !!pos);
-    const live = async () => (await propr.orders(account, TEST)).filter(isLive);
+    const live = async () => (await propr.orders(account, TEST, true)).filter(isLive);
     const stopIn = await until(async () => (await live()).find((o) => o.intentId === id("stop") && num(o.quantity) >= qty));
     step("Stop attached", !!stopIn);
     step("Target attached", !!(await until(async () => (await live()).find((o) => o.intentId === id("target")))));
@@ -1124,7 +1124,7 @@ export function registerProprLiveRoutes(app: Express): void {
               t.stop = back;
               delete t.stopSent;
               // One of his still on its way and refused does not bring the record back to the stop before it.
-              for (const s of t.sends) delete s.was;
+              for (const s of t.sends) if (s.was != null && (t.ticket.side === "long" ? s.was > back : s.was < back)) delete s.was;
             }
             if (Object.keys(mine).length) t.mine = mine;
             else delete t.mine;

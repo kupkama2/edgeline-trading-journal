@@ -1,5 +1,6 @@
 /** Propr's trading API, as far as the pilot uses it. The key is the one saved on the pilot page, or the environment's; it is never logged. */
 import { isLive, type LiveOrder, type PxFill, type PxOrder, type PxPosition } from "@shared/propr-live";
+import { opens } from "@shared/propr-desk";
 import { sql } from "./db";
 import { metered } from "./meter";
 import { open, seal } from "./secrets";
@@ -135,13 +136,13 @@ const named = <T extends { base: string; asset?: string }>(rows: T[]): T[] => ro
 
 /**
  * Stops and targets Propr took a cancel of, and when. Its list may still show one as open for a moment: taken for a
- * stop that is there, the real one would be cleared as the spare. After a minute the list is believed again.
+ * stop that is there, the real one would be cleared as the spare. After that the list is believed again: sooner than the owner's own cancel gives up on an answer (18 s), so one that stayed can be pressed again.
  */
 const pulled = new Map<string, number>();
-const PULLED_MS = 60_000;
-const unpulled = (o: PxOrder & { reduceOnly?: boolean }): PxOrder => {
+const PULLED_MS = 15_000;
+const unpulled = (o: PxOrder): PxOrder => {
   const when = pulled.get(o.orderId);
-  return when != null && Date.now() - when < PULLED_MS && isLive(o) && Number(o.triggerPrice) > 0 && o.reduceOnly !== false ? { ...o, status: "cancelled" } : o;
+  return when != null && Date.now() - when < PULLED_MS && isLive(o) && Number(o.triggerPrice) > 0 && !opens(o) ? { ...o, status: "cancelled" } : o;
 };
 
 const at = (account: string) => `/accounts/${encodeURIComponent(account)}`;
@@ -164,10 +165,11 @@ export const propr = {
     if (n == null) console.error(`[propr] no starting balance in: ${fieldsOf(got)}`);
     return n;
   },
-  /** A coin's orders, or all. For a market beside crypto the whole list is read: which name its filter goes by is not documented. */
-  async orders(account: string, coin?: string): Promise<PxOrder[]> {
+  /** A coin's orders, or all. For a market beside crypto the whole list is read: which name its filter goes by is not documented. `raw` is the list as Propr gives it, for whoever asks what became of a cancel. */
+  async orders(account: string, coin?: string, raw = false): Promise<PxOrder[]> {
     const plain = coin && !coin.includes(":");
-    const rows = named(await all<PxOrder>(`${at(account)}/orders`, plain ? { base: coin } : {}, (o) => o.orderId)).map(unpulled);
+    const list = named(await all<PxOrder>(`${at(account)}/orders`, plain ? { base: coin } : {}, (o) => o.orderId));
+    const rows = raw ? list : list.map(unpulled);
     return coin && !plain ? rows.filter((o) => o.base === coin) : rows;
   },
   positions: async (account: string) => named(await all<PxPosition>(`${at(account)}/positions`, { status: "open" }, (p) => p.positionId)).filter((p) => Number(p.quantity) > 0),
