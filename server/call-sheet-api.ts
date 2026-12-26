@@ -287,11 +287,7 @@ async function sheetDocs(): Promise<SheetBuilt> {
  */
 const brotli = promisify(zlib.brotliCompress);
 const packed = new Map<string, { tag: string; body: Promise<Buffer> }>();
-async function sendBuilt(req: Request, res: Response, name: string, tag: string, json: string): Promise<void> {
-  res.setHeader("ETag", tag);
-  res.type("application/json");
-  res.vary("Accept-Encoding");
-  if (!acceptsBrotli(req.headers["accept-encoding"])) return void res.send(json);
+function packBuilt(name: string, tag: string, json: string): Promise<Buffer> {
   let kept = packed.get(name);
   if (kept?.tag !== tag) {
     const text = Buffer.from(json);
@@ -301,10 +297,75 @@ async function sendBuilt(req: Request, res: Response, name: string, tag: string,
     made.body.catch(() => packed.get(name) === made && packed.delete(name));
     kept = made;
   }
-  const body = await kept.body;
+  return kept.body;
+}
+async function sendBuilt(req: Request, res: Response, name: string, tag: string, json: string): Promise<void> {
+  res.setHeader("ETag", tag);
+  res.type("application/json");
+  res.vary("Accept-Encoding");
+  if (!acceptsBrotli(req.headers["accept-encoding"])) return void res.send(json);
+  const body = await packBuilt(name, tag, json);
   // Set after the wait: the compression layer leaves an answer that already names its encoding alone.
   res.setHeader("Content-Encoding", "br");
   res.end(body);
+}
+
+/**
+ * Built ahead of the first page (warmCallSheet), and what the documents were just before: the server a deploy is
+ * replacing goes on writing for a while after this one is up, and this one does not hear of it. So the first ask
+ * of each answer looks at the documents' versions again, one small query, and what was built is used only when
+ * nothing was written since; otherwise it is built now, as it always was. Asks that come together share the look.
+ */
+const ahead: Record<"docs" | "candles", string | Promise<void> | null> = { docs: null, candles: null };
+const SHEET_STAMP = ["calls", "days", "trades", "videos", "meta"];
+const stampOf = (what: "docs" | "candles") => (what === "docs" ? callSheetStore.stamp(SHEET_STAMP, META_OUT.filter((id) => id !== "artifactSync")) : callSheetStore.stamp(["candles"]));
+function proven(what: "docs" | "candles"): Promise<void> | void {
+  const was = ahead[what];
+  if (typeof was !== "string") return was ?? undefined;
+  const look = stampOf(what)
+    .catch(() => null)
+    .then((now) => {
+      if (now !== was) callSheetStore.reread(what);
+    })
+    .finally(() => {
+      if (ahead[what] === look) ahead[what] = null;
+    });
+  ahead[what] = look;
+  return look;
+}
+
+/** The page's answer as it stands: what its tag is, and its text. */
+const sheetAnswerOf = (docs: SheetBuilt): { tag: string; json: string } => {
+  const rest = `"copy":${JSON.stringify({ ...copyStatus(), ...docs.copy })},"tokenSet":${(process.env.CALL_SHEET_TOKEN ?? "").length >= 24}`;
+  return { tag: `W/"cs-${fingerprint(docs.hash + rest)}"`, json: `{${docs.json},${rest},"gen":${docs.gen}}` };
+};
+const candlesTag = (gen: number) => `W/"cc-${gen}-${lastPriceRun?.at ?? 0}"`;
+const candlesAnswerOf = (built: { gen: number; json: string }): { tag: string; json: string } => ({ tag: candlesTag(built.gen), json: `{"candles":${built.json},"prices":${JSON.stringify(lastPriceRun)}}` });
+async function sheetAnswer(): Promise<{ tag: string; json: string }> {
+  await proven("docs");
+  return sheetAnswerOf(await sheetDocs());
+}
+async function candlesAnswer(): Promise<{ tag: string; json: string }> {
+  await proven("candles");
+  return candlesAnswerOf(await candlesJson());
+}
+
+/**
+ * The two big answers every page asks for first (the sheet and every symbol's candles), built and compressed once
+ * the server is up rather than by whoever comes first after a deploy: on half a core that was a second or two of
+ * waiting, and the rest of that page load waited behind it. The sheet first, it is the smaller; a page that asks
+ * meanwhile shares the build under way. Nothing is built that the first page would not build anyway.
+ */
+export async function warmCallSheet(proveAfterMs = 90_000): Promise<void> {
+  for (const what of ["docs", "candles"] as const) {
+    // Taken before the documents are read: a write in between then shows as a change, never as nothing.
+    const stamp = await stampOf(what);
+    const built = what === "docs" ? await sheetDocs().then(sheetAnswerOf) : await candlesJson().then(candlesAnswerOf);
+    await packBuilt(what === "docs" ? "sheet" : "candles", built.tag, built.json);
+    ahead[what] = stamp;
+  }
+  // Nobody asked: looked at all the same before the first price run, which extends the candles kept here.
+  setTimeout(() => (["docs", "candles"] as const).forEach((what) => void proven(what)), proveAfterMs).unref();
 }
 
 let candlesBuilt: { gen: number; json: string } | null = null;
@@ -383,11 +444,9 @@ export function registerCallSheetRoutes(app: Express): void {
     // `gen` is this server's own count and stays out of the tag, so after a 304 the page may hold an older one
     // (client/src/lib/call-sheet.ts allows for it). When prices last ran is said with the candles.
     res.setHeader("Cache-Control", "private, no-cache");
-    const docs = await sheetDocs();
-    const rest = `"copy":${JSON.stringify({ ...copyStatus(), ...docs.copy })},"tokenSet":${(process.env.CALL_SHEET_TOKEN ?? "").length >= 24}`;
-    const tag = `W/"cs-${fingerprint(docs.hash + rest)}"`;
+    const { tag, json } = await sheetAnswer();
     if (req.headers["if-none-match"] === tag) return void res.status(304).end();
-    await sendBuilt(req, res, "sheet", tag, `{${docs.json},${rest},"gen":${docs.gen}}`);
+    await sendBuilt(req, res, "sheet", tag, json);
   });
 
   /**
@@ -430,7 +489,6 @@ export function registerCallSheetRoutes(app: Express): void {
       const r = await keptCandles(symbol, tf as "5m" | "15m" | "1h" | "1d");
       return res.json({ symbol, tf, candles: r.doc, error: r.error });
     }
-    const tagOf = (gen: number) => `W/"cc-${gen}-${lastPriceRun?.at ?? 0}"`;
     res.setHeader("Cache-Control", "private, no-cache");
     const since = /^\d{1,15}$/.test(String(req.query.since ?? "")) ? Number(req.query.since) : null;
     if (since != null) {
@@ -438,9 +496,9 @@ export function registerCallSheetRoutes(app: Express): void {
       const delta = await candlesDelta(since, gen);
       if (delta) return void (await sendBuilt(req, res, "candles-delta", `W/"cd-${since}-${gen}-${lastPriceRun?.at ?? 0}"`, `{${delta},"prices":${JSON.stringify(lastPriceRun)}}`));
     }
-    if (req.headers["if-none-match"] === tagOf(callSheetGen.candles)) return res.status(304).end();
-    const built = await candlesJson();
-    await sendBuilt(req, res, "candles", tagOf(built.gen), `{"candles":${built.json},"prices":${JSON.stringify(lastPriceRun)}}`);
+    if (req.headers["if-none-match"] === candlesTag(callSheetGen.candles)) return res.status(304).end();
+    const { tag, json } = await candlesAnswer();
+    await sendBuilt(req, res, "candles", tag, json);
   });
 
   /** Read the prices now. Answered when the run is done. */
