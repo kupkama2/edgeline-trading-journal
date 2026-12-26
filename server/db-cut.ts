@@ -15,9 +15,7 @@
  * of an answer (tests/db-cut.test.ts).
  */
 export function isTypesFetchCut(reason: unknown): boolean {
-  const r = reason as { query?: unknown; name?: unknown; syscall?: unknown } | null;
-  // The question is asked once connected. After a cut the driver also marks a refused reconnect with its text: that one is a caller's.
-  if (r?.syscall === "connect") return false;
+  const r = reason as { query?: unknown; name?: unknown } | null;
   // An answer from Postgres itself (no permission, say) is not a cut connection: that one still ends the server.
   return typeof r?.query === "string" && r.query.includes("pg_catalog.pg_type") && r.query.includes("typarray") && r.name !== "PostgresError";
 }
