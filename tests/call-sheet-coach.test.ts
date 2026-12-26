@@ -250,8 +250,8 @@ it("isolates the selected item even with same-day posts, other coaches and trade
   expect(post.trades).toEqual([]);
   expect(postContext(ctx, { ...btc, item: null }).calls).toEqual([]);
   expect(ctx.trades).toHaveLength(1);
-  // The trade the post itself gave belongs to it; another market's, or another post's, does not.
-  const gave = [{ id: "own", postId: "p9" }, { id: "eth", postId: "p9", instrument: "ETH" }, { id: "other", postId: "p8" }, { id: "none" }]
+  // The trades the post itself gave or updated belong to it; another market's, or another post's, do not.
+  const gave = [{ id: "own", postId: "p9" }, { id: "updated", postId: "p1", lastPostId: "p9" }, { id: "since", postId: "p1", sourcePosts: ["p9"], lastPostId: "p2" }, { id: "eth", postId: "p9", instrument: "ETH" }, { id: "other", postId: "p8" }, { id: "none" }]
     .map((t) => ({ source: "c-one", instrument: "BTC", status: "open", date: DAY, ...t }));
-  expect(postContext({ ...ctx, trades: gave }, { ...btc, item: { ...selected, postId: "p9" } }).trades.map((t) => t.id)).toEqual(["own"]);
+  expect(postContext({ ...ctx, trades: gave }, { ...btc, item: { ...selected, postId: "p9" } }).trades.map((t) => t.id)).toEqual(["own", "updated", "since"]);
 });
