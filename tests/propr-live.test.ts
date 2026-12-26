@@ -477,6 +477,18 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(fake.loseRead).toBe(false);
     expect((await doc()).trades[0].state).toBe("open");
   });
+  it("manages a trade on an account with more than forty pages of fills", async () => {
+    await begin();
+    await put(fresh());
+    await tick();
+    for (let i = 0; i < 90; i++) fake.fills.unshift({ tradeId: `old${i}`, positionId: "old", base: "XRP", realizedPnl: "0", fee: "0", executedAt: iso(Date.now()) } as never);
+    fake.fill(fake.entries[0]);
+    await tick();
+    expect((await doc()).trades[0].state).toBe("open");
+    expect((await press("close", "t1")).status).toBe(200);
+    for (let i = 0; i < 4; i++) await tick();
+    expect((await doc()).trades[0].state).toBe("done");
+  });
   it("still manages a coin's trade when the account's whole order list is too long to read", async () => {
     await begin();
     await put(fresh());
@@ -485,13 +497,13 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     for (const o of fake.entries) fake.fill(o);
     await tick();
     expect((await doc()).trades.map((t) => t.state)).toEqual(["open", "open"]);
-    // Ninety finished orders of another coin, two to a page: more than the forty pages the reader walks.
-    for (let i = 0; i < 90; i++) fake.orders.push(order({ orderId: `old${i}`, intentId: `old${i}`, base: "XRP", status: "filled" }));
+    // Nine hundred finished orders of another coin, two to a page: more than the four hundred pages the reader walks.
+    for (let i = 0; i < 900; i++) fake.orders.push(order({ orderId: `old${i}`, intentId: `old${i}`, base: "XRP", status: "filled" }));
     expect((await press("close", "t1")).status).toBe(200);
     fake.log = [];
     await m.proprLiveTick(now() + 10_000);
     // The whole list is walked once in a pass, not once more for every trade: it is no shorter the second time.
-    expect(fake.log.filter((r) => r.method === "GET" && r.path.endsWith("/orders") && !r.q.get("base")).length).toBeLessThanOrEqual(40);
+    expect(fake.log.filter((r) => r.method === "GET" && r.path.endsWith("/orders") && !r.q.get("base")).length).toBeLessThanOrEqual(400);
     for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 10_000);
     expect(fake.positions.map((p) => [p.base, Number(p.quantity) > 0])).toEqual([["ABC", false], ["ETH", true]]);
     expect((await doc()).trades.map((t) => [t.id, t.state, t.how])).toEqual([["t2", "open", undefined], ["t1", "done", "closed by you"]]);
