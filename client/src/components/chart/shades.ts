@@ -2,7 +2,6 @@
  * The canvas primitives the trade chart draws with: the trend band, the liquidation heat, level zones, drawn
  * shapes, position boxes and the volume profile. Each is a lightweight-charts series primitive.
  */
-import { fibLane } from "@/lib/fib-labels";
 import {
   LineStyle,
   type IChartApi,
@@ -192,8 +191,6 @@ export interface Seg {
   /** Its name, small, just above the line at the right; the nearer levels (higher `rank`) win where names would touch. */
   label?: string;
   rank?: number;
-  /** Inset retracement captions to clear the right-hand price and volume labels. */
-  fib?: { primary: boolean; inspecting: boolean };
   /** A zone's name only: no line drawn, the name set inside the shading, at this (middle) price. */
   inside?: boolean;
   /** Half the width: a level from an earlier call, behind the ones being read. */
@@ -327,29 +324,9 @@ export class ZoneShade {
                 return y == null ? [] : [y * vr];
               });
               const taken: number[] = [];
-              const lanes: number[][] = [];
               for (const g of this.segs.filter((x) => x.label).sort((a, b) => (b.rank ?? 0) - (a.rank ?? 0))) {
                 const yc = s.priceToCoordinate(g.price);
                 if (yc == null) continue;
-                if (g.fib) {
-                  const { primary, inspecting } = g.fib;
-                  const edge = W / hr - Math.min(W / hr * 0.18, 110);
-                  const lane = fibLane(lanes, yc, edge, inspecting, primary);
-                  if (lane == null) continue;
-                  const right = (edge - lane * 38) * hr;
-                  context.save();
-                  context.globalAlpha = 1;
-                  context.font = primary ? `bold ${Math.round(11 * vr)}px sans-serif` : `${Math.round(10 * vr)}px sans-serif`;
-                  context.textBaseline = "middle";
-                  const w = context.measureText(g.label!).width;
-                  context.fillStyle = "rgba(16, 18, 24, 0.94)";
-                  context.fillRect(right - w - 3 * hr, (yc - 7) * vr, w + 6 * hr, 14 * vr);
-                  context.fillStyle = g.color;
-                  if (!primary) context.globalAlpha = inspecting ? 0.88 : 0.74;
-                  context.fillText(g.label!, right, yc * vr);
-                  context.restore();
-                  continue;
-                }
                 // Above a line; inside a zone, its middle.
                 const y = g.inside ? yc * vr + 5 * vr : yc * vr - 2 * vr;
                 if (protectedY.some(t => Math.abs(t - (y - 5 * vr)) < 18 * vr)) continue;

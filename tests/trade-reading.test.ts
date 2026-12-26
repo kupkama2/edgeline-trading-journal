@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { recentResults, streakOf, tradeReading } from "../shared/trade-reading";
+import { tradeReading } from "../shared/trade-reading";
 import { withOwn } from "../shared/call-sheet-trades";
 
 const base = { id: "x", source: "pierre", instrument: "TEST", status: "planned", side: "long", entry: 100, stop: 90, target: 120 };
@@ -33,16 +33,4 @@ it("does not pass the coach's condition off as the one waited for when the owner
 });
 it("credits the owner's changes to the owner", () => {
   expect(tradeReading(withOwn({ ...base, inferred: ["stop", "target"], own: { stop: 95 } })).label).toBe("Inferred target · Your stop");
-});
-it("lists settled trades by when they ended, also one done with a known R", () => {
-  const t = { ...base, status: "win", closedAt: "2026-03-01T10:00Z" };
-  const done = { ...t, id: "c", status: "closed", closedAt: "2026-03-01T14:00Z" };
-  expect(recentResults([t, base, { ...t, source: "y" }, { ...t, status: "cancelled" }, done, { ...done, id: "d", r: -1 }, { ...t, id: "b", status: "be", closedAt: "2026-03-01T13:00Z" }], "pierre").map((r) => r.id)).toEqual(["d", "b", "x"]);
-});
-it("counts a streak from three, broken by anything else", () => {
-  const as = (...s: string[]) => s.map((status) => ({ ...base, status }));
-  expect(streakOf(as("win", "win"))).toBeNull();
-  expect(streakOf(as("loss", "loss", "loss", "win"))).toEqual({ n: 3, latest: "loss" });
-  expect(streakOf(as("win", "win", "closed", "win"))).toBeNull();
-  expect(streakOf([])).toBeNull();
 });

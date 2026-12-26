@@ -1,18 +1,16 @@
 import { expect, it } from "vitest";
-import { fibLane, primaryFib } from "../client/src/lib/fib-labels";
+import { fibLevels, quietFib, FIB_MAIN } from "../client/src/components/chart-drawings";
 import { tileText, uniqueTracks } from "../client/src/components/market-read";
 
-it("keeps the two entry labels and reveals all six on inspection without changing price", () => {
-  const levels = [0.382, 0.618, 0.66, 0.7275, 0.757, 0.786];
-  expect(levels.filter(primaryFib)).toEqual([0.618, 0.786]);
-  const resting: number[][] = [];
-  expect(fibLane(resting, 100, 300, false, true)).toBe(0);
-  expect(fibLane(resting, 110, 300, false, true)).toBe(1);
-  expect(fibLane(resting, 105, 300, false, false)).toBeNull();
-  expect(fibLane(resting, 140, 300, false, false)).toBe(0);
-  const lit: number[][] = [];
-  expect(levels.map(c => fibLane(lit, c * 20, 300, true, primaryFib(c)))).toEqual([0,1,2,3,4,5]);
-  expect(fibLane(lit, 10, 30, true, false)).toBeNull();
+it("hides standard pocket captions without changing any levels or overriding custom prices", () => {
+  for (const rgb of ["255,152,0", "76,141,255"]) {
+    const levels = fibLevels(rgb);
+    const style = { levels, horzLabelsAlign: "right" };
+    expect(quietFib(style)).toBe(true);
+    expect(levels.filter(l => l.visible && l.width === 1).map(l => l.coeff)).toEqual(FIB_MAIN);
+    expect(quietFib({ ...style, showPrices: true })).toBe(false);
+    expect(quietFib({ ...style, levels: levels.filter(l => l.coeff !== 0.757) })).toBe(false);
+  }
 });
 it("keeps the direction score available on a ranging tile", () => {
   const read = { reg: -1 as const, score: 61, rpos: 0.92 };
