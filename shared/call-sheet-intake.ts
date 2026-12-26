@@ -270,12 +270,14 @@ export interface OpenTrade {
   side: "long" | "short";
   /** Still waiting for its entry; otherwise he is in it. */
   planned?: boolean;
-  /** Its entry as recorded: one price, or the two of a range. */
+  /** Its entry as recorded: one price, and the two of a range where he gave one. */
   entry?: number;
   zone?: [number, number];
-  /** The post that made it, and the last one that changed it. */
+  stop?: number;
+  /** The post that made it and when, and when he last spoke of it. */
   postId?: string;
-  lastPostId?: string;
+  openedAt?: string;
+  saidAt?: string;
 }
 const CLOSED = new Set(["win", "loss", "be", "closed"]);
 const levelKey = (l: { kind?: string; price?: unknown; priceHigh?: unknown }) => `${l.kind ?? "pivot"}|${Number(l.price)}|${l.priceHigh == null ? "" : Number(l.priceHigh)}`;
@@ -286,13 +288,14 @@ function entryZoneOf(a?: number, b?: number): [number, number] | null {
   const [lo, hi] = [Math.min(a, b), Math.max(a, b)];
   return hi <= lo * 2 ? [lo, hi] : null;
 }
-/** How far apart, as a share of price, two waiting entries may be and still be the same plan said again. */
-const SAME_PLAN = 0.02;
-/** How far a post's entry is from a trade's, zero where they meet; null when one of them has none. */
-function entryApart(at: [number, number] | null, o: OpenTrade): number | null {
-  const z = o.zone ?? (o.entry != null ? [o.entry, o.entry] : null);
-  return at && z ? Math.max(0, z[0] - at[1], at[0] - z[1]) / at[1] : null;
+/** How much of a range a trade's own range or entry shares with it, 0 to 1; null where they do not meet. */
+function shared(range: [number, number], o: OpenTrade): number | null {
+  const [lo, hi] = o.zone ?? [o.entry ?? NaN, o.entry ?? NaN];
+  const by = Math.min(hi, range[1]) - Math.max(lo, range[0]);
+  return by >= 0 ? by / (range[1] - range[0]) : null;
 }
+/** A plan said again within this long of its first post is the same plan; Propr takes no call that is older. */
+const SAME_PLAN_MS = 7 * 86_400_000;
 /** The one price such a call is measured from. */
 const middleOf = ([lo, hi]: [number, number]): number => Number(((lo + hi) / 2).toPrecision(10));
 
@@ -301,9 +304,9 @@ const middleOf = ([lo, hi]: [number, number]): number => Number(((lo + hi) / 2).
  * that day (one document a coach a day, its items keyed by instrument): a
  * later post's bias and context win, and its levels join the ones already
  * called rather than replacing them. A trade that closes or updates one of
- * the coach's open trades (same instrument and side) updates it, and so does a
- * plan told again near where it was, so one plan is never two trades; any other is
- * a document of its own, named after the post so a re-read overwrites rather
+ * the coach's open trades (same instrument and side) updates it; a
+ * range told again where one already waits (or where he is already in) is that
+ * trade, so that one plan is not traded twice; any other is a document of its own, named after the post so a re-read overwrites rather
  * than duplicates. A video is the video's own document.
  */
 export function writesFor(parsed: ParsedPost, post: IntakePost, coach: string, existingCall: ExistingCall | null, openTrades: OpenTrade[] = []): CallWrite[] {
@@ -337,7 +340,6 @@ export function writesFor(parsed: ParsedPost, post: IntakePost, coach: string, e
     const instrument = t.instrument.toUpperCase();
     const from = t.entry ?? t.entryHigh;
     const range = entryZoneOf(from, t.entryHigh);
-    const at: [number, number] | null = range ?? (from != null ? [from, from] : null);
     const entry = range ? { entry: middleOf(range), entryZone: range } : from != null ? { entry: from } : {};
     const rest = { ...(t.stop != null ? { stop: t.stop } : {}), ...(t.target != null ? { target: t.target } : {}), ...(t.r != null ? { r: t.r } : {}) };
     const ends = t.invalidation ? { invalidation: t.invalidation } : {};
@@ -345,31 +347,39 @@ export function writesFor(parsed: ParsedPost, post: IntakePost, coach: string, e
     const id = `${day}-${slug(coach)}-${slug(post.messageId)}-${i + 1}`;
     const closed = CLOSED.has(t.status);
     const same = openTrades.filter((o) => o.instrument === instrument && o.side === t.side && !used.has(o.id));
-    const far = (o: OpenTrade) => entryApart(at, o) ?? Infinity;
-    const mine = (o: OpenTrade) => o.postId === me && (!o.lastPostId || o.lastPostId === me);
-    const waits = t.status === "planned";
-    // A plan is the same one only near where it was; an exit is of a trade he is in before one still waiting.
-    const match = same.filter((o) => !waits || o.id === id || far(o) <= SAME_PLAN).sort((a, b) => Number(mine(b)) - Number(mine(a)) || (closed ? Number(!!a.planned) - Number(!!b.planned) : 0) || (far(a) === far(b) ? 0 : far(a) - far(b)))[0];
-    // The same post read again (its picture came later) may correct what it said, unless a later post has spoken since.
-    const again = !!match && mine(match);
-    if (match && !(waits && again && match.planned)) {
+    const said = { ...(t.note ? { note: t.note } : {}), ...(t.headline ? { headline: t.headline } : {}), lastPostId: me, saidAt: post.postedAt };
+    const older = (o: OpenTrade) => !!o.saidAt && Date.parse(o.saidAt) > Date.parse(post.postedAt);
+    if (t.status === "planned") {
+      const own = same.find((o) => o.id === id);
+      const recent = (o: OpenTrade) => Math.abs(Date.parse(post.postedAt) - Date.parse(o.openedAt ?? "")) <= SAME_PLAN_MS;
+      // A call without a stop was never one to trade: the plan that names it is a call of its own.
+      const twin = own ?? (range ? same.filter((o) => (!o.planned || o.stop != null) && recent(o) && shared(range, o) != null).sort((x, y) => shared(range, y)! - shared(range, x)!)[0] : undefined);
+      if (twin) used.add(twin.id);
+      // He is in it already, or has spoken of it since: this post changes nothing.
+      if (twin && (!twin.planned || older(twin))) return;
+      if (twin && twin !== own) {
+        // The stop and how it works go together: a new stop without the candle's close is a plain price.
+        out.push({ op: "update", collection: "trades", id: twin.id, data: { ...entry, ...rest, ...(t.stop != null ? { invalidation: t.invalidation ?? null } : {}), ...said } });
+        return;
+      }
+    }
+    // An exit is of a trade he is in before one still waiting.
+    const match = t.status === "planned" ? undefined : (closed ? same.find((o) => !o.planned) : undefined) ?? same[0];
+    if (match) {
       used.add(match.id);
-      const said = { ...(t.note ? { note: t.note } : {}), ...(t.headline ? { headline: t.headline } : {}), lastPostId: me };
-      // The plan of a trade he is already in, told again, opens nothing and changes nothing on it.
-      if (waits && !match.planned) return void out.push({ op: "update", collection: "trades", id: match.id, data: { lastPostId: me } });
-      const known = match.entry != null;
-      // Where he meant to enter does not move the entry of a trade he is in or out of; one price inside a waiting range is that range.
-      const keep = !again && known && ((range && (closed || !match.planned)) || (waits && !range && match.zone && far(match) === 0));
-      const moved = keep ? {} : !range && from != null && match.zone && (waits || again) ? { ...entry, entryZone: null } : entry;
-      // How a running stop works is not changed by a later post's wording: it could rest wider than the trade was sized for.
-      out.push({ op: "update", collection: "trades", id: match.id, data: { status: t.status, ...moved, ...rest, ...(again ? ends : {}), ...(closed ? { closedAt: post.postedAt } : {}), ...said } });
+      // The same post read again (its picture came later) may correct itself, unless he has spoken since.
+      const again = match.postId === me && !older(match);
+      // Else a range told again is where he meant to enter: it does not move the entry of a trade he is in or out of.
+      const keep = !again && range && match.entry != null && (closed || !match.planned);
+      // Nor does a later post change how a running trade's stop works: it could rest wider than the trade was sized for.
+      out.push({ op: "update", collection: "trades", id: match.id, data: { status: t.status, ...(keep ? {} : entry), ...rest, ...(again ? ends : {}), ...(closed ? { closedAt: post.postedAt } : {}), ...said } });
       return;
     }
     out.push({
       op: "set",
       collection: "trades",
       id,
-      data: { source: coach, instrument, side: t.side, status: t.status, ...entry, ...rest, ...ends, date: day, openedAt: post.postedAt, note: t.note, ...(t.headline ? { headline: t.headline } : {}), postId: postDocId(post) },
+      data: { source: coach, instrument, side: t.side, status: t.status, ...entry, ...rest, ...ends, date: day, openedAt: post.postedAt, note: t.note, ...(t.headline ? { headline: t.headline } : {}), postId: me, saidAt: post.postedAt },
     });
   });
   if (parsed.video) {

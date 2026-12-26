@@ -145,7 +145,7 @@ describe("what a read post writes", () => {
   it("closes the coach's open trade rather than opening a second", () => {
     const close = parsedPostSchema.parse({ kind: "trade", confidence: 0.9, trades: [{ instrument: "btc", side: "long", status: "win", r: 2, note: "TP hit" }] });
     const w = writesFor(close, post({ messageId: "m5" }), "zz-alba", null, [{ id: "t-open-1", instrument: "BTC", side: "long" }]);
-    expect(w).toEqual([{ op: "update", collection: "trades", id: "t-open-1", data: { status: "win", r: 2, closedAt: "2026-03-10T14:00:00.000Z", note: "TP hit", lastPostId: "discord__m5" } }]);
+    expect(w).toEqual([{ op: "update", collection: "trades", id: "t-open-1", data: { status: "win", r: 2, closedAt: "2026-03-10T14:00:00.000Z", note: "TP hit", lastPostId: "discord__m5", saidAt: "2026-03-10T14:00:00.000Z" } }]);
     // No open trade on that side: a trade of its own.
     expect(writesFor(close, post({ messageId: "m5" }), "zz-alba", null, [{ id: "t-open-1", instrument: "BTC", side: "short" }])[0]).toMatchObject({ op: "set", id: "2026-03-10-zz-alba-m5-1" });
   });
@@ -165,36 +165,51 @@ describe("what a read post writes", () => {
       expect(doc(x).data).not.toHaveProperty("entryZone");
     }
   });
-  const t = { id: "t-1", instrument: "ZEC", side: "short" as const, postId: "discord__m1" };
-  const waiting = { ...t, planned: true, entry: 622.5, zone: [615, 630] as [number, number] };
+  const t = { id: "t-1", instrument: "ZEC", side: "short" as const, postId: "discord__m1", openedAt: "2026-12-26T09:00:00Z", saidAt: "2026-12-26T09:00:00Z" };
+  const waiting = { ...t, planned: true, entry: 622.5, zone: [615, 630] as [number, number], stop: 646 };
   it("does not move the entry of a trade he is in, or is out of, when the range is told again", () => {
     for (const w of [doc({ status: "open", stop: 640 }, [{ ...t, entry: 618 }]), doc({ status: "win", stop: 640 }, [waiting])]) {
       expect(w).toMatchObject({ op: "update", id: "t-1", data: { stop: 640 } });
-      for (const k of ["entry", "entryZone"]) expect(w.data).not.toHaveProperty(k);
+      for (const k of ["entry", "entryZone", "invalidation"]) expect(w.data).not.toHaveProperty(k);
     }
     // The waiting call he now takes gets it, a fill he states is the entry, and one never known is filled in.
     expect(doc({ status: "open" }, [waiting]).data).toMatchObject({ status: "open", entry: 622.5, entryZone: [615, 630] });
     expect(doc({ status: "open", entry: 618, entryHigh: undefined }, [waiting]).data).toMatchObject({ entry: 618 });
     expect(doc({ status: "win" }, [t]).data).toMatchObject({ entry: 622.5 });
   });
-  it("keeps one trade for a plan told twice, and a new one for a plan elsewhere", () => {
-    expect(doc({ entry: 618, entryHigh: 634, stop: 650 }, [waiting])).toMatchObject({ op: "update", id: "t-1", data: { status: "planned", entry: 626, entryZone: [618, 634], stop: 650 } });
-    // One price inside the range is that range; one just outside it takes its place.
-    expect(doc({ entry: 620, entryHigh: undefined }, [waiting]).data).not.toHaveProperty("entry");
-    expect(doc({ entry: 636, entryHigh: undefined }, [waiting]).data).toMatchObject({ entry: 636, entryZone: null });
-    expect(doc({ entry: 700, entryHigh: 710, stop: 730 }, [waiting])).toMatchObject({ op: "set", id: "2026-12-27-zz-alba-m7-1" });
-    // Already in it: nothing opens, nothing on it changes.
-    expect(doc({}, [{ ...t, entry: 618 }])).toEqual({ op: "update", collection: "trades", id: "t-1", data: { lastPostId: "discord__m7" } });
+  it("keeps one trade for a range told twice, its stop and how the stop works going together", () => {
+    expect(doc({ entry: 618, entryHigh: 634, stop: 650, invalidation: "H4 close above 650" }, [waiting])).toMatchObject({ op: "update", id: "t-1", data: { entry: 626, entryZone: [618, 634], stop: 650, invalidation: "H4 close above 650" } });
+    expect(doc({ stop: 650, invalidation: undefined }, [waiting]).data).toMatchObject({ stop: 650, invalidation: null });
+    expect(doc({ stop: undefined, invalidation: undefined }, [waiting]).data).not.toHaveProperty("invalidation");
+    // The one it shares most with.
+    expect(doc({}, [{ ...waiting, id: "t-0", zone: [625, 640] }, waiting]).id).toBe("t-1");
+    // Already in it, or he has spoken of it since: nothing.
+    expect(doc({}, [{ ...t, entry: 618 }])).toBeUndefined();
+    expect(doc({}, [{ ...waiting, saidAt: "2026-12-27T15:00:00Z" }])).toBeUndefined();
+  });
+  it("makes a call of its own of any other plan", () => {
+    const fresh = { op: "set", id: "2026-12-27-zz-alba-m7-1" };
+    expect(doc({ entry: 640, entryHigh: 644 }, [waiting])).toMatchObject(fresh);
+    expect(doc({ entryHigh: undefined }, [waiting])).toMatchObject(fresh);
+    expect(doc({}, [{ ...waiting, openedAt: "2026-12-19T09:00:00Z" }])).toMatchObject(fresh);
+    expect(doc({}, [{ ...waiting, stop: undefined }])).toMatchObject(fresh);
+    expect(doc({}, [{ ...waiting, side: "long" }])).toMatchObject(fresh);
+  });
+  it("gives each of a post's plans a record of its own", () => {
+    const two = parsedPostSchema.parse({ kind: "trade", confidence: 0.9, trades: [[618, 632], [600, 616]].map(([entry, entryHigh]) => ({ instrument: "ZEC", side: "short", status: "planned", entry, entryHigh, stop: 646 })) });
+    expect(writesFor(two, post({ messageId: "m7", postedAt: "2026-12-27T14:00:00.000Z" }), "zz-alba", null, [waiting]).map((w) => w.id)).toEqual(["t-1", "2026-12-27-zz-alba-m7-2"]);
   });
   it("closes the trade he is in before one still waiting", () => {
     expect(doc({ status: "win", entry: undefined, entryHigh: undefined }, [{ ...waiting, id: "t-0" }, { ...t, entry: 700 }]).id).toBe("t-1");
   });
-  it("does not let a later post change how a trade's stop works, but lets a post correct itself", () => {
-    for (const o of [waiting, { ...t, entry: 618 }]) expect(doc({ status: "open" }, [o]).data).not.toHaveProperty("invalidation");
-    const own = { ...t, postId: "discord__m7", entry: 615 };
+  it("lets a post read again correct itself until he has spoken since", () => {
+    const own = { ...t, postId: "discord__m7", entry: 615, saidAt: "2026-12-27T14:00:00.000Z" };
+    const later = { saidAt: "2026-12-27T15:00:00.000Z" };
     expect(doc({ status: "open" }, [own]).data).toMatchObject({ entry: 622.5, entryZone: [615, 630], invalidation: "H4 close above 646" });
-    expect(doc({ status: "open" }, [{ ...own, lastPostId: "discord__m8" }]).data).not.toHaveProperty("entry");
-    expect(doc({}, [{ ...own, id: "2026-12-27-zz-alba-m7-1", planned: true }])).toMatchObject({ op: "set", id: "2026-12-27-zz-alba-m7-1", data: { entryZone: [615, 630] } });
+    expect(doc({ status: "open" }, [{ ...own, ...later }]).data).not.toHaveProperty("entry");
+    const plan = { ...own, id: "2026-12-27-zz-alba-m7-1", planned: true, entry: 800 };
+    expect(doc({}, [plan])).toMatchObject({ op: "set", id: plan.id, data: { entryZone: [615, 630] } });
+    expect(doc({}, [{ ...plan, ...later }])).toBeUndefined();
   });
   it("is what Propr works in parts, out on the candle's close, for the coach who trades so", () => {
     const t = { ...doc({}, [], "haven-loma").data, id: "x" } as never;

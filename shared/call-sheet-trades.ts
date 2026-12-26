@@ -32,7 +32,7 @@ export function postedMark(t: CoachTrade): { time: number; color: string; text: 
 
 /**
  * The two prices a coach gave to enter between ("815-830"), low first; null when he gave one price. Written as
- * `entryZone`, on older trades as `zone`; `entry` beside it is its middle, its edge or his fill. An entry the reader
+ * `entryZone`, on older trades as `zone`; `entry` beside it is its middle or his fill. An entry the reader
  * set himself stands in place of the range.
  */
 export function entryRange(t: CoachTrade): { lo: number; hi: number } | null {
