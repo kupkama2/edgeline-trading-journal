@@ -1,5 +1,5 @@
 /** One action on the Propr account and its button: under an answer of the chat, and on the Propr page. */
-import { useRef, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { DeskAct, DeskCheck } from "@shared/propr-desk";
 import { apiRequest } from "@/lib/queryClient";
@@ -25,61 +25,52 @@ interface Sending {
   error: string | null;
 }
 const IDLE: Sending = { busy: false, done: null, error: null };
-/** What became of each card of this visit: one closed and shown again is not a new one to press. */
-const cards = new Map<string, Sending>();
-
-interface Press {
-  nonce: string;
-  act: DeskAct;
-  /** A try of it got no answer, or not yet: it may have been carried out. */
-  lost: boolean;
-}
 /**
- * The presses not answered for good, by their card and what they do. Kept beside the page, not in it: left while one is
- * on its way and opened again, or with another act in between, the same act is still the same press.
+ * What became of the last press on each card and row of this visit. Kept beside the page, not in it: closed or left while
+ * one is on its way and shown again, it is still on its way there, and its answer still shows.
  */
-const presses = new Map<string, Press>();
+const said = new Map<string, Sending>();
+const watching = new Set<() => void>();
+const watch = (f: () => void) => (watching.add(f), () => void watching.delete(f));
+/** The presses that got no answer, by where they were made and what they do: each may have been carried out. */
+const lost = new Map<string, { nonce: string; act: DeskAct }>();
 
 /**
- * Sends an act, each press under a number of its own. A plain no ends it: the next is a new one. With no answer it is
- * sent again under the same number, so nothing goes out twice, and a no to a later try ("Busy") does not end it: that
- * says nothing of the first. Only the server's word that it is too old to be sent again does. Another act never gets it.
+ * Sends an act from one card or row, one at a time, each press under a number of its own. A plain no ends it: the next is
+ * a new one. With no answer it is sent again under the same number, so nothing goes out twice, and a no to a later try
+ * ("Busy") does not end it: that says nothing of the first. Only the server's word that it is too old to be sent again
+ * does. Another act never gets it.
  */
-export function useProprSend(card?: string) {
+export function useProprSend(card: string) {
   const qc = useQueryClient();
-  const [state, setState] = useState<Sending>(() => (card && cards.get(card)) || IDLE);
-  const now = useRef(state);
+  const now = () => said.get(card) ?? IDLE;
+  const state = useSyncExternalStore(watch, now, now);
   const put = (x: Sending) => {
-    now.current = x;
-    if (card) cards.set(card, x);
-    setState(x);
+    said.set(card, x);
+    watching.forEach((f) => f());
   };
   const send = async (act: DeskAct, check?: DeskCheck): Promise<boolean> => {
-    if (now.current.busy) return false;
-    const of = `${card ?? ""} ${JSON.stringify(act)}`;
-    const before = presses.get(of);
-    const press: Press = before ?? { nonce: `${Date.now()}-${Math.random().toString(36).slice(2, 12).padEnd(10, "0")}`, act, lost: false };
-    if (before) press.lost = true;
-    presses.set(of, press);
+    if (now().busy) return false;
+    const of = `${card} ${JSON.stringify(act)}`;
+    const nonce = lost.get(of)?.nonce ?? `${Date.now()}-${Math.random().toString(36).slice(2, 12).padEnd(10, "0")}`;
     // A stop set after another one is asked for anew, also when it is the one before that: under its old number it would count as done.
-    if (act.do === "protect") presses.forEach((x, k) => x !== press && x.act.do === "protect" && x.act.position === act.position && presses.delete(k));
-    const over = () => void (presses.get(of) === press && presses.delete(of));
+    if (act.do === "protect") lost.forEach((x, k) => k !== of && x.act.do === "protect" && x.act.position === act.position && lost.delete(k));
     put({ busy: true, done: null, error: null });
     let ok = false;
     lastPress.at = Date.now();
     try {
       if (check?.live) {
-        await apiRequest("POST", "/api/call-sheet/propr/live", { ...check.live, nonce: press.nonce });
+        await apiRequest("POST", "/api/call-sheet/propr/live", { ...check.live, nonce });
         put({ busy: false, done: "Sent", error: null });
       } else {
-        const out = (await (await apiRequest("POST", "/api/call-sheet/propr/desk", { act, nonce: press.nonce, at: check?.at })).json()) as { done: string };
+        const out = (await (await apiRequest("POST", "/api/call-sheet/propr/desk", { act, nonce, at: check?.at })).json()) as { done: string };
         put({ busy: false, done: out.done, error: null });
       }
-      over();
+      lost.delete(of);
       ok = true;
     } catch (e) {
-      if (!nothingDone(e)) press.lost = true;
-      else if (!press.lost || /too old/.test(String((e as Error)?.message))) over();
+      if (!nothingDone(e)) lost.set(of, { nonce, act });
+      else if (/too old/.test(String((e as Error)?.message))) lost.delete(of);
       put({ busy: false, done: null, error: plain(e) });
     }
     void qc.invalidateQueries({ queryKey: PROPR_LIVE });

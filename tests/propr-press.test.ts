@@ -7,7 +7,7 @@ import type { DeskAct } from "@shared/propr-desk";
 import { queryClient } from "../client/src/lib/queryClient";
 
 /** The hook as a card or a row of the page holds it. */
-function held(card?: string) {
+function held(card = half.position) {
   let s!: ReturnType<typeof useProprSend>;
   const Show = () => ((s = useProprSend(card)), null);
   renderToStaticMarkup(createElement(QueryClientProvider, { client: queryClient }, createElement(Show)));
@@ -59,27 +59,32 @@ it("does not lend the number to another act", async () => {
   await s.send({ do: "close", position: half.position });
   expect(sent[1]).not.toBe(sent[0]);
 });
-it("is the same press when the row is left and shown again, answered with nothing before that or after", async () => {
-  for (const late of [false, true]) {
-    half = { ...half, position: `P${++n}` };
-    sent = [];
-    let fail!: (e: Error) => void;
-    answers = [() => new Promise<Response>((_, no) => (fail = no)), busy, busy, done, done];
-    const first = held().send(half);
-    await vi.waitFor(() => expect(sent).toHaveLength(1));
-    const again = held();
-    expect(again).toMatchObject({ busy: false, error: null, done: null });
-    const drop = async () => (fail(new TypeError("Failed to fetch")), void (await first));
-    if (!late) await drop();
-    await again.send(half);
-    if (late) await drop();
-    await again.send(half);
-    await again.send(half);
-    expect(sent).toHaveLength(4);
-    expect(new Set(sent).size).toBe(1);
-    await again.send(half);
-    expect(sent[4]).not.toBe(sent[0]);
-  }
+it("is still on its way when the row is left and shown again, and its answer shows there", async () => {
+  let fail!: (e: Error) => void;
+  let answer!: (r: Response) => void;
+  answers = [() => new Promise<Response>((_, no) => (fail = no)), busy, () => new Promise<Response>((yes) => (answer = yes)), done];
+  const first = held().send(half);
+  await vi.waitFor(() => expect(sent).toHaveLength(1));
+  // Shown again: nothing more goes out while the first has no answer.
+  expect(held().busy).toBe(true);
+  expect(await held().send(half)).toBe(false);
+  fail(new TypeError("Failed to fetch"));
+  await first;
+  expect(held()).toMatchObject({ busy: false, error: "No answer. It may have gone through." });
+  await held().send(half);
+  const third = held().send(half);
+  await vi.waitFor(() => expect(sent).toHaveLength(3));
+  answer(say(200, "ok"));
+  await third;
+  expect(new Set(sent).size).toBe(1);
+  expect(held()).toMatchObject({ busy: false, error: null });
+  await held().send(half);
+  expect(sent[3]).not.toBe(sent[0]);
+});
+it("says what was done where the row is shown again", async () => {
+  answers = [() => new Response(JSON.stringify({ done: "Taken off." }))];
+  await held().send(half);
+  expect(held().done).toBe("Taken off.");
 });
 it("is the same press with another act in between", async () => {
   const s = held();

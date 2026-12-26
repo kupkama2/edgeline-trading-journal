@@ -141,7 +141,7 @@ function HandRow({ id, coin, side, what, pnl, children }: { id: string; coin: st
 const Said = ({ s }: { s: { done: string | null; error: string | null } }) => ((s.error ?? s.done) ? <span className={`mr-auto ${s.error ? "text-loss" : ""}`}>{s.error ?? s.done}</span> : null);
 
 function HandOrder({ o }: { o: DeskOrder }) {
-  const s = useProprSend();
+  const s = useProprSend(`order ${o.id}`);
   return (
     <HandRow id={o.id} coin={o.coin} side={o.side} what={`${o.kind === "entry" ? "" : `${o.kind} `}${hlWire(o.qty)} @ ${o.price > 0 ? hlWire(o.price) : "market"}`}>
       <Said s={s} />
@@ -150,7 +150,7 @@ function HandOrder({ o }: { o: DeskOrder }) {
   );
 }
 function HandPosition({ p }: { p: DeskPosition }) {
-  const s = useProprSend();
+  const s = useProprSend(`position ${p.id}`);
   // What he typed; null while a box is untouched, which then shows the level on the account.
   const [stop, setStop] = useState<string | null>(null);
   const [target, setTarget] = useState<string | null>(null);
