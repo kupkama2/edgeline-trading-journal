@@ -208,7 +208,7 @@ export const propr = {
     } catch (err) {
       if (err instanceof ProprRefused) return false;
       // Its answer lost, it may well have been carried out. Wrong, it costs a spare stop for a moment.
-      if (err instanceof ProprNoAnswer) pull(orderId);
+      if (err instanceof ProprNoAnswer && !err.slow) pull(orderId);
       throw err;
     }
   },

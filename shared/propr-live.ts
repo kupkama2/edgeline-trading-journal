@@ -172,6 +172,8 @@ export interface ProprLive {
   waiting?: { id: string; source: string; instrument: string; side: string; entry: number; off?: number; cond?: string }[];
   /** The owner's scale of a call's risk (1 left out): half, double. Kept by call, so it stands when the order is sent again. */
   scale?: Record<string, number>;
+  /** By call: when the owner took away, on the trade, the target he had given on the call sheet (ms). An order sent again goes without it. */
+  untarget?: Record<string, number>;
   /** Waiting calls seen with price still short of their entry, as they stood then: taken as price goes through it, not on a pullback. */
   broke?: Record<string, { side: string; entry: number }>;
   /** Orders for a breakout that did not fill, by call. */

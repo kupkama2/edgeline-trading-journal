@@ -215,7 +215,7 @@ async function checkTrade(n: Now, a: Extract<DeskAct, { do: "trade" }>): Promise
   if (problem) no(problem);
   const whose = t!.id.startsWith("me:") ? "the one it was opened with" : "the coach's";
   const says = (k: "stop" | "target") => (a[k] === undefined ? [] : [a[k] === null && k === "target" && back.target == null ? "no target" : a[k] === null ? `${k} back to ${back[k] == null ? whose : hlWire(back[k]!)}` : `${k} ${hlWire(a[k]!)}`]);
-  return { line: `${name}: ${[...says("stop"), ...says("target")].join(", ")}`, button: "Set", live: { do: "edit", id: a.id, ...(a.stop === undefined ? {} : { stop: a.stop }), ...(a.target === undefined ? {} : { target: a.target }) } };
+  return { line: `${name}: ${[...says("stop"), ...says("target")].join(", ")}`, button: "Set", live: { do: "edit", id: a.id, ...(a.stop === undefined ? {} : { stop: a.stop }), ...(a.target === undefined ? {} : { target: a.target }), ...(a.stop === null || a.target === null ? { back: { ...(a.stop === null && back.stop != null ? { stop: back.stop } : {}), ...(a.target === null ? { target: back.target } : {}) } } : {}) } };
 }
 
 async function check(n: Now, a: DeskAct): Promise<DeskCheck> {
@@ -371,7 +371,7 @@ async function carry(a: DeskAct, nonce: string, at?: number): Promise<string> {
     if (!done) return unsure("Sent, but Propr still shows the position. Look again in a moment.");
     if (a.pct == null) {
       // Its stop and target go with it; those of an order that still waits stay.
-      const [left, on] = await Promise.all([propr.orders(account) as Promise<DeskPx[]>, propr.positions(account)]);
+      const [left, on] = await Promise.all([propr.orders(account, undefined, true) as Promise<DeskPx[]>, propr.positions(account)]);
       if (!on.some((y) => y.base === p.base && sideOf(y) === side)) for (const x of exitsOf(p, left)) if (!waitsFor(x, left)) await propr.cancel(account, x.orderId);
       const still = left.find((y) => isLive(y) && opens(y) && y.base === p.base && sideOf(y) === side && num(y.cumulativeQuantity) > 0);
       if (still) return unsure(`Closed, but ${orderSays(asDesk(n, still))} still waits. Cancel it.`);
@@ -392,7 +392,9 @@ async function carry(a: DeskAct, nonce: string, at?: number): Promise<string> {
       if (!on) return unsure(`Propr does not show the new ${which} yet. The old one stays.`);
       keep = on.orderId;
     }
-    for (const o of old) if (o.orderId !== keep) await propr.cancel(account, o.orderId);
+    // From Propr's own list: one whose cancel got no answer a moment ago may be on it still.
+    const all = (await propr.orders(account, undefined, true)) as DeskPx[];
+    for (const o of exitsOf(p, all)) if (o.orderId !== keep && kindOf(o, num(p.markPrice)) === which) await propr.cancel(account, o.orderId);
   }
   return "Set.";
 }

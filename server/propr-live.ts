@@ -260,7 +260,10 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
         if ((t.bad ?? 0) >= 3) {
           // Refused three times: his target is let go, the one on the book stays.
           delete t.mine?.target;
-          tell(`${name}: Propr refused your target, the old one stays`);
+          const there = orders.some((o) => isLive(o) && /take/i.test(o.type) && !t.rungs?.some((r) => r.target === o.intentId));
+          // None on the book: the record does not go back to the one it was sent with.
+          if (!there) t.noTarget = true;
+          tell(`${name}: Propr refused your target, ${there ? "the old one stays" : "it has none"}`);
         } else {
           t.targetSent = now;
           queue(t, { orders: [targetOrder(account, k.coin, k.side, s.positionId, s.qty, s.price, id())] });
@@ -484,6 +487,12 @@ const LOST_MS = 6 * 60_000;
 const LOST: Record<string, number> = { "2026-12-25-loma-zec-1": 1798246185198 };
 /** When the account was last read (ms). */
 let readAt = 0;
+/** A call without the target of the owner's that he has since taken away on its trade. */
+const untargeted = (doc: ProprLive, c: CoachTrade): CoachTrade => {
+  const when = doc.untarget?.[c.id];
+  const own = ownOf(c);
+  return when != null && own.target != null && !(Date.parse(own.at?.target ?? "") > when) ? { ...c, own: { ...own, target: undefined } } : c;
+};
 /** One pass. Call it only through `proprLiveTick`, which holds the lock. */
 async function pass(now: number): Promise<void> {
   const kept = await readLive(true);
@@ -542,7 +551,7 @@ async function pass(now: number): Promise<void> {
   for (const r of await callSheetStore.list("trades")) {
     const c = coachTrade(r.body, r.id);
     // Traded as the owner set it, where he corrected a price or said what it waits for.
-    if (c) calls.set(r.id, proprCall(c));
+    if (c) calls.set(r.id, proprCall(untargeted(doc, c)));
   }
   const out = day <= -LIVE_LIMITS.dayOut * doc.size || total <= -LIVE_LIMITS.totalOut * doc.size;
   if (out && doc.on) {
@@ -1080,7 +1089,7 @@ export function registerProprLiveRoutes(app: Express): void {
     }
   });
   app.post("/api/call-sheet/propr/live", async (req: Request, res: Response) => {
-    const want = z.object({ do: z.enum(["test", "testOther", "start", "stop", "close", "edit", "scale", "cut"]), id: z.string().max(200).optional(), x: z.number().min(SCALE_MIN).max(SCALE_MAX).optional(), pct: z.number().min(5).max(95).optional(), stop: z.number().positive().nullish(), target: z.number().positive().nullish(), was: z.enum(["resting", "open"]).optional(), nonce: deskNonce.optional() }).safeParse(req.body);
+    const want = z.object({ do: z.enum(["test", "testOther", "start", "stop", "close", "edit", "scale", "cut"]), id: z.string().max(200).optional(), x: z.number().min(SCALE_MIN).max(SCALE_MAX).optional(), pct: z.number().min(5).max(95).optional(), stop: z.number().positive().nullish(), target: z.number().positive().nullish(), was: z.enum(["resting", "open"]).optional(), back: z.object({ stop: z.number().nullish(), target: z.number().nullish() }).optional(), nonce: deskNonce.optional() }).safeParse(req.body);
     if (!want.success) return res.status(400).json({ message: "Send test, start or stop." });
     if (!(await enabled())) return res.status(409).json({ message: "There is no Propr key on the server." });
     try {
@@ -1123,6 +1132,9 @@ export function registerProprLiveRoutes(app: Express): void {
             }
             // The target on the book is his: the coach's is put in its place, or none where he has none.
             const back = want.data.target === null && t.mine?.target != null ? await targetWithout(t) : undefined;
+            const moved = { message: "The coach has changed it since. Look again." };
+            // Only what the card said it would go back to.
+            if (back !== undefined && want.data.back?.target !== undefined && want.data.back.target !== back) return moved;
             if (back != null) mine.target = back;
             const mark = doc.positions?.find((p) => p.coin === t.ticket.coin && p.side === t.ticket.side)?.mark ?? null;
             const problem = mineProblem(t, mine, t.state === "open" ? mark : null);
@@ -1130,6 +1142,7 @@ export function registerProprLiveRoutes(app: Express): void {
             if (t.state === "open" && want.data.stop === null) {
               // His own taken away: back to the coach's, also where that is farther, and followed from there.
               const to = await stopWithout(t);
+              if (want.data.back?.stop != null && want.data.back.stop !== to) return moved;
               if (mark != null && mark > 0 && (t.ticket.side === "long" ? mark <= to : mark >= to)) return { message: "The stop it would go back to is past the price now. Use Close trade." };
               t.stop = to;
               delete t.stopSent;
@@ -1138,6 +1151,7 @@ export function registerProprLiveRoutes(app: Express): void {
             }
             if (Object.keys(mine).length) t.mine = mine;
             else delete t.mine;
+            if (back !== undefined) doc.untarget = { ...doc.untarget, [t.id]: Date.now() };
             if (back === null) t.noTarget = true;
             else if (mine.target != null) delete t.noTarget;
             // A new target of his goes out on the next pass, not after the wait for the one before.

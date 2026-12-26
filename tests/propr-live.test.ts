@@ -2754,6 +2754,62 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
         for (let i = 0; i < 4; i++) await tick();
         expect(targets()).toEqual(["115"]);
       });
+    it("stays without the target he took away when the order is sent again, until he gives a new one on the call", async () => {
+      await begin();
+      const c = fresh({ entry: 100, target: 115, own: { target: 130, at: { target: iso(now()) } } } as never);
+      await put(c);
+      await tick();
+      expect((await press("edit", "t1", { target: null })).status).toBe(200);
+      expect((await press("scale", "t1", { x: 0.5 })).status).toBe(200);
+      for (let i = 0; i < 4; i++) await tick();
+      const t = (await doc()).trades[0];
+      expect(t).toMatchObject({ state: "resting", scale: 0.5, ticket: { target: 115 } });
+      expect(t.mine?.target).toBeUndefined();
+      expect(targets()).toEqual(["115"]);
+      await put({ ...c, own: { target: 125, at: { target: iso(now() + 1000) } } } as never);
+      expect((await press("scale", "t1", { x: 1 })).status).toBe(200);
+      for (let i = 0; i < 4; i++) await tick();
+      expect(targets()).toEqual(["125"]);
+    });
+    it("goes back only to what the card said", async () => {
+      await begin();
+      const c = fresh({ entry: 100, target: 115 });
+      await put(c);
+      await tick();
+      fake.fill(fake.entries[0]);
+      await tick();
+      await press("edit", "t1", { target: 130 });
+      const card = await desk.deskCheck({ do: "trade", id: "t1", act: "edit", target: null });
+      await put({ ...c, target: 110 });
+      expect((await press("edit", "t1", card.live)).body.message).toMatch(/changed it since/);
+      expect((await doc()).trades[0].mine).toEqual({ target: 130 });
+    });
+    it("says there is no target when a new one is refused after his was taken away", async () => {
+      await begin();
+      await put(fresh({ entry: 100, target: undefined, own: { target: 130, at: { target: iso(now()) } } } as never));
+      await tick();
+      fake.fill(fake.entries[0]);
+      await tick();
+      await press("edit", "t1", { target: null });
+      for (let i = 0; i < 3; i++) await tick();
+      expect(targets()).toEqual([]);
+      fake.refuse = (o) => o.type === "take_profit_limit";
+      await press("edit", "t1", { target: 125 });
+      for (let i = 0; i < 10; i++) await m.proprLiveTick(now() + 200_000 * (i + 1));
+      const t = (await doc()).trades[0];
+      expect(t.mine?.target).toBeUndefined();
+      expect(t.noTarget).toBe(true);
+    });
+    it("leaves no spare stop behind on a position it does not follow when a cancel was not carried out", async () => {
+      await begin();
+      handPos();
+      fake.orders.push(stopAt(95, { positionId: "H" }));
+      let once = true;
+      fake.fail = (_method, path) => (once && path.endsWith("/cancel") ? ((once = false), 502) : null);
+      await expect(desk.deskDo({ do: "protect", position: "H", stop: 97 }, nonce())).rejects.toThrow();
+      expect(await desk.deskDo({ do: "protect", position: "H", stop: 97 }, nonce())).toBe("Set.");
+      expect(fake.on.map((o) => o.triggerPrice)).toEqual(["97"]);
+    });
     it("does not go back to a target the price is already past", async () => {
       await begin();
       await put(fresh({ entry: 100 }));

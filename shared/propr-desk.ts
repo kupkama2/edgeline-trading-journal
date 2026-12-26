@@ -30,7 +30,7 @@ export const deskNonce = z.string().regex(/^\d{13}-[a-z0-9]{6,20}$/);
 export interface DeskCheck {
   line: string;
   button: string;
-  live?: { do: "close" | "cut" | "edit" | "scale"; id: string; was?: "resting" | "open"; pct?: number; x?: number; stop?: number | null; target?: number | null };
+  live?: { do: "close" | "cut" | "edit" | "scale"; id: string; was?: "resting" | "open"; pct?: number; x?: number; stop?: number | null; target?: number | null; back?: { stop?: number | null; target?: number | null } };
   /** A trade at the market: the price it was worked out at. A press much later, at another price, is asked anew. */
   at?: number;
 }
