@@ -553,8 +553,8 @@ const wideStop = (c: CoachTrade | undefined | null, k: { coin: string; stop: num
   const cs = c && !gap && !k.coin.includes(":") && c.stopBy !== "you" ? closeStop(c) : null;
   return cs && Math.abs(cs.price - k.stop) <= cs.price * 1e-6 ? { tf: cs.tf, price: cs.price, hard: hlPrice(cs.hard, szDecimals) } : null;
 };
-/** Hold a call to the size by its coach that its order went out at. */
-const keepSize = (doc: ProprLive, t: LiveTrade): void => void ((doc.sized ??= {})[t.id] ??= { coach: t.source, share: t.ticket.share ?? 1 });
+/** Hold a call to the size by its coach that the order out now went at: one sent again may have gone at the usual size for want of room. */
+const keepSize = (doc: ProprLive, t: LiveTrade): void => void ((doc.sized ??= {})[t.id] = { coach: t.source, share: t.ticket.share ?? 1 });
 /** What an order and its parts lose with the stop at `stop`, fees in and out. */
 const countedTo = (k: ProprTicket, stop: number): number => Math.round([{ entry: k.entry, size: k.size }, ...(k.rungs ?? [])].reduce((x, r) => x + r.size * (Math.abs(r.entry - stop) + r.entry * 2 * PROPR_FEE), 0) * 100) / 100;
 /** Before this, a condition could be marked met on a touch alone. */

@@ -4016,6 +4016,27 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     for (let i = 0; i < 3; i++) await tick();
     expect((await doc()).sized ?? {}).toEqual({});
   });
+  it("halves the order that is out, also one that was sent again smaller for want of room", async () => {
+    await begin();
+    const usual = (await doc()).size * PROPR_LIMITS.risk;
+    const risk = async () => (await doc()).trades.find((t) => t.id === "a" && t.state === "resting")?.ticket.risk;
+    expect((await press("coach", "coach-a", { risk: usual * 2.5 })).status).toBe(200);
+    await put(fresh({ id: "a" }));
+    await tick();
+    expect((await risk())! / usual).toBeCloseTo(2.5, 0);
+    expect((await press("coach", "coach-a", { risk: usual * 2 })).status).toBe(200);
+    mids.ABC = "130";
+    await put(fresh({ id: "a", target: 160 }));
+    for (let i = 0; i < 3; i++) await tick();
+    expect(await risk()).toBeUndefined();
+    fake.fills.push({ tradeId: "L", positionId: "x", base: "ZZZ", realizedPnl: String(-usual * 4.4), fee: "0", executedAt: iso(now()) } as never);
+    mids.ABC = "101";
+    for (let i = 0; i < 3; i++) await tick();
+    expect(await risk()).toBeLessThanOrEqual(usual);
+    expect((await press("scale", "a", { x: 0.5 })).status).toBe(200);
+    for (let i = 0; i < 3; i++) await tick();
+    expect(await risk()).toBeLessThanOrEqual(usual * 0.5);
+  });
   it("sends a coach's trade at the usual size where the day has no room for his larger one", async () => {
     await begin();
     const usual = (await doc()).size * PROPR_LIMITS.risk;
