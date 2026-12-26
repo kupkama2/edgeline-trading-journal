@@ -1873,6 +1873,8 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       expect((await press("edit", "cs", card.live)).status).toBe(200);
       const t = (await doc()).trades[0];
       expect(t).toMatchObject({ stop: 87.2, soft: { price: 92, hard: 87.2 } });
+      // The same for one on since before the wider stop was kept with the trade, his own stop on it.
+      expect(await m.stopWithout({ ...t, soft: undefined, stop: 95, mine: { stop: 95 } })).toBe(87.2);
       // Also when the call cannot be read.
       expect(await m.stopWithout({ ...t, id: "gone" })).toBe(87.2);
       for (let i = 0; i < 4; i++) await tick();

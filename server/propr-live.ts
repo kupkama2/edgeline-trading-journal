@@ -767,7 +767,10 @@ export async function stopWithout(t: LiveTrade): Promise<number> {
   const row = isHand(t.id) || t.id.startsWith("lv:") ? null : await callSheetStore.get("trades", t.id);
   const c = row && coachTrade(row.body, t.id);
   const { szDecimals } = await hlMarket(t.ticket.coin);
-  return wantedStop({ ...t, mine: undefined, stop: t.soft?.hard ?? t.ticket.stop }, c ? shiftCall(proprCall(c), t.gap ?? 0) : null, Math.floor(Date.now() / 1000), szDecimals);
+  const call = c ? proprCall(c) : null;
+  // Not on the record yet for one that has had his own stop since: the next pass would put it there.
+  const soft = t.soft ?? wideStop(call, t.ticket, t.gap, szDecimals) ?? undefined;
+  return wantedStop({ ...t, soft, mine: undefined, stop: soft?.hard ?? t.ticket.stop }, call ? shiftCall(call, t.gap ?? 0) : null, Math.floor(Date.now() / 1000), szDecimals);
 }
 
 export const until = async <T>(read: () => Promise<T | null | undefined | false>): Promise<T | null> => {
