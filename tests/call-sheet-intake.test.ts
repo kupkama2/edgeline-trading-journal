@@ -165,16 +165,36 @@ describe("what a read post writes", () => {
       expect(doc(x).data).not.toHaveProperty("entryZone");
     }
   });
+  const t = { id: "t-1", instrument: "ZEC", side: "short" as const, postId: "discord__m1" };
+  const waiting = { ...t, planned: true, entry: 622.5, zone: [615, 630] as [number, number] };
   it("does not move the entry of a trade he is in, or is out of, when the range is told again", () => {
-    const t = { id: "t-1", instrument: "ZEC", side: "short" as const };
-    for (const w of [doc({ status: "open", stop: 640 }, [{ ...t, entered: true }]), doc({ status: "win", stop: 640 }, [t])]) {
+    for (const w of [doc({ status: "open", stop: 640 }, [{ ...t, entry: 618 }]), doc({ status: "win", stop: 640 }, [waiting])]) {
       expect(w).toMatchObject({ op: "update", id: "t-1", data: { stop: 640 } });
-      expect(w.data).not.toHaveProperty("entry");
-      expect(w.data).not.toHaveProperty("entryZone");
+      for (const k of ["entry", "entryZone"]) expect(w.data).not.toHaveProperty(k);
     }
-    // The waiting call he now takes gets it, and a fill he states is the entry.
-    expect(doc({ status: "open" }, [t]).data).toMatchObject({ status: "open", entry: 622.5, entryZone: [615, 630] });
-    expect(doc({ status: "open", entry: 618, entryHigh: undefined }, [{ ...t, entered: true }]).data).toMatchObject({ entry: 618 });
+    // The waiting call he now takes gets it, a fill he states is the entry, and one never known is filled in.
+    expect(doc({ status: "open" }, [waiting]).data).toMatchObject({ status: "open", entry: 622.5, entryZone: [615, 630] });
+    expect(doc({ status: "open", entry: 618, entryHigh: undefined }, [waiting]).data).toMatchObject({ entry: 618 });
+    expect(doc({ status: "win" }, [t]).data).toMatchObject({ entry: 622.5 });
+  });
+  it("keeps one trade for a plan told twice, and a new one for a plan elsewhere", () => {
+    expect(doc({ entry: 618, entryHigh: 634, stop: 650 }, [waiting])).toMatchObject({ op: "update", id: "t-1", data: { status: "planned", entry: 626, entryZone: [618, 634], stop: 650 } });
+    // One price inside the range is that range; one just outside it takes its place.
+    expect(doc({ entry: 620, entryHigh: undefined }, [waiting]).data).not.toHaveProperty("entry");
+    expect(doc({ entry: 636, entryHigh: undefined }, [waiting]).data).toMatchObject({ entry: 636, entryZone: null });
+    expect(doc({ entry: 700, entryHigh: 710, stop: 730 }, [waiting])).toMatchObject({ op: "set", id: "2026-12-27-zz-alba-m7-1" });
+    // Already in it: nothing opens, nothing on it changes.
+    expect(doc({}, [{ ...t, entry: 618 }])).toEqual({ op: "update", collection: "trades", id: "t-1", data: { lastPostId: "discord__m7" } });
+  });
+  it("closes the trade he is in before one still waiting", () => {
+    expect(doc({ status: "win", entry: undefined, entryHigh: undefined }, [{ ...waiting, id: "t-0" }, { ...t, entry: 700 }]).id).toBe("t-1");
+  });
+  it("does not let a later post change how a trade's stop works, but lets a post correct itself", () => {
+    for (const o of [waiting, { ...t, entry: 618 }]) expect(doc({ status: "open" }, [o]).data).not.toHaveProperty("invalidation");
+    const own = { ...t, postId: "discord__m7", entry: 615 };
+    expect(doc({ status: "open" }, [own]).data).toMatchObject({ entry: 622.5, entryZone: [615, 630], invalidation: "H4 close above 646" });
+    expect(doc({ status: "open" }, [{ ...own, lastPostId: "discord__m8" }]).data).not.toHaveProperty("entry");
+    expect(doc({}, [{ ...own, id: "2026-12-27-zz-alba-m7-1", planned: true }])).toMatchObject({ op: "set", id: "2026-12-27-zz-alba-m7-1", data: { entryZone: [615, 630] } });
   });
   it("is what Propr works in parts, out on the candle's close, for the coach who trades so", () => {
     const t = { ...doc({}, [], "haven-loma").data, id: "x" } as never;
@@ -312,6 +332,50 @@ describe.skipIf(!DB)("the intake door and the reader", () => {
       delete process.env.CALL_SHEET_TOKEN;
       delete process.env.CALL_SHEET_PARSE;
       server.close();
+      await callSheetStore.clear();
+    }
+  });
+
+  it("reads a range from the model's own reply, once for a plan posted twice, and asks for it", async () => {
+    let schema: any;
+    let status = "planned";
+    vi.doMock("@anthropic-ai/sdk", () => ({
+      default: class {
+        messages = {
+          create: async (req: any) => {
+            schema = req.output_config.format.schema.properties.trades.items;
+            const t = { instrument: "ZEC", side: "short", status, entry: 615, entryHigh: 630, stop: 646, invalidation: "H4 close above 646", target: 535, r: null, headline: "Short 615-630", note: "" };
+            return { stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({ kind: "trade", confidence: 0.9, coach: null, headline: "", items: [], trades: [t], video: null, summary: null }) }] };
+          },
+        };
+      },
+    }));
+    const { initSchema, callSheetStore } = await import("../server/storage");
+    await initSchema();
+    await callSheetStore.clear();
+    const at = "2026-12-27T08:00:00Z";
+    await callSheetStore.set("meta", "channels", JSON.stringify({ channels: CHANNELS }), at);
+    await callSheetStore.set("meta", "sources", JSON.stringify({ sources: SOURCES }), at);
+    const { ingestPost, parsePending } = await import("../server/call-sheet-intake");
+    const key = process.env.ANTHROPIC_API_KEY;
+    process.env.ANTHROPIC_API_KEY = "test-key";
+    const say = async (messageId: string, hour: string) => {
+      await ingestPost(post({ messageId, postedAt: `2026-12-27T${hour}:00:00Z`, text: "ZEC short, entry 615-630, H4 close above 646 stop, target 535" }));
+      expect(await parsePending()).toBe(1);
+      return (await callSheetStore.list("trades")).map((d) => JSON.parse(d.body));
+    };
+    try {
+      expect(await say("z1", "09")).toMatchObject([{ status: "planned", entry: 622.5, entryZone: [615, 630], stop: 646, invalidation: "H4 close above 646" }]);
+      for (const k of ["entryHigh", "invalidation"]) expect(schema.required).toContain(k);
+      expect(await say("z2", "10")).toHaveLength(1);
+      // He is in at a price of his own: the range said again leaves it.
+      const [d] = await callSheetStore.list("trades");
+      await callSheetStore.set("trades", d.id, JSON.stringify({ ...JSON.parse(d.body), status: "open", entry: 618 }), at);
+      status = "open";
+      expect(await say("z3", "11")).toMatchObject([{ status: "open", entry: 618, entryZone: [615, 630] }]);
+    } finally {
+      if (key === undefined) delete process.env.ANTHROPIC_API_KEY;
+      else process.env.ANTHROPIC_API_KEY = key;
       await callSheetStore.clear();
     }
   });

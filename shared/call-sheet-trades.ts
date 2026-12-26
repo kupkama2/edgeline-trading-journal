@@ -37,7 +37,10 @@ export function postedMark(t: CoachTrade): { time: number; color: string; text: 
  */
 export function entryRange(t: CoachTrade): { lo: number; hi: number } | null {
   if (isNum(ownOf(t).entry)) return null;
-  const z = Array.isArray(t.entryZone) ? t.entryZone : t.zone;
+  const own = Array.isArray(t.entryZone);
+  const z = own ? t.entryZone : t.zone;
+  // An older `zone` with the entry on its edge is an area he watches, entered at that price: not a range to enter in.
+  if (!own && Array.isArray(z) && z.includes(t.entry)) return null;
   if (!Array.isArray(z) || z.length !== 2 || !z.every((x) => isNum(x) && x > 0) || z[0] === z[1]) return null;
   return { lo: Math.min(z[0], z[1]), hi: Math.max(z[0], z[1]) };
 }
