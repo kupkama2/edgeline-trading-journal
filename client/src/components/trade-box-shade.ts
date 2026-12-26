@@ -1,4 +1,5 @@
 import { fmtMoney } from "@shared/metrics";
+import { boxFrom } from "@shared/call-sheet-trades";
 import type { IChartApi, ISeriesApi } from "lightweight-charts";
 import { POS_BLUE, POS_GREY } from "@/lib/position-colours";
 
@@ -14,6 +15,8 @@ export interface TradeBox {
   id?: number;
   side: "long" | "short";
   entry: number;
+  /** A coach's range to enter between: while it waits, the zones open from its edges and it is a band of its own. */
+  range?: { lo: number; hi: number } | null;
   stop: number;
   target: number | null;
   /** When it was placed, ms; none for a ticket not sent yet. */
@@ -382,11 +385,18 @@ export class TradeBoxShade {
       ghost(b.was.entry, b.was.target, LINE);
     }
     const yT = b.target != null ? s.priceToCoordinate(b.target) : null;
-    zone(yE, yS, STOP);
-    if (yT != null) zone(yE, yT, TARGET);
+    const from = (price: number) => s.priceToCoordinate(boxFrom({ entry: b.entry, range: b.range, ahead: true }, price)) ?? yE;
+    zone(from(b.stop), yS, STOP);
+    if (yT != null && b.target != null) zone(from(b.target), yT, TARGET);
     line(yS, STOP, 1);
     if (yT != null) line(yT, TARGET, 1);
-    line(yE, LINE, 1);
+    const yHi = b.range ? s.priceToCoordinate(b.range.hi) : null;
+    const yLo = b.range ? s.priceToCoordinate(b.range.lo) : null;
+    if (yHi != null && yLo != null) {
+      zone(yHi, yLo, LINE);
+      line(yHi, LINE, 1);
+      line(yLo, LINE, 1);
+    } else line(yE, LINE, 1);
     // Just the box until the pointer is on it (or it is the one being set up): then the tool's labels.
     const yAll = [yE, yS, ...(yT != null ? [yT] : [])];
     this.rects.push({ id: b.id, x0: x0 / hr, x1: x1 / hr, top: Math.min(...yAll), bottom: Math.max(...yAll) });
@@ -452,7 +462,7 @@ export class TradeBoxShade {
     if (yT != null && b.target != null) tag(yT, `${b.target} (${pct(b.target)})`, TARGET, up(yT) ? "above" : "below");
     tag(yS, `${b.stop} (${pct(b.stop)})`, STOP, up(yS) ? "above" : "below");
     const rr = b.target != null && risk > 0 ? ` ${(Math.abs(b.target - b.entry) / risk).toFixed(1)}R` : "";
-    if (!named) tag(yE, `${b.side}${rr}`, LINE, "middle");
+    if (!named) tag(yE, `${b.side}${b.range ? ` ${b.range.lo}–${b.range.hi}` : ""}${rr}`, LINE, "middle");
     else if (rr) tag(yE, rr.trim(), LINE, "above");
     if (b.dim) return;
     // Handles: a white square ringed in the line's colour, at the box's edge, on each price that can be dragged.
@@ -470,7 +480,7 @@ export class TradeBoxShade {
     };
     handle(yS, STOP);
     if (yT != null) handle(yT, TARGET);
-    handle(yE, LINE);
+    if (!b.range) handle(yE, LINE);
   }
 
   paneViews() {

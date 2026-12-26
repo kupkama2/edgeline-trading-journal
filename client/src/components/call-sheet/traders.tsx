@@ -640,7 +640,9 @@ function TradeDetail({ ctx, t, go, ours }: { ctx: CallCtx; t: CoachTrade; go: Se
     const out: { price: number; title: string; color: string; dashed?: boolean; dotted?: boolean; keep?: boolean; bare?: boolean }[] = [];
     // A price the scan worked out, not one the coach gave, is dashed and says so.
     const at = range && !boxed ? [range.hi, range.lo] : num(t.entry) ? [t.entry] : [];
-    for (const price of at) out.push({ price, title: got ? "coach entry" : isInferred(t, "entry") ? "entry (inferred)" : "entry", color: coachColor(ctx, t.source), keep: true, dashed: isInferred(t, "entry"), bare: boxed });
+    // The edges of a range are his own prices, however its middle was come by.
+    const guessed = at.length < 2 && isInferred(t, "entry");
+    for (const price of at) out.push({ price, title: got ? "coach entry" : guessed ? "entry (inferred)" : "entry", color: coachColor(ctx, t.source), keep: true, dashed: guessed, bare: boxed });
     // A layered entry: every rung, filled ones solid, resting ones dotted. The entry line is their filled average.
     tradeLadders(t).forEach((r) => {
       if (num(t.entry) && Math.abs(r.price - t.entry) <= Math.abs(t.entry) * 1e-6) return;

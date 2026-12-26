@@ -5,7 +5,7 @@
  * - done: a box from the fill to where it ended, tagged with how (TP, SL, b/e, closed).
  * Their entry, stop and target are drawn by the box, not again as lines.
  */
-import { initialStop, stopPath } from "./call-sheet-trades";
+import { entryRange, initialStop, stopPath } from "./call-sheet-trades";
 import type { CoachTrade } from "./call-sheet-view";
 
 const isNum = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
@@ -17,6 +17,8 @@ export interface WaitingBox {
   src: string;
   side: "long" | "short";
   entry: number;
+  /** The two prices he enters between, when he gave a range. */
+  range?: { lo: number; hi: number };
   stop: number;
   target: number | null;
   /** When it was posted, ms. */
@@ -30,6 +32,7 @@ export interface PastBox {
   /** Seconds; null while it runs. */
   to: number | null;
   entry: number;
+  range?: { lo: number; hi: number };
   stop: number | null;
   target: number | null;
   stops?: { from: number; price: number }[];
@@ -54,10 +57,11 @@ export function coachTradeBoxes(trades: CoachTrade[], now: number): { waiting: W
   for (const t of trades) {
     if ((t.side !== "long" && t.side !== "short") || !isNum(t.entry)) continue;
     const src = String(t.source ?? "");
+    const range = entryRange(t);
     if (t.status === "planned") {
       if (!isNum(t.stop)) continue;
       const posted = sec(t.postedAt) ?? sec(t.openedAt);
-      waiting.push({ src, side: t.side, entry: t.entry, stop: t.stop, target: isNum(t.target) ? t.target : null, from: posted != null ? posted * 1000 : null });
+      waiting.push({ src, side: t.side, entry: t.entry, ...(range ? { range } : {}), stop: t.stop, target: isNum(t.target) ? t.target : null, from: posted != null ? posted * 1000 : null });
       continue;
     }
     const done = (DONE as readonly string[]).includes(t.status);
@@ -74,14 +78,14 @@ export function coachTradeBoxes(trades: CoachTrade[], now: number): { waiting: W
       const exit = isNum(t.exit) ? t.exit : t.status === "win" && isNum(t.target) ? t.target : t.status === "loss" ? initialStop(t) : t.status === "be" ? t.entry : null;
       if (exit != null) tags.push({ at: to, price: exit, text: how.text, color: how.color });
     }
-    past.push({ src, state: done ? "done" : "in", from, to, entry: t.entry, stop: done ? initialStop(t) : isNum(t.stop) ? t.stop : initialStop(t), target: isNum(t.target) ? t.target : null, stops, tags });
+    past.push({ src, state: done ? "done" : "in", from, to, entry: t.entry, ...(range ? { range } : {}), stop: done ? initialStop(t) : isNum(t.stop) ? t.stop : initialStop(t), target: isNum(t.target) ? t.target : null, stops, tags });
   }
   return { waiting, past };
 }
 
 /** Whether a coach level is one of these trades' own entry, stop or target (the box draws it). */
-export function drawnByBox(level: { price: number; src?: string; about?: { label?: string } | null }, boxes: { src: string; entry: number; stop: number | null; target: number | null }[]): boolean {
+export function drawnByBox(level: { price: number; src?: string; about?: { label?: string } | null }, boxes: { src: string; entry: number; range?: { lo: number; hi: number } | null; stop: number | null; target: number | null }[]): boolean {
   if (!/\b(entry|stop|target|limit)\b/i.test(level.about?.label ?? "")) return false;
   const same = (a: number | null) => a != null && Math.abs(a - level.price) <= Math.abs(a) * 1e-4;
-  return boxes.some((b) => (!level.src || b.src === level.src) && (same(b.entry) || same(b.stop) || same(b.target)));
+  return boxes.some((b) => (!level.src || b.src === level.src) && (same(b.entry) || same(b.range?.lo ?? null) || same(b.stop) || same(b.target)));
 }
