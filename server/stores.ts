@@ -601,12 +601,18 @@ export const callSheetStore = {
     // Written, it always says its version. Asked in the moment the connections drop, it can come back with nothing though it never ran.
     if (!rows[0]) throw new Error(`${collection}/${id} was not saved`);
     bumpGen(collection, id);
-    // Not the version after the one known here: another server wrote in between, and what is kept may be its document,
-    // which no tab was told of. The change is then the whole of it, not what differs from that.
-    const between = collection === "candles" && rows[0].version !== (parseInt(candleRows.get(id) ?? "0", 10) || 0) + 1;
+    // Not the version after the one known here, or what is kept is not that one: it may be a document no tab was told of
+    // (another server's, or this very write, read back before its answer came). The change is then the whole of it, not
+    // what differs from that.
+    const known = candleRows.get(id);
+    const prev = collection === "candles" ? keptDocs.get(`candles/${id}`)?.doc : undefined;
+    const isKnown = !prev || `${prev.version}:${prev.updatedAt}` === known;
+    const between = collection === "candles" && (!isKnown || rows[0].version !== (parseInt(known ?? "0", 10) || 0) + 1);
     if (collection === "candles") candleRows.set(id, `${rows[0].version}:${updatedAt}`);
     const object = collection === "candles" && noteCandles(id, body, between);
-    if (KEPT(collection)) keepDoc(collection, id, { body, version: rows[0].version, updatedAt }, object);
+    // Two writes of one symbol can be answered in the other order: the later one is then not put back, but read again.
+    if (prev && prev.version >= rows[0].version) dropDoc(`candles/${id}`);
+    else if (KEPT(collection)) keepDoc(collection, id, { body, version: rows[0].version, updatedAt }, object);
     return rows[0].version;
   },
   async remove(collection: string, id: string): Promise<boolean> {

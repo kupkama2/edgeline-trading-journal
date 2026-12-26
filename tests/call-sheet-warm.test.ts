@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 /** A look for another server's writes: the sheet's versions as one hash, the candles' as a list. No document is read. */
 const isLook = (q: string) => (/md5\(/.test(q) || /^\s*SELECT id, version, updated_at FROM call_sheet_docs WHERE collection = 'candles'\s*$/.test(q)) && !/\bbody\b/.test(q);
 /** Every read of the Call Sheet's documents, and every compression, counted. */
-const seen = vi.hoisted(() => ({ asked: [] as string[], packed: 0, told: [] as string[], failLook: false, afterRead: null as null | (() => Promise<unknown>) }));
+const seen = vi.hoisted(() => ({ asked: [] as string[], packed: 0, told: [] as string[], failLook: false, afterRead: null as null | (() => Promise<unknown>), holdWrite: null as null | (() => Promise<unknown>) }));
 vi.mock("../server/db", async (original) => {
   const real = await original<typeof import("../server/db")>();
   const sql = new Proxy(real.sql, {
@@ -15,6 +15,16 @@ vi.mock("../server/db", async (original) => {
       if (seen.afterRead && /^\s*SELECT id, body/.test(text)) {
         const then = seen.afterRead;
         seen.afterRead = null;
+        return (async () => {
+          const rows = await Reflect.apply(target as any, self, args);
+          await then();
+          return rows;
+        })();
+      }
+      // `holdWrite`: run once, between a write being saved and its writer hearing so.
+      if (seen.holdWrite && /^\s*INSERT INTO call_sheet_docs/.test(text)) {
+        const then = seen.holdWrite;
+        seen.holdWrite = null;
         return (async () => {
           const rows = await Reflect.apply(target as any, self, args);
           await then();
@@ -466,6 +476,65 @@ describe.skipIf(!process.env.DATABASE_URL)("the Call Sheet's answers are ready b
     } finally {
       close();
     }
+  });
+
+  describe("a tab ends with what the database holds", () => {
+    const btc = (c: number[]) => JSON.stringify({ instrument: "BTC", tf: 900, t: c.map((_, i) => i + 1), c });
+    const at = (n: number) => `2026-01-02T00:00:0${n}.000Z`;
+    /** What a tab shows for BTC after `then`, having read it before. `kept`: whether this server kept what it sent. */
+    const after = async (kept: boolean, then: (store: typeof import("../server/storage").callSheetStore) => Promise<unknown>) => {
+      const { warmCallSheet } = await import("../server/call-sheet-api");
+      await warmCallSheet();
+      const { callSheetStore } = await import("../server/storage");
+      const { mergeCandles } = await import("../shared/candle-delta");
+      const { ask, close } = await page();
+      try {
+        if (kept) await callSheetStore.get("candles", "BTC");
+        else {
+          callSheetStore.reread("candles");
+          seen.afterRead = () => callSheetStore.set("candles", "ETH", JSON.stringify({ instrument: "ETH", tf: 900, t: [1], c: [9] }), at(0));
+        }
+        const first = await ask("/candles");
+        expect(seen.afterRead).toBeNull();
+        const tab = held(first);
+        await then(callSheetStore);
+        expect(seen.holdWrite).toBeNull();
+        const got: any = await since(ask, tab);
+        const all: any = got.changed ? mergeCandles(JSON.parse(text(first)).candles, got) : got.candles;
+        return all.BTC.c;
+      } finally {
+        seen.holdWrite = null;
+        close();
+      }
+    };
+
+    it("when the other server deleted the symbol and made it again, and this one wrote on top", async () => {
+      const c = await after(false, async (store) => {
+        const { sql } = await import("../server/db");
+        await sql`DELETE FROM call_sheet_docs WHERE collection = 'candles' AND id = 'BTC'`;
+        await sql`INSERT INTO call_sheet_docs (collection, id, body, version, updated_at) VALUES ('candles', 'BTC', ${btc([5, 60, 7])}, 1, ${at(1)})`;
+        await store.get("candles", "BTC");
+        await store.set("candles", "BTC", btc([5, 60, 8]), at(2));
+      });
+      expect(c).toEqual([5, 60, 8]);
+    });
+
+    it("when this server's write was read back before it was answered", async () => {
+      const c = await after(false, async (store) => {
+        seen.holdWrite = () => store.get("candles", "BTC");
+        await store.set("candles", "BTC", btc([5, 60, 8]), at(1));
+      });
+      expect(c).toEqual([5, 60, 8]);
+    });
+
+    it("when two writes of one symbol were answered in the other order", async () => {
+      const c = await after(true, async (store) => {
+        seen.holdWrite = () => store.set("candles", "BTC", btc([5, 6, 9]), at(2));
+        await store.set("candles", "BTC", btc([5, 6, 8]), at(1));
+        expect(JSON.parse((await store.get("candles", "BTC"))!.body).c).toEqual([5, 6, 9]);
+      });
+      expect(c).toEqual([5, 6, 9]);
+    });
   });
 
   it("a look at the candles that failed lets go of all of them, as before: a tab gets every symbol", async () => {
