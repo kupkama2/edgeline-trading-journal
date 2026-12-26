@@ -10,7 +10,8 @@ import { Markdown } from "@/components/markdown";
 import { queryClient } from "@/lib/queryClient";
 import { saveAiSetup } from "@/lib/ai-setup";
 import { frameBatch } from "@/lib/frame-batch";
-import { HL_RISK_KEY } from "@/lib/venues";
+import { followsEnd } from "@/lib/follow-end";
+import { useRisk } from "@/lib/venues";
 import { parseLooseNumber } from "@shared/loose-number";
 import { setUpTrade } from "@/lib/trade-setup";
 import { useLocation } from "wouter";
@@ -122,7 +123,11 @@ const SIZED = "[contain-intrinsic-size:auto_6rem]";
 const OFF_SCREEN = `[content-visibility:auto] ${SIZED}`;
 const ALWAYS_DRAWN = 2;
 
-/** Drawn again only when its own message changes: not on every piece of the answer below it, nor on a key in the box. */
+/**
+ * Drawn again only when its own message changes: not on every piece of the answer below it, nor on a key in the box.
+ * So whatever else a bubble shows has to come through a hook that redraws it (`useRisk`, a query), never from storage
+ * or the clock read while drawing: that would stay as it was when the bubble was first drawn.
+ */
 const Bubble = memo(function Bubble({ b, modelLabel, old = false }: { b: ChatBubble; modelLabel: (id?: string) => string; old?: boolean }) {
   if (b.role === "user") {
     return (
@@ -184,7 +189,8 @@ function SetUpRow({ s }: { s: ChatSetup }) {
  */
 function ProposalRow({ p }: { p: Proposal }) {
   const [state, setState] = useState<{ busy: boolean; done: string | null; error: string | null }>({ busy: false, done: null, error: null });
-  const risk = parseLooseNumber(localStorage.getItem(HL_RISK_KEY)) || 100;
+  // What the button says is what it sends: both are this one value, and the ticket setting another redraws it.
+  const risk = parseLooseNumber(useRisk("hl")) || 100;
   const places = p.orders.length + p.rules.reduce((n, r) => n + r.then.filter((a) => a.place).length, 0) + (p.peg ? 1 : 0);
   /*
    * Each request is sent at most once, whatever came back: one that failed may still have placed orders (an answer
@@ -234,7 +240,7 @@ function ProposalRow({ p }: { p: Proposal }) {
           title="Places the orders above now and arms the rules on the server. Nothing happens until this click."
           data-testid="chat-proposal-arm"
         >
-          {state.busy ? "Arming…" : state.done ?? (state.error ? (allTried ? "Not armed" : "Arm the rest") : `Arm${places ? ` · ${fmtAmount(risk)} risk each` : ""}`)}
+          {state.busy ? "Arming…" : state.done ?? (state.error ? (allTried ? "Not armed" : "Arm the rest") : `Arm${places ? ` · ${fmtAmount(risk, Number.isInteger(risk) ? undefined : 2)} risk each` : ""}`)}
         </button>
         {state.error && <span className="text-[11px] text-loss">{state.error}</span>}
       </div>
@@ -508,11 +514,8 @@ export default function ChatPanel({ onFold, onBusy, headExtra }: { onFold: () =>
           className="min-h-0 flex-1 overflow-y-auto"
           onScroll={(e) => {
             const el = e.currentTarget;
-            // Only a move up lets go of the bottom: the list growing under a reader who did not move does not.
-            const up = el.scrollTop < lastTop.current;
+            stick.current = followsEnd(stick.current, lastTop.current, el);
             lastTop.current = el.scrollTop;
-            if (el.scrollHeight - el.scrollTop - el.clientHeight < 48) stick.current = true;
-            else if (up) stick.current = false;
           }}
           data-testid="chat-messages"
         >
