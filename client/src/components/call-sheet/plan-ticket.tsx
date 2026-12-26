@@ -17,6 +17,7 @@ import type { PlanTrade } from "@shared/terminal-levels";
 import { fmtMoney } from "@shared/metrics";
 import { downColor, upColor } from "@/lib/chart-theme";
 import type { ChartLevel } from "./call-chart";
+import { keptNumberFormat } from "@shared/kept-format";
 
 const TradeTerminalChart = lazy(() => import("@/components/coach-chart").then((m) => ({ default: m.TradeTerminalChart })));
 
@@ -93,7 +94,8 @@ export const shareOf = (text: string) => {
   const x = num(text);
   return x != null && x <= 100 ? Math.min(95, x) / 100 : NaN;
 };
-const fmt = (x: number) => x.toLocaleString("en-US", { maximumFractionDigits: x >= 1000 ? 2 : x >= 1 ? 4 : 6 });
+const fmtDigits = keptNumberFormat("en-US", (d) => ({ maximumFractionDigits: d }));
+const fmt = (x: number) => fmtDigits(x, x >= 1000 ? 2 : x >= 1 ? 4 : 6);
 /** Signed dollars through the shared formatter, so a masked page masks them too. */
 const money = (x: number) => fmtMoney(Math.round(x));
 const field = "w-full rounded border border-border/60 bg-background px-1.5 py-1 text-right font-mono text-[12px] outline-none focus:border-primary";

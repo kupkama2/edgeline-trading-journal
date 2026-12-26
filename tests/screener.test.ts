@@ -882,3 +882,55 @@ describe.skipIf(!DB)("the screener's run", () => {
     expect((await screenerStore.latestRun())?.id).toBe(run.id);
   });
 });
+
+describe("a run's shelf of measured bars", () => {
+  const same = (a: ScreenerCandle[], b: ScreenerCandle[]) => {
+    expect(a.length).toBe(b.length);
+    a.forEach((x, i) => (["t", "o", "h", "l", "c", "v"] as const).forEach((k) => expect(Object.is(x[k], b[i][k]), `${i}.${k}`).toBe(true)));
+  };
+  const bar = (t: number, x: number): ScreenerCandle => ({ t, o: x, h: x * 1.01, l: x / 3, c: x + 0.1, v: x * 1e9 });
+
+  it("reads back the bars that were put, to the last bit, also once it has grown", async () => {
+    const { BarShelf } = await import("../server/screener");
+    const shelf = new BarShelf(2);
+    const odd: ScreenerCandle[] = [bar(1798290000000, 0.1 + 0.2), { t: 0, o: -0, h: Number.MAX_VALUE, l: Number.MIN_VALUE, c: NaN, v: Infinity }, bar(3600_000, 1e-9)];
+    const many = Array.from({ length: 700 }, (_, i) => bar(i * 3600_000, 90000.123456789 / (i + 1)));
+    const a = shelf.put(odd);
+    const b = shelf.put(many);
+    const none = shelf.put([]);
+    same(shelf.get(a), odd);
+    same(shelf.get(b), many);
+    expect(shelf.get(none)).toEqual([]);
+    expect(Object.keys(shelf.get(a)[0])).toEqual(["t", "o", "h", "l", "c", "v"]);
+    const s = shelf.getSeries(shelf.putSeries({ "1h": many, "1d": odd }));
+    same(s["1h"], many);
+    same(s["1d"], odd);
+  });
+
+  it("keeps bars that hold anything but numbers as they are", async () => {
+    const { BarShelf } = await import("../server/screener");
+    const shelf = new BarShelf(8);
+    const stored = [bar(0, 1), { ...bar(3600_000, 2), v: null as unknown as number }];
+    expect(shelf.get(shelf.put(stored))).toBe(stored);
+  });
+});
+
+describe.skipIf(!DB)("a run measured from the shelf", () => {
+  it("makes the rows it makes from the bars themselves", async () => {
+    const { runScreener, BarShelf } = await import("../server/screener");
+    const at = Date.now();
+    const shelved = vi.spyOn(BarShelf.prototype, "put");
+    const packed = await runScreener({ force: true, now: () => at });
+    // Every coin's hours and days went on the shelf, and came off it as numbers.
+    expect(shelved.mock.calls.length).toBe(2 * packed.rows.filter((r) => !r.error).length);
+    expect(shelved.mock.results.every((r) => !Array.isArray(r.value))).toBe(true);
+    // The same run with the shelf handing back the very bars it was given: what a run was before.
+    shelved.mockImplementation((bars) => bars);
+    const plain = await runScreener({ force: true, now: () => at });
+    shelved.mockRestore();
+    expect(plain.rows.some((r) => r.tf["1h"].rs != null && r.price["1D"].rsi != null)).toBe(true);
+    expect(JSON.stringify(packed.rows)).toBe(JSON.stringify(plain.rows));
+    expect(packed.breadth).toBe(plain.breadth);
+    expect(packed.anomalies).toEqual(plain.anomalies);
+  });
+});

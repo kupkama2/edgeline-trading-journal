@@ -76,6 +76,8 @@ import { registerCache } from "./meter";
 const HOURLY_DAYS = 30;
 /** Enough daily bars for twenty 30-day blocks and the one being measured. */
 const DAILY_DAYS = 640;
+/** Room on a run's shelf for a coin's measured bars: a month of hours and the days. It grows if a coin has more. */
+const SHELF_BARS = HOURLY_DAYS * 24 + DAILY_DAYS + 8;
 const KEEP_DAYS = 60;
 /** Runs are a table each; only the latest is read, so a week is plenty. */
 const RUNS_KEEP_DAYS = 7;
@@ -704,11 +706,13 @@ async function run(nowFn: () => number, markets: ScreenerMarkets): Promise<Scree
     ]);
 
     // Every coin's series first, so the alt basket and ETH are in hand before anything is measured against them.
-    const measured = new Map<string, Series>();
+    // Shelved as plain numbers while they wait: as bars, every market's series at once was most of the server's memory for the whole run.
+    const shelf = new BarShelf(alts.length * SHELF_BARS);
+    const measured = new Map<string, ShelvedSeries>();
     const failed = new Map<string, string>();
     for (const c of alts) {
       try {
-        measured.set(c.coin, measuredSeries(await read(c.coin), now));
+        measured.set(c.coin, shelf.putSeries(measuredSeries(await read(c.coin), now)));
       } catch (err: any) {
         const msg = String(err?.message ?? err).slice(0, 200);
         failed.set(c.coin, msg);
@@ -721,22 +725,35 @@ async function run(nowFn: () => number, markets: ScreenerMarkets): Promise<Scree
     const cryptoOnly = Array.from(measured).filter(([coin]) => assetClassOf(coin) === "crypto");
     const basket: Series = { "1h": [], "1d": [] };
     for (const base of ["1h", "1d"] as const) {
-      basket[base] = basketSeries(cryptoOnly.map(([coin, s]) => ({ candles: s[base], weight: weightOf.get(coin) ?? 0 })));
+      // A coin's bars are made as the basket reads them, and let go once it has that coin's closes.
+      basket[base] = basketSeries(cryptoOnly.map(([coin, s]) => ({ get candles() { return shelf.get(s[base]); }, weight: weightOf.get(coin) ?? 0 })));
     }
-    const eth = measured.get("ETH") ?? null;
-    const breadth = breadthOf(cryptoOnly.map(([, s]) => ratioSeries(s["1d"], btc["1d"])));
+    const ethAt = measured.get("ETH");
+    const eth = ethAt ? shelf.getSeries(ethAt) : null;
+    // The breadth reads a ratio's last 21 days and whether there are that many: only those are kept, a coin at a time.
+    const breadth = breadthOf(cryptoOnly.map(([, s]) => ratioSeries(shelf.get(s["1d"]), btc["1d"]).slice(-21)));
 
     const volume = await volumeCtx(ctxs, t0);
     // Stocks and indices are measured against the stock index this run read, not against BTC.
     const picks = pickIndexBenchmarks(alts.filter((c) => measured.has(c.coin)).map((c) => ({ coin: c.coin, volume: c.dayNtlVlm })));
+    // The one or two stock indices are every stock's yardstick: made into bars once.
+    const benchSeries = new Map<string, Series>();
     const benchOf = (coin: string) => {
       const b = benchmarkCoin(coin, picks);
-      const series = b === "BTC" ? null : measured.get(b);
-      return series ? { coin: b, series } : null;
+      const at = b === "BTC" ? undefined : measured.get(b);
+      if (!at) return null;
+      if (!benchSeries.has(b)) benchSeries.set(b, shelf.getSeries(at));
+      return { coin: b, series: benchSeries.get(b)! };
     };
-    const rows: ScreenerRow[] = alts.map((c) =>
-      measureRow(c, measured.get(c.coin), { btc, bench: benchOf(c.coin), eth, basket, dayPartial, snaps: { h1: snap1h, h4: snap4h, d1: snap1d }, pinned: pinned.has(c.coin), error: failed.get(c.coin) ?? null, volume }),
-    );
+    const rows: ScreenerRow[] = alts.map((c) => {
+      const at = measured.get(c.coin);
+      return measureRow(c, at && shelf.getSeries(at), { btc, bench: benchOf(c.coin), eth, basket, dayPartial, snaps: { h1: snap1h, h4: snap4h, d1: snap1d }, pinned: pinned.has(c.coin), error: failed.get(c.coin) ?? null, volume });
+    });
+    // The rows are made: nothing below reads a series, and the passes that follow can take an hour.
+    shelf.clear();
+    measured.clear();
+    cryptoOnly.length = 0;
+    benchSeries.clear();
     // Binance's flow through the relay, then Hyperliquid's liquidation map. Each pass's failure is its own.
     const readable = rows.filter((r) => !r.error).map((r) => ({ coin: r.coin, mark: r.mark, fundingHourly: r.fundingHourly }));
     // Spot taker flow first: the server reads it itself, so it is there whether or not a relay is.
@@ -825,6 +842,63 @@ async function run(nowFn: () => number, markets: ScreenerMarkets): Promise<Scree
 export function measuredSeries(s: Series, now: number): Series {
   return { "1h": completeBars(s["1h"], HOUR_MS, now), "1d": dailyTo(s, now) };
 }
+
+/**
+ * The measured series of a run while they wait for the rest of the universe: every bar's six numbers in a row in
+ * one block of memory, under a third of what the bars themselves take (a bar is an object and six boxed numbers),
+ * and outside the heap that Node caps at about half the host's memory. One block and not one a coin: it goes back
+ * to the system whole when the run lets go of it. A double holds any number exactly, so the bars read back are the
+ * bars put in. Bars that hold anything but numbers (none are written so) are kept as they are.
+ */
+export class BarShelf {
+  private buf: Float64Array;
+  private used = 0;
+  constructor(bars: number) {
+    this.buf = new Float64Array(Math.max(1, bars) * 6);
+  }
+  put(bars: ScreenerCandle[]): ShelvedBars {
+    const isNum = (x: unknown): boolean => typeof x === "number";
+    if (!bars.every((b) => isNum(b.t) && isNum(b.o) && isNum(b.h) && isNum(b.l) && isNum(b.c) && isNum(b.v))) return bars;
+    const from = this.used;
+    const to = from + bars.length * 6;
+    if (to > this.buf.length) {
+      const bigger = new Float64Array(Math.max(to, Math.ceil(this.buf.length * 1.5)));
+      bigger.set(this.buf.subarray(0, from));
+      this.buf = bigger;
+    }
+    let k = from;
+    for (const b of bars) {
+      this.buf[k++] = b.t;
+      this.buf[k++] = b.o;
+      this.buf[k++] = b.h;
+      this.buf[k++] = b.l;
+      this.buf[k++] = b.c;
+      this.buf[k++] = b.v;
+    }
+    this.used = to;
+    return { from, to };
+  }
+  get(at: ShelvedBars): ScreenerCandle[] {
+    if (Array.isArray(at)) return at;
+    const f = this.buf;
+    const out: ScreenerCandle[] = [];
+    for (let k = at.from; k < at.to; k += 6) out.push({ t: f[k], o: f[k + 1], h: f[k + 2], l: f[k + 3], c: f[k + 4], v: f[k + 5] });
+    return out;
+  }
+  putSeries(s: Series): ShelvedSeries {
+    return { "1h": this.put(s["1h"]), "1d": this.put(s["1d"]) };
+  }
+  getSeries(at: ShelvedSeries): Series {
+    return { "1h": this.get(at["1h"]), "1d": this.get(at["1d"]) };
+  }
+  /** Lets the block go; nothing put can be read after. */
+  clear(): void {
+    this.buf = new Float64Array(0);
+    this.used = 0;
+  }
+}
+type ShelvedBars = { from: number; to: number } | ScreenerCandle[];
+type ShelvedSeries = { "1h": ShelvedBars; "1d": ShelvedBars };
 
 function dailyTo(s: Series, now: number): ScreenerCandle[] {
   const hours = completeBars(s["1h"], HOUR_MS, now);
