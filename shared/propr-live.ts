@@ -34,6 +34,7 @@ export interface PxOrder {
   quantity: string;
   triggerPrice: string | null;
   cumulativeQuantity: string;
+  averageFillPrice?: string | null;
   reduceOnly?: boolean;
 }
 export interface PxPosition {
@@ -54,6 +55,9 @@ export interface PxFill {
   realizedPnl: string;
   fee: string;
   executedAt: string;
+  orderId?: string;
+  price?: string;
+  quantity?: string;
 }
 
 /** One request to send. Kept until Propr is seen to have it, and sent again with the same ids until then. */
@@ -100,6 +104,13 @@ export interface LiveTrade {
   positionId?: string;
   /** Most the position held. */
   qty?: number;
+  /** What each of its own orders has filled, by the id it went out under: how much, at what price, in or out, and Propr's name for it. */
+  did?: Record<string, { q: number; px: number; out?: true; oid: string }>;
+  /** Propr keeps one position a side of a coin. This trade shares it, or did, with another: what it holds is told by its own orders alone, to its end. */
+  shared?: true;
+  /** Of what it held, what went without an order of its own (sold in Propr's app, say), and the passes in a row that some is missing. */
+  off?: number;
+  short?: number;
   filledAt?: number;
   /** The coach's profit-takes already sent, by their time. */
   took: string[];
@@ -263,6 +274,115 @@ export const cutWaits = (t: LiveTrade): boolean => t.state === "open" && !!t.cut
 export const cutSeen = (t: LiveTrade, key: string | null): boolean => key != null && (t.cuts ?? []).some((k) => k.key === key);
 /** The risk the owner asked for on a call, against the usual size: what he pressed, whether or not the order has been sent again at it. */
 export const scaleWanted = (t: LiveTrade, asked: Record<string, number> | undefined): number => (asked ? asked[t.id] ?? 1 : t.scale ?? 1);
+/** Sizes are compared to this. */
+const EPS_Q = 1e-9;
+const tidy = (q: number) => Math.round(q * 1e8) / 1e8;
+/** What the trade's own orders took in and out: how much, and for how much. */
+function ownFlow(t: LiveTrade) {
+  const of = (out: boolean) => Object.values(t.did ?? {}).filter((d) => !!d.out === out);
+  const sum = (l: { q: number; px: number }[]) => ({ q: l.reduce((x, d) => x + d.q, 0), paid: l.reduce((x, d) => x + d.q * d.px, 0) });
+  return { in: sum(of(false)), out: sum(of(true)) };
+}
+/** How much of its coin a trade holds by its own orders. Null when none of them is known to have filled. */
+export function ownQty(t: LiveTrade): number | null {
+  const f = ownFlow(t);
+  return f.in.q > 0 ? Math.max(0, tidy(f.in.q - f.out.q - (t.off ?? 0))) : null;
+}
+/** The price it got in at, over all its entries. */
+export const ownEntry = (t: LiveTrade): number => {
+  const f = ownFlow(t);
+  return f.in.q > 0 ? f.in.paid / f.in.q : t.ticket.entry;
+};
+/** What was made on it at `mark`, by its own entry. */
+const ownPnl = (t: LiveTrade, mark: number, qty: number) => (mark > 0 ? (t.ticket.side === "long" ? 1 : -1) * (mark - ownEntry(t)) * qty : 0);
+/**
+ * Keep what a trade's own orders have filled, from `listing`. Never less than was seen before: an order that has
+ * dropped off the list has still filled. An order that sells at the market counts whole from when it is listed, so
+ * that nobody sends it a second time for what it has yet to fill.
+ */
+export function noteFills(t: LiveTrade, own: Set<string>, listing: PxOrder[]): void {
+  for (const o of listing) {
+    if (!own.has(o.intentId)) continue;
+    const out = o.reduceOnly === true || num(o.triggerPrice) > 0 || /stop|take|market/i.test(o.type);
+    const whole = o.status === "filled" || (out && isLive(o) && /^market$/i.test(o.type));
+    const q = Math.max(num(o.cumulativeQuantity), whole ? num(o.quantity) : 0);
+    const had = t.did?.[o.intentId];
+    // One that was taken as sold whole and ended with less: what it did in the end.
+    const ended = out && !isLive(o) && o.status !== "filled";
+    if (!(q > 0) && !had) continue;
+    const px = num(o.averageFillPrice) || had?.px || num((o as { price?: string }).price) || num(o.triggerPrice);
+    (t.did ??= {})[o.intentId] = { q: ended ? q : Math.max(q, had?.q ?? 0), px, ...(out ? { out: true as const } : {}), oid: o.orderId };
+  }
+}
+/** The trades on one side of a coin, those running. */
+export const sideOn = (trades: LiveTrade[], coin: string, side: string): LiveTrade[] => trades.filter((t) => t.state !== "done" && t.ticket.coin === coin && t.ticket.side === side);
+/** Two or more on one side of a coin: each goes by its own orders from now on. */
+export function markShared(doc: Pick<ProprLive, "trades">): void {
+  for (const t of doc.trades) if (t.state !== "done" && !t.shared && sideOn(doc.trades, t.ticket.coin, t.ticket.side).length > 1) t.shared = true;
+}
+/** How much less the account holds than its trades on that side do together, and which of them it is taken from. */
+export function missing(trades: LiveTrade[], pos: PxPosition | null): { t: LiveTrade; q: number }[] {
+  if (!pos) return [];
+  const on = trades.filter((t) => (ownQty(t) ?? 0) > 0);
+  let left = tidy(on.reduce((x, t) => x + ownQty(t)!, 0) - num(pos.quantity));
+  // From one with a sale on its way that is not listed, then the newest.
+  const selling = (t: LiveTrade) => (t.sends.some((s) => s.orders[0]?.type === "market") ? 1 : 0);
+  const out: { t: LiveTrade; q: number }[] = [];
+  for (const t of [...on].sort((a, b) => selling(b) - selling(a) || b.at - a.at)) {
+    if (!(left > EPS_Q)) break;
+    const q = Math.min(left, ownQty(t)!);
+    out.push({ t, q });
+    left = tidy(left - q);
+  }
+  return out;
+}
+/** A trade's own part of the position it shares, as a position; null when it holds none. */
+export function partOf(t: LiveTrade, pos: PxPosition | null): PxPosition | null {
+  const q = ownQty(t) ?? 0;
+  if (!pos || !(q > 0)) return null;
+  return { ...pos, quantity: String(q), entryPrice: String(ownEntry(t)), unrealizedPnl: String(ownPnl(t, num(pos.markPrice), q)) };
+}
+/** The same of a position as the record keeps it. */
+export const livePart = (t: LiveTrade, p: LivePosition | undefined | null): LivePosition | null => {
+  if (!p || !t.shared) return p ?? null;
+  const qty = ownQty(t) ?? 0;
+  return { ...p, qty, pnl: Math.round(ownPnl(t, p.mark, qty) * 100) / 100 };
+};
+/** What a trade that shared its position made, fees taken off: from its own orders, as Propr books each sale against the average of them all. */
+export function ownResult(t: LiveTrade, fills: PxFill[]): number {
+  const f = ownFlow(t);
+  const mine = new Set(Object.values(t.did ?? {}).map((d) => d.oid));
+  const fees = fills.filter((x) => x.orderId && mine.has(x.orderId)).reduce((x, y) => x + num(y.fee), 0);
+  // What went without an order of its own: at the last price anything of the position was sold at.
+  const last = fills.filter((x) => x.positionId === t.positionId && num(x.price) > 0).sort((a, b) => Date.parse(b.executedAt) - Date.parse(a.executedAt))[0];
+  const rest = Math.max(0, f.in.q - f.out.q);
+  // An exit for more than was left counts for what there was.
+  const got = f.out.paid * (f.out.q > f.in.q ? f.in.q / f.out.q : 1) + rest * (last ? num(last.price) : ownEntry(t));
+  return (t.ticket.side === "long" ? 1 : -1) * (got - f.in.paid) - fees;
+}
+/** The step of the test that lets several trades share a side: the account says what each order filled. */
+export const TEST_TELLS = "Each order says what it filled";
+export const severalOn = (doc: Pick<ProprLive, "testBoth">): boolean => doc.testBoth?.state === "passed" && doc.testBoth.steps.some((s) => s.ok && s.what === TEST_TELLS);
+/**
+ * Where another trade may join: only trades followed here are on that side, none is being closed, and what they hold
+ * by their own orders is what the account holds. `own` names a trade's orders. An order of the owner's keeps it shut.
+ */
+export function joinsOf(doc: ProprLive, positions: PxPosition[], orders: PxOrder[], own: (t: LiveTrade) => Set<string>): Set<string> {
+  const out = new Set<string>();
+  if (!severalOn(doc)) return out;
+  for (const t of doc.trades) {
+    if (t.state === "done") continue;
+    const { coin, side } = t.ticket;
+    const all = sideOn(doc.trades, coin, side);
+    if (all.some((x) => x.quit || x.noMore || (x.state === "open" && (x.how || !(ownQty(x)! > 0))))) continue;
+    const held = num(positions.find((p) => p.base === coin && p.positionSide === side)?.quantity);
+    if (Math.abs(held - all.reduce((x, y) => x + (ownQty(y) ?? 0), 0)) > held * 1e-6 + EPS_Q) continue;
+    const ours = all.map(own);
+    if (orders.some((o) => isLive(o) && o.base === coin && orderSide(o) === side && !ours.some((s) => s.has(o.intentId)))) continue;
+    out.add(`${coin} ${side}`);
+  }
+  return out;
+}
 /** Whether something the owner pressed has not been carried out yet: a close, a part off, another size, his stop, orders to take back after Stop. */
 export function livePending(d: { on: boolean; trades: LiveTrade[]; scale?: Record<string, number> }): boolean {
   return d.trades.some((t) => {
@@ -351,7 +471,7 @@ export function results(fills: PxFill[], positions: PxPosition[], nowMs: number)
 /** Where the account stands for the next call: its own trades, and anything else found on it. `fills` as Propr lists them, for what is booked already. */
 export function liveBook(doc: ProprLive, positions: PxPosition[], orders: PxOrder[], fills: PxFill[], nowMs: number): ProprBook {
   const { day, total } = results(fills, positions, nowMs);
-  const book: ProprBook = { openRisk: 0, filled: 0, margin: 0, day, sides: new Map(), both: doc.testBoth?.state === "passed" };
+  const book: ProprBook = { openRisk: 0, filled: 0, margin: 0, day, sides: new Map(), both: doc.testBoth?.state === "passed", plans: [] };
   // What the followed trades stand at now is in both results: taken out, as their risk is counted whole, from the entry.
   let now = 0;
   for (const p of positions) takeSide(book, p.base, p.positionSide === "short" ? "short" : "long");
@@ -359,7 +479,10 @@ export function liveBook(doc: ProprLive, positions: PxPosition[], orders: PxOrde
   for (const t of doc.trades) {
     if (t.state === "done") continue;
     const k = t.ticket;
-    const pos = positions.find((p) => p.positionId === t.positionId);
+    book.plans!.push({ source: t.source, coin: k.coin, side: k.side, entry: t.plan.entry, stop: t.plan.stop });
+    const whole = positions.find((p) => p.positionId === t.positionId);
+    // One that shares its position counts by its own part; none of it left, it is closed though the record has yet to say so.
+    const pos = whole && t.shared ? partOf(t, whole) ?? { ...whole, quantity: "0", unrealizedPnl: "0" } : whole;
     const left = t.state === "open" && pos ? num(pos.quantity) : k.size;
     // Price through the stop before it is out: it has lost more than its risk.
     const down = t.state === "open" && pos ? -num(pos.unrealizedPnl) : 0;
@@ -528,7 +651,8 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
     if ((t.gone ?? 0) >= GONE_PASSES) {
       const left = mine.map((o) => o.orderId);
       if (left.length) out.push({ do: "cancel", orders: left });
-      out.push({ do: "ended", how: t.how ?? "stop or target" });
+      // A stop left behind would sell what another trade holds of the position: not let go of before the last is off the list.
+      if (!t.shared || !left.length) out.push({ do: "ended", how: t.how ?? "stop or target" });
     }
     return out;
   }
@@ -556,19 +680,26 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
   const isTarget = (o: PxOrder) => (/take/i.test(o.type) ? true : /stop/i.test(o.type) ? false : mark > 0 && (long ? num(o.triggerPrice) > mark : num(o.triggerPrice) < mark));
   const stops = exits.filter((o) => !isTarget(o));
   // One he goes back to, cancelled a moment ago when he moved on from it, may be listed and gone: the stop that is there would be cleared for it.
-  const good = stops.find((o) => !leaving.has(o.orderId) && Math.abs(num(o.triggerPrice) - stop) <= stop * EPS && num(o.quantity) >= qty * (1 - EPS));
+  // Sharing its position, one for more than it holds would sell another trade's: no more than it has and still waits for.
+  const most = t.shared ? qty + (entry && isLive(entry) ? num(entry.quantity) - num(entry.cumulativeQuantity) : 0) : Infinity;
+  const fits = (o: PxOrder) => !leaving.has(o.orderId) && num(o.quantity) >= qty * (1 - EPS) && num(o.quantity) <= most * (1 + EPS);
+  const good = stops.find((o) => fits(o) && Math.abs(num(o.triggerPrice) - stop) <= stop * EPS);
+  const shrunk = t.shared && t.stopQty != null && t.stopQty > most * (1 + EPS);
   // More is on than the last stop was sent for, and than every stop on the book together: an order that had filled in
   // part filled further after its own stop gave way to a moved one. What was added has no stop at all, and is not left
   // without one for the wait below.
   const grown = t.stopQty != null && qty > t.stopQty * (1 + EPS) && stops.reduce((x, o) => x + (leaving.has(o.orderId) ? 0 : num(o.quantity)), 0) < qty * (1 - EPS);
   // One at a time: a stop sent a moment ago is given time to show before another is thought of.
-  if (!good && (grown || nowMs - (t.stopSent ?? 0) > STOP_EVERY_MS)) out.push({ do: "stop", price: stop, positionId, qty, bare: !stops.length });
+  if (!good && (grown || shrunk || nowMs - (t.stopSent ?? 0) > STOP_EVERY_MS)) out.push({ do: "stop", price: stop, positionId, qty, bare: !stops.length });
   else if (good && stops.length > 1) out.push({ do: "cancel", orders: stops.filter((o) => o !== good).map((o) => o.orderId) });
   // The owner's target: put on, and the old one cleared only once it is.
-  if (t.mine?.target != null) {
-    const want = hlPrice(t.mine.target, szDecimals);
+  const aims = exits.filter((o) => isTarget(o) && !leaving.has(o.orderId));
+  // Sharing its position, targets for more than it holds are put again for what it does, where the coach had them.
+  const again = t.shared && t.noTarget !== "clear" && aims.reduce((x, o) => x + num(o.quantity), 0) > most * (1 + EPS) ? num(aims[0].triggerPrice) : null;
+  if (t.mine?.target != null || again != null) {
+    const want = t.mine?.target != null ? hlPrice(t.mine.target, szDecimals) : again!;
     const tps = exits.filter(isTarget);
-    const there = tps.find((o) => !leaving.has(o.orderId) && Math.abs(num(o.triggerPrice) - want) <= want * EPS && num(o.quantity) >= qty * (1 - EPS));
+    const there = tps.find((o) => fits(o) && Math.abs(num(o.triggerPrice) - want) <= want * EPS);
     if (!there) {
       if (nowMs - (t.targetSent ?? 0) > STOP_EVERY_MS) out.push({ do: "target", price: want, positionId, qty });
     }

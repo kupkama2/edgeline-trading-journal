@@ -259,6 +259,8 @@ class FakePropr {
   refuse: ((o: any) => boolean) | null = null;
   /** Say yes to an order and never list it. */
   swallow: ((o: any) => boolean) | null = null;
+  /** For a test to note orders in. */
+  posted = new Set<string>();
   attach = true;
   size: string | undefined = "5000";
   phasesInList = true;
@@ -283,7 +285,9 @@ class FakePropr {
       p.quantity = String(Number(p.quantity) + q);
     } else if (p) p.quantity = String(o.closePosition ? 0 : Math.max(0, Number(p.quantity) - q));
     o.positionId = p?.positionId ?? null;
-    this.fills.push({ tradeId: `T${++this.n}`, positionId: o.positionId, base: o.base, realizedPnl: o.reduceOnly ? "3" : "0", fee: "0.1", executedAt: iso(Date.now()) });
+    const at = Number(o.type === "market" ? this.mark : o.triggerPrice ?? o.price);
+    o.averageFillPrice = String(at);
+    this.fills.push({ tradeId: `T${++this.n}`, orderId: o.orderId, price: String(at), quantity: o.quantity, positionId: o.positionId, base: o.base, realizedPnl: o.reduceOnly ? "3" : "0", fee: "0.1", executedAt: iso(Date.now()) });
   }
   handle(url: string, method: string, body: any): { status: number; json: unknown } {
     const u = new URL(url);
@@ -834,7 +838,8 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect((await press("testBoth")).status).toBe(200);
     const t = (await doc()).testBoth!;
     expect([t.state, t.coin]).toEqual(["passed", "XRP"]);
-    expect(t.steps.map((s) => s.what)).toEqual(["A coin is free", "Price read", "Long filled", "Short held beside the long", "Each has its stop", "Each stop is told by its side", "Second long added", "Three stops, each for its own size", "Position read", "One long closed, the rest untouched", "The others keep their stops", "Long closed whole", "The short stays, with its stop", "Nothing left"]);
+    expect(t.steps.map((s) => s.what)).toEqual(["A coin is free", "Price read", "Long filled", "Short held beside the long", "Each has its stop", "Each stop is told by its side", "Second long added", "Three stops, each for its own size", "Position read", "One long closed, the rest untouched",
+      "Each order says what it filled", "The others keep their stops", "Long closed whole", "The short stays, with its stop", "Nothing left"]);
     expect(fake.on).toEqual([]);
     expect(fake.positions.filter((p) => p.quantity !== "0").map((p) => p.base)).toEqual(["SOL"]);
   });
@@ -1015,6 +1020,202 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       const book = liveBook(d, [], [], [], now());
       expect(book.openRisk).toBeCloseTo(d.trades.reduce((x, t) => x + t.ticket.risk, 0), 6);
       expect(Array.from(book.sides.get("ABC")!).sort()).toEqual(["long", "short"]);
+    });
+  });
+  describe("with two longs of one coin", () => {
+    /** ABC long from 100 (stop 95, target 115) and another coach's from 98 (stop 92, target 120). */
+    const second = (x: Partial<CoachTrade> = {}) => fresh({ id: "t2", source: "coach-b", entry: 98, stop: 92, target: 120, ...x });
+    const ready = async () => {
+      await begin();
+      expect((await press("testBoth")).status).toBe(200);
+      fake.orders = [];
+      fake.positions = [];
+      fake.fills = [];
+    };
+    const of = async (id: string) => (await doc()).trades.find((t) => t.id === id)!;
+    const entryAt = (px: string) => fake.entries.find((o) => o.price === px)!;
+    const held = () => Number(fake.positions.find((p) => p.base === "ABC")!.quantity);
+    /** Both filled: what each holds. */
+    const two = async () => {
+      await ready();
+      await put(fresh());
+      await tick();
+      await put(second());
+      await tick();
+      await tick();
+      fake.fill(entryAt("100"));
+      fake.fill(entryAt("98"));
+      await tick();
+      await tick();
+      const [a, b] = [Number(entryAt("100").quantity), Number(entryAt("98").quantity)];
+      expect([(await of("t1")).state, (await of("t2")).state]).toEqual(["open", "open"]);
+      expect(held()).toBeCloseTo(a + b, 6);
+      return { a, b };
+    };
+    it("sends the second beside the first, on or resting, and only once the account was seen to tell them apart", async () => {
+      await begin();
+      await put(fresh());
+      await tick();
+      await put(second());
+      await tick();
+      expect((await doc()).waiting!.map((w) => w.cond)).toEqual(["already long ABC"]);
+      const d = await doc();
+      // One that passed before it looked at what each order says is not enough.
+      await store.set("meta", "proprLive", JSON.stringify({ ...d, testBoth: { at: iso(NOW), state: "passed", steps: [] } }), iso(Date.now()));
+      await tick();
+      expect((await doc()).waiting!.map((w) => w.cond)).toEqual(["already long ABC"]);
+      expect((await press("testBoth")).status).toBe(200);
+      fake.fill(entryAt("100"));
+      await tick();
+      await tick();
+      expect(entryAt("98")).toBeTruthy();
+      expect([(await of("t1")).state, (await of("t2")).state]).toEqual(["open", "resting"]);
+      expect((await doc()).trades.every((t) => t.shared)).toBe(true);
+      // The one that rests is not taken for filled because the coin is held.
+      for (let i = 0; i < 4; i++) await tick();
+      expect((await of("t2")).state).toBe("resting");
+    });
+    it("keeps out the same coach's plan told again, a level, and one beside what the owner opened himself", async () => {
+      await ready();
+      await put(fresh());
+      await tick();
+      await put(second({ source: fresh().source, entry: 100.5, stop: 95.2 }));
+      await tick();
+      expect((await doc()).waiting!.map((w) => w.cond)).toEqual(["already long ABC"]);
+      await put(second());
+      fake.fill(entryAt("100"));
+      fake.positions[0].quantity = String(held() + 1);
+      await tick();
+      await tick();
+      expect((await doc()).waiting!.map((w) => w.cond)).toEqual(["already long ABC"]);
+    });
+    it("closes one for what it holds, and leaves the other its size, stop and target", async () => {
+      const { a, b } = await two();
+      await put(second({ status: "closed" }));
+      for (let i = 0; i < 4; i++) await tick();
+      const t2 = await of("t2");
+      expect(t2.state).toBe("done");
+      // In at 98, out at 101: by its own entry, not the average of the two. Two fills, a tenth each.
+      expect(t2.pnl).toBeCloseTo((101 - 98) * b - 0.2, 2);
+      expect((await of("t1")).state).toBe("open");
+      expect(held()).toBeCloseTo(a, 6);
+      expect(fake.orders.filter((o) => o.type === "market" && o.base === "ABC").map((o) => [Number(o.quantity), o.closePosition])).toEqual([[b, false]]);
+      expect(fake.on.map((o) => [o.type, Number(o.triggerPrice), Number(o.quantity)]).sort()).toEqual([["stop_market", 95, a], ["take_profit_limit", 115, a]]);
+      // The last one of the two still goes by its own.
+      await put(fresh({ status: "win" }));
+      for (let i = 0; i < 4; i++) await tick();
+      expect((await of("t1")).state).toBe("done");
+      expect(held()).toBe(0);
+      expect(fake.on).toEqual([]);
+    });
+    it("sees one stopped, takes its target off at once, and sells nothing of the other", async () => {
+      const { a, b } = await two();
+      fake.fill(fake.on.find((o) => o.type === "stop_market" && Number(o.triggerPrice) === 95));
+      await tick();
+      expect(fake.on.some((o) => Number(o.triggerPrice) === 115)).toBe(false);
+      await tick();
+      const t1 = await of("t1");
+      expect([t1.state, t1.how]).toEqual(["done", "stop or target"]);
+      expect(t1.pnl).toBeCloseTo((95 - 100) * a - 0.2, 1);
+      for (let i = 0; i < 4; i++) await tick();
+      expect((await of("t2")).state).toBe("open");
+      expect(held()).toBeCloseTo(b, 6);
+      expect(fake.orders.some((o) => o.type === "market" && o.base === "ABC")).toBe(false);
+    });
+    it("takes half of one off, and puts its stop and target again for what is left", async () => {
+      const { a, b } = await two();
+      expect((await press("cut", "t1", { pct: 50 })).status).toBe(200);
+      for (let i = 0; i < 6; i++) await tick();
+      const half = Number(fake.orders.find((o) => o.type === "market" && o.base === "ABC")!.quantity);
+      expect(half).toBeCloseTo(a / 2, 2);
+      expect(held()).toBeCloseTo(a - half + b, 6);
+      const its = (px: number) => fake.on.filter((o) => Number(o.triggerPrice) === px).map((o) => Number(o.quantity));
+      expect(its(95)).toEqual([expect.closeTo(a - half, 6)]);
+      expect(its(115)).toEqual([expect.closeTo(a - half, 6)]);
+      expect([its(92), its(120)]).toEqual([[b], [b]]);
+    });
+    it("moves the stop of one alone", async () => {
+      const { a, b } = await two();
+      expect((await press("edit", "t2", { stop: 97 })).status).toBe(200);
+      for (let i = 0; i < 4; i++) await tick();
+      expect(fake.on.filter((o) => o.type === "stop_market").map((o) => [Number(o.triggerPrice), Number(o.quantity)]).sort()).toEqual([[95, a], [97, b]]);
+    });
+    it("never sells twice when Propr lists a sale late, or never", async () => {
+      const { a, b } = await two();
+      // Taken, carried out and not listed: the position is smaller, no order says why.
+      fake.swallow = (o) => o.type === "market" && ((fake.positions[0].quantity = String(held() - Number(fake.posted.has(o.intentId) ? 0 : o.quantity))), fake.posted.add(o.intentId), true);
+      await put(fresh({ status: "win" }));
+      for (let i = 0; i < 12; i++) await tick();
+      expect(fake.posted.size).toBe(1);
+      expect(held()).toBeCloseTo(b, 6);
+      expect((await of("t1")).state).toBe("done");
+      expect((await of("t2")).state).toBe("open");
+      expect(fake.on.map((o) => [Number(o.triggerPrice), Number(o.quantity)]).sort()).toEqual([[120, b], [92, b]]);
+      expect(a).toBeGreaterThan(0);
+    });
+    it("ends one whose sale never shows when it was all that was held, the other still waiting", async () => {
+      await ready();
+      await put(fresh());
+      await tick();
+      await put(second());
+      await tick();
+      await tick();
+      fake.fill(entryAt("100"));
+      await tick();
+      await tick();
+      fake.swallow = (o) => o.type === "market" && ((fake.positions[0].quantity = "0"), true);
+      await put(fresh({ status: "win" }));
+      for (let i = 0; i < 12; i++) await tick();
+      expect([(await of("t1")).state, (await of("t2")).state]).toEqual(["done", "resting"]);
+      expect(fake.on.map((o) => o.type).sort()).toEqual(["limit", "stop_market", "take_profit_limit"]);
+      fake.swallow = null;
+      fake.fill(entryAt("98"));
+      await tick();
+      await tick();
+      expect((await of("t2")).state).toBe("open");
+      expect(fake.on.map((o) => Number(o.triggerPrice)).sort()).toEqual([120, 92]);
+    });
+    it("counts what the owner sold in Propr's app from the newest, once it is sure", async () => {
+      vi.stubEnv("TELEGRAM_BOT_TOKEN", "t");
+      const { a, b } = await two();
+      fake.positions[0].quantity = String(held() - 0.2);
+      await tick();
+      await tick();
+      expect(fake.on.find((o) => Number(o.triggerPrice) === 92)!.quantity).toBe(String(b));
+      for (let i = 0; i < 4; i++) await tick();
+      expect(fake.on.filter((o) => o.type === "stop_market").map((o) => [Number(o.triggerPrice), Number(o.quantity)]).sort()).toEqual([[92, expect.closeTo(b - 0.2, 6)], [95, a]]);
+      // All of it gone: both are over.
+      fake.positions[0].quantity = "0";
+      for (let i = 0; i < 6; i++) await tick();
+      expect([(await of("t1")).state, (await of("t2")).state]).toEqual(["done", "done"]);
+      expect(fake.on).toEqual([]);
+    });
+    it("counts the risk of each by its own size, and shows each its own result", async () => {
+      const { a, b } = await two();
+      fake.positions[0].markPrice = "101";
+      await tick();
+      const d = await doc();
+      const { positionOf } = await import("../shared/propr-told");
+      expect(positionOf(d, await of("t1"))).toMatchObject({ qty: a, pnl: expect.closeTo(a, 2) });
+      expect(positionOf(d, await of("t2"))).toMatchObject({ qty: b, pnl: expect.closeTo(3 * b, 2) });
+      const book = liveBook(d, fake.positions, [], [], now());
+      expect(book.openRisk).toBeGreaterThan(5 * a + 6 * b);
+      expect(book.openRisk).toBeLessThan((5 * a + 6 * b) * 1.1);
+    });
+    it("keeps what an order filled when it has dropped off Propr's list", async () => {
+      const { a, b } = await two();
+      fake.orders = fake.orders.filter((o) => o.status === "open");
+      for (let i = 0; i < 6; i++) await tick();
+      expect([(await of("t1")).state, (await of("t2")).state]).toEqual(["open", "open"]);
+      expect(held()).toBeCloseTo(a + b, 6);
+      expect(fake.on).toHaveLength(4);
+    });
+    it("tells whose each order is, and will not close them as one", async () => {
+      await two();
+      const desk = await import("../server/propr-desk");
+      await expect(desk.deskCheck({ do: "close", position: fake.positions[0].positionId })).rejects.toThrow(/Several trades share/);
+      expect((await desk.readDesk()).orders.map((o) => [o.price, o.trade]).sort()).toEqual([[115, "t1"], [120, "t2"], [92, "t2"], [95, "t1"]]);
+      expect((await desk.deskCheck({ do: "trade", id: "t2", act: "close" })).live).toMatchObject({ do: "close", id: "t2", was: "open" });
     });
   });
   it("does not keep a read of the whole list that failed: the next trade asks again", async () => {
