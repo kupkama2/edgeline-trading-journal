@@ -44,7 +44,10 @@ export const intakeBodySchema = z.union([intakePostSchema, z.object({ posts: z.a
 export const postDocId = (p: Pick<IntakePost, "source" | "messageId">): string => `${p.source === "youtube" ? "youtube" : "discord"}__${p.messageId}`.replace(/[^A-Za-z0-9_\-.~:@+]/g, "-").slice(0, 200);
 
 export type PostStatus = "new" | "parsed" | "noise" | "failed" | "unassigned";
+export interface Usage { model: string; input: number; output: number }
 export interface StoredPost extends IntakePost {
+  usage?: Usage[];
+  finishedAt?: string;
   status: PostStatus;
   receivedAt: string;
   attribution?: string;

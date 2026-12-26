@@ -575,8 +575,15 @@ export const callSheetStore = {
     return out;
   },
   /** The posts still to be read: new, or failed. Chosen in the database, so the read ones never leave it. */
-  async postsWaiting(): Promise<{ id: string; body: string }[]> {
-    return sql<{ id: string; body: string }[]>`SELECT id, body FROM call_sheet_docs WHERE collection = 'posts' AND (body LIKE '%"status":"new"%' OR body LIKE '%"status":"failed"%') ORDER BY id`;
+  async postsWaiting(): Promise<{ id: string; body: string; version: number }[]> {
+    return sql<{ id: string; body: string; version: number }[]>`SELECT id, body, version FROM call_sheet_docs WHERE collection = 'posts' AND (body LIKE '%"status":"new"%' OR body LIKE '%"status":"failed"%') ORDER BY id`;
+  },
+  /** A richer embed arriving during inference must stay queued. */
+  async finishPost(id: string, version: number, body: string, now: string) {
+    const rows = await sql`UPDATE call_sheet_docs SET body = ${body}, updated_at = ${now}, version = version + 1
+      WHERE collection = 'posts' AND id = ${id} AND version = ${version} RETURNING id`;
+    if (rows.length) bumpGen("posts", id);
+    return rows.length > 0;
   },
   /** How many posts stand at each status, counted in the database. */
   async postCounts(): Promise<Record<string, number>> {
