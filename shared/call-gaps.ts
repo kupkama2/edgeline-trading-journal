@@ -3,17 +3,19 @@
  * nothing can act on, and trades saved twice. Read after each run, which works the list down. A gap that is right as
  * it is (a cancelled show, an idea with no price) is settled in meta/gapsDone: its key, with the reason.
  *
- * Nothing here writes, and nothing trades on it.
+ * Nothing here writes, and nothing trades on it. The documents are written by a model: one that cannot be read is
+ * listed as a gap itself and takes nothing else with it. In doubt a line is listed, since a gap can be settled and
+ * a missed one cannot be seen.
  */
 import type { CallDoc, CoachTrade } from "./call-sheet-view";
-import { slotFor, localParts, type StreamSchedule } from "./call-sheet-intake";
+import { localParts, slotFor, type StreamSchedule } from "./call-sheet-intake";
 import { entryRange, initialStop } from "./call-sheet-trades";
 import type { VideoDoc } from "./call-sheet-stats";
 
 export interface CallGap {
   /** Stays the same from run to run, so that it can be settled. */
   key: string;
-  kind: "show" | "unread" | "plan" | "trade" | "double";
+  kind: "show" | "unread" | "plan" | "trade" | "double" | "broken";
   source: string;
   what: string;
 }
@@ -31,36 +33,81 @@ export interface GapInput {
 
 const DAY = 86_400_000;
 /** A show is given this long after its start to be found and read. */
-const GRACE_MIN = 240;
+const GRACE_MS = 4 * 3600_000;
 /** Two prices this near each other are the same one, said a little differently. */
 const SAME = 0.002;
 /** Two entries into one trade are written within minutes of each other. */
 const DOUBLE_MS = 10 * 60_000;
+/** A plan is one line; what runs on longer than this is not read further. */
+const LINE = 600;
 
 const isNum = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x) && x > 0;
 const near = (a: number, b: number) => Math.abs(a - b) <= SAME * b;
-const words = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const str = (x: unknown): string => (typeof x === "string" ? x : "");
+const list = <T>(x: T[] | null | undefined): T[] => (Array.isArray(x) ? x.filter((v) => v != null && typeof v === "object") : []);
+const words = (s: unknown) => str(s).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+/** Milliseconds of the first of these that is a time, else NaN. */
+const timeOf = (...xs: unknown[]): number => xs.map((x) => Date.parse(str(x))).find((ms) => Number.isFinite(ms)) ?? NaN;
 
-/** Prices in a line of a plan: "46,400-46,500", "7,316", "51k". Not ratios, percentages, timeframes or averages ("100 MA"). */
+/** One document's gaps, or, when it cannot be read, that. */
+function each<T>(docs: T[], key: (d: T) => string, source: (d: T) => string, read: (d: T) => CallGap[]): CallGap[] {
+  return docs.flatMap((d) => {
+    try {
+      return read(d);
+    } catch (err) {
+      return [{ key: `broken:${key(d)}`, kind: "broken" as const, source: source(d), what: `${key(d)} cannot be read: ${String((err as Error)?.message ?? err).slice(0, 120)}` }];
+    }
+  });
+}
+
+/* ------------------------------------ plans ----------------------------------- */
+
+/** What a number is when one of these follows it: a count, a timeframe or an average, not a price. */
+const UNIT = /^\s*(?:-\s*)?(?:(?:x|r|h|m|d|w|min(?:ute)?s?|hours?|hrs?|days?|weeks?|months?|closes?|candles?|bars?|times|taps?|touch(?:es)?|ticks?|points?|pts|contracts?)\b|(?:[a-z]\d+\s+)?(?:ema|sma|ma)s?\b)/i;
+
+const MONTH = /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+$/i;
+const n0 = (m: RegExpMatchArray) => (m[2] || m[3] || m[1].includes(",") ? Infinity : Number(m[1]));
+
+/** Prices in a line of a plan: "46,400-46,500", "7,316", "51k". Not ratios, percentages, counts, dates, timeframes or averages ("100 MA"). */
 export function pricesIn(line: string): number[] {
+  const text = line.slice(0, LINE);
   const out: number[] = [];
-  for (const m of line.matchAll(/(?<![\w.,:#])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(k\b)?(?![\d,]*[%:\w])(?!\s*(?:[a-z]\d+\s+)?(?:ema|sma|ma)\b)/gi)) {
-    const n = Number(m[1].replace(/,/g, "") + (m[2] ?? "")) * (m[3] ? 1000 : 1);
+  let short = false;
+  for (const m of text.matchAll(/(?<![\w.,#])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(k\b)?/gi)) {
+    const after = text.slice(m.index + m[0].length);
+    const before = text.slice(0, m.index);
+    // "46-46.5k": the k is said once, for both.
+    const k = !!m[3] || (short = !m[1].includes(",") && /^\s*[-–]\s*\d+(\.\d+)?k\b/i.test(after));
+    if (!short && !m[3] && (/^(?:[\w%/]|[:.,]\d)/.test(after) || UNIT.test(after))) continue;
+    if (/\d[:/]$/.test(before) || /^\s*%/.test(after) || (n0(m) <= 31 && (MONTH.test(before.slice(-10)) || /^\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i.test(after)))) continue;
+    short = false;
+    const n = Number(m[1].replace(/,/g, "") + (m[2] ?? "")) * (k ? 1000 : 1);
     if (n > 0) out.push(n);
   }
   return out;
 }
 
-const SIDE = /\b(?<!\bno )(longs?|shorts?|buys?|sells?)\b/i;
+type Side = "long" | "short";
+const LONG = /\b(?:longs?|longing|buys?|buying)\b/i;
+const SHORT = /\b(?:shorts?|shorting|sells?|selling)\b/i;
+const NOT = /\b(?:no|not|never|without|don'?t|won'?t|wouldn'?t)\s+(?:(?:a|any|new|more|to|go|going|be|take|taking)\s+)*(?:longs?|longing|shorts?|shorting|buys?|buying|sells?|selling)\b/gi;
+/** Lines that tell what was, what he holds or what he thinks, by the tag or word they open with. */
+const TOLD = /^(?:bias|context|remarks?|options|took|taken|holding|holds?|live stream|chart|review|update|recap|result|if one then two|\d{1,2}:\d{2}|\d{1,2} [a-z]{3} \d{1,2}:\d{2})\b/i;
+
 /**
- * The prices a line of a plan would act at: what stands before its first arrow. Empty for a line that says what was
- * done, seen or thought, one that already names its trade, and one that leads to no trade and no target.
+ * What a line of a plan would do: the prices it acts at (what stands before its first arrow, its stop and its target)
+ * and the side, when it names one. Null for a line that says what was done, seen or thought, one that names its trade,
+ * one the reading left out with a reason, and one that leads to no trade and no target.
  */
-export function planPrices(line: string): number[] {
-  if (!/^(if|above|below|over|under|long|short|buy|sell|into|dip|reclaim)\b/i.test(line.trim()) || /\btrades\/\d{4}-/.test(line)) return [];
-  const [when, ...then] = line.split(/→|->/);
-  if (!SIDE.test(line) && !pricesIn(then.join(" ")).length) return [];
-  return pricesIn(when);
+export function planOf(line: string): { at: number[]; side: Side | null } | null {
+  const said = line.slice(0, LINE).trim().replace(/^(?:[-*•]\s*|\d{1,2}[.)]\s+)+/, "");
+  if (!said || TOLD.test(said) || /\btrades\/\d{4}-|\(not a trade\b/i.test(said)) return null;
+  const [when, ...then] = said.replace(NOT, " ").split(/→|->|=>/);
+  const plain = `${when} ${then.join(" ")}`;
+  const [l, s] = [LONG.test(plain), SHORT.test(plain)];
+  if (!l && !s && !pricesIn(then.join(" ")).length) return null;
+  const at = pricesIn(when.split(/\b(?:stops?|sl|invalid(?:ation|ated)?|targets?|tps?\d?)\b/i)[0]);
+  return at.length ? { at, side: l === s ? null : l ? "long" : "short" } : null;
 }
 
 /** Where a trade is entered, or what it waits for. Its stop and target say nothing about the plan it came from. */
@@ -68,102 +115,132 @@ const entriesOf = (t: CoachTrade): number[] => {
   const zone = entryRange(t);
   return [t.entry, t.triggerPrice, ...(zone ? [zone.lo, zone.hi] : []), ...(Array.isArray(t.zone) ? t.zone : [])].filter(isNum);
 };
-const dayOf = (iso: unknown): number => Date.parse(String(iso ?? "").slice(0, 10));
-
-function showGaps({ videos, schedule, now }: GapInput, days: number): CallGap[] {
-  if (!schedule) return [];
-  const tz = schedule.tz;
-  const today = localParts(now, tz);
-  const out: CallGap[] = [];
-  for (let back = 0; back <= days; back++) {
-    // Noon, so that a clock change never lands on the wrong day.
-    const { day, date } = localParts(Date.parse(`${today.date}T12:00:00Z`) - back * DAY, tz);
-    const moved = (schedule.overrides ?? []).filter((o) => o.date === date);
-    const slots = [
-      ...moved.map((o) => ({ time: o.time, show: o.show ?? "", coach: o.coach })),
-      ...schedule.slots.filter((s) => s.confirmed !== false && s.days.includes(day) && !moved.some((o) => words(o.show ?? "") === words(s.show))),
-    ];
-    for (const s of slots) {
-      const [h, m] = s.time.split(":").map(Number);
-      if (back === 0 && today.min < h * 60 + (m || 0) + GRACE_MIN) continue;
-      const seen = videos.some((v) => {
-        if (v.source !== s.coach) return false;
-        const at = Date.parse(v.at ?? "");
-        if ((Number.isFinite(at) ? localParts(at, tz).date : v.date) !== date) return false;
-        if (s.show && words(v.title ?? "").includes(words(s.show))) return true;
-        const fits = Number.isFinite(at) ? slotFor(v.at!, v.title ?? "", schedule) : null;
-        return !!fits && fits.time === s.time && fits.coach === s.coach;
-      });
-      if (!seen) out.push({ key: `show:${date}:${s.time}:${s.coach}`, kind: "show", source: s.coach, what: `${date} ${s.time} ${s.show || "show"}: no video on file` });
-    }
-  }
-  return out;
-}
-
-const wasRead = (v: VideoDoc) => !!v.deep && (v.deep.transcript === true || (v.deep.frames ?? 0) > 0);
-/** Whether `v` names `o` as its edited version. */
-const editIs = (v: VideoDoc, o: VideoDoc) => {
-  const id = /(?:[?&]v=|\/live\/|youtu\.be\/)([\w-]+)/.exec(String(v.editUrl ?? ""))?.[1];
-  return !!id && o.id === `yt_${id}`;
-};
-
-function unreadGaps({ videos, schedule, now }: GapInput, from: number): CallGap[] {
-  const coaches = new Set((schedule?.slots ?? []).map((s) => s.coach));
-  return videos.flatMap((v) => {
-    if (!v.source || !coaches.has(v.source) || !(dayOf(v.at ?? v.date) >= from) || wasRead(v)) return [];
-    if (v.status === "skip" || v.watchTier === "skip") return [];
-    if (now - Date.parse(v.at ?? "") < GRACE_MIN * 60_000) return [];
-    // The live version and its edit are one show: either one read will do.
-    const twin = videos.some((o) => o !== v && wasRead(o) && (editIs(v, o) || editIs(o, v)));
-    if (twin) return [];
-    return [{ key: `unread:${v.id}`, kind: "unread" as const, source: v.source, what: `${v.title ?? v.id}: ${v.tldr || v.tzSummary ? "a summary only, not read" : "not read"}` }];
-  });
-}
 
 function planGaps({ calls, trades }: GapInput, from: number): CallGap[] {
   const out = new Map<string, CallGap>();
-  for (const c of calls) {
-    const day = dayOf(c.date);
-    if (!(day >= from)) continue;
-    for (const it of c.items ?? []) {
-      const lines = Array.isArray(it.plan) ? it.plan.filter((x): x is string => typeof x === "string") : [];
+  const rest = each(calls, (c) => `calls/${c.id}`, (c) => str(c.source), (c) => {
+    const day = timeOf(c.date, c.at);
+    if (day < from) return [];
+    for (const it of list(c.items)) {
       // A plan is often carried from the days before, so an older trade of the same coach still counts.
-      const theirs = trades.filter((t) => t.source === c.source && t.instrument === it.instrument && !(dayOf(t.date ?? t.openedAt) < day - 7 * DAY)).flatMap(entriesOf);
+      const theirs = trades.filter((t) => t.source === c.source && t.instrument === it.instrument && !(timeOf(t.date, t.openedAt) < day - 7 * DAY));
       // Futures levels are followed on their own by the pilot, without a trade.
-      const levels = /^(ES|NQ)$/.test(it.instrument) ? (it.levels ?? []).map((l) => l.price).filter(isNum) : [];
-      for (const line of lines) {
-        const at = planPrices(line);
-        if (!at.length || at.some((a) => [...theirs, ...levels].some((p) => near(p, a)))) continue;
-        const key = `plan:${c.id}:${it.instrument}:${at[0]}`;
-        if (!out.has(key)) out.set(key, { key, kind: "plan", source: c.source, what: `${it.instrument}: ${line.slice(0, 240)}` });
+      const levels = /^(ES|NQ)$/.test(str(it.instrument)) ? list(it.levels).map((l) => l.price).filter(isNum) : [];
+      for (const line of Array.isArray(it.plan) ? it.plan : []) {
+        const plan = planOf(str(line));
+        if (!plan) continue;
+        const { at, side } = plan;
+        const saved = theirs.some((t) => !(side && t.side && t.side !== side) && entriesOf(t).some((p) => at.some((a) => near(p, a))));
+        if (saved || levels.some((p) => at.some((a) => near(p, a)))) continue;
+        const key = `plan:${c.id}:${it.instrument}:${side ?? "either"}:${at[0]}`;
+        if (!out.has(key)) out.set(key, { key, kind: "plan", source: str(c.source), what: `${it.instrument}: ${str(line).trim().slice(0, 240)}` });
       }
     }
-  }
-  return [...out.values()];
+    return [];
+  });
+  return [...out.values(), ...rest];
 }
 
+/* ------------------------------------ shows ----------------------------------- */
+
+interface Show { date: string; time: string; show: string; coach: string; at: number }
+
+/** The scheduled shows since `from` that have had time to be read, today's first. */
+function shows(schedule: StreamSchedule, from: number, now: number): Show[] {
+  const tz = schedule.tz;
+  const today = localParts(now, tz);
+  const out: Show[] = [];
+  for (let back = 0; ; back++) {
+    // Noon, so that a clock change never lands on the wrong day.
+    const noon = Date.parse(`${today.date}T12:00:00Z`) - back * DAY;
+    if (noon < from) return out;
+    const { day, date, min } = localParts(noon, tz);
+    const over = list(schedule.overrides).filter((o) => o.date === date);
+    // An override moves that coach's show, not another coach's of the same name.
+    const kept = list(schedule.slots).filter((s) => s.confirmed !== false && Array.isArray(s.days) && s.days.includes(day) && !over.some((o) => o.coach === s.coach && (!o.show || words(o.show) === words(s.show))));
+    for (const s of [...over, ...kept]) {
+      const hm = /^(\d{1,2}):(\d{2})$/.exec(str(s.time));
+      if (!hm || !s.coach) continue;
+      const at = noon + (Number(hm[1]) * 60 + Number(hm[2]) - min) * 60_000;
+      if (now - at >= GRACE_MS) out.push({ date, time: s.time, show: str(s.show), coach: s.coach, at });
+    }
+  }
+}
+
+function showGaps({ videos, schedule, now }: GapInput, from: number): CallGap[] {
+  if (!schedule) return [];
+  try {
+    const due = shows(schedule, from, now);
+    const free = videos
+      .filter((v) => due.some((s) => s.coach === v.source) && !(timeOf(v.at, v.date) < from - DAY))
+      .map((v) => {
+        const at = timeOf(v.at);
+        const date = Number.isFinite(at) ? localParts(at, schedule.tz).date : str(v.date);
+        const slot = Number.isFinite(at) ? slotFor(str(v.at), str(v.title), { ...schedule, slots: list(schedule.slots).filter((s) => s.coach === v.source), overrides: list(schedule.overrides).filter((o) => o.coach === v.source) }) : null;
+        return { source: v.source, title: words(v.title), date, time: slot?.time, edit: editId(v), id: v.id };
+      });
+    // One video is one show: the ones that fit a slot's time first, then those that only carry its name.
+    const used = new Set<string>();
+    const take = (s: Show, fits: (v: (typeof free)[number]) => boolean) => {
+      const v = free.find((x) => !used.has(x.id) && x.source === s.coach && x.date === s.date && fits(x));
+      if (!v) return false;
+      used.add(v.id);
+      // Its edited version is the same show, and is not free for another.
+      for (const o of free) if (o.id === v.edit || (o.edit && o.edit === v.id)) used.add(o.id);
+      return true;
+    };
+    const left = due.filter((s) => !take(s, (v) => v.time === s.time)).filter((s) => !take(s, (v) => !!s.show && v.title.includes(words(s.show))));
+    return left.map((s) => ({ key: `show:${s.date}:${s.time}:${s.coach}`, kind: "show", source: s.coach, what: `${s.date} ${s.time} ${s.show || "show"}: no video on file` }));
+  } catch (err) {
+    return [{ key: "broken:meta/streamSchedule", kind: "broken", source: "", what: `The show schedule cannot be read: ${String((err as Error)?.message ?? err).slice(0, 120)}` }];
+  }
+}
+
+const wasRead = (v: VideoDoc) => !!v.deep && (v.deep.transcript === true || (v.deep.frames ?? 0) > 0);
+/** The document of a video's edited version. */
+function editId(v: VideoDoc): string | null {
+  const id = /(?:[?&]v=|\/live\/|youtu\.be\/)([\w-]+)/.exec(str(v.editUrl))?.[1];
+  return id ? `yt_${id}` : null;
+}
+
+function unreadGaps({ videos, schedule, now }: GapInput, from: number): CallGap[] {
+  const coaches = new Set([...list(schedule?.slots), ...list(schedule?.overrides)].map((s) => s.coach));
+  const read = new Set(videos.filter(wasRead).map((v) => v.id));
+  // The live version and its edit are one show: either one read will do.
+  const live = new Set(videos.filter(wasRead).map(editId));
+  return each(videos, (v) => `videos/${v.id}`, (v) => str(v.source), (v) => {
+    const at = timeOf(v.at, v.date);
+    if (!v.source || !coaches.has(v.source) || at < from || wasRead(v)) return [];
+    if (v.status === "skip" || v.watchTier === "skip" || now - at < GRACE_MS) return [];
+    if (read.has(editId(v) ?? "") || live.has(v.id)) return [];
+    return [{ key: `unread:${v.id}`, kind: "unread", source: v.source, what: `${str(v.title) || v.id}: ${v.tldr || v.tzSummary ? "a summary only, not read" : "not read"}` }];
+  });
+}
+
+/* ------------------------------------ trades ---------------------------------- */
+
+/** On the coach's own numbers: what the owner set for himself does not mend the reading. */
 function tradeGaps({ trades }: GapInput, from: number): CallGap[] {
-  return trades.flatMap((t) => {
+  return each(trades, (t) => `trades/${t.id}`, (t) => str(t.source), (t) => {
     if (t.status !== "open" && t.status !== "planned") return [];
     // Copied from a wallet's own fills: there is no more to know.
-    if (/^pf-/.test(t.source) || !(dayOf(t.date ?? t.openedAt) >= from)) return [];
-    const missing = [t.side !== "long" && t.side !== "short" && "side", !isNum(t.entry) && "entry", initialStop(t) == null && "stop"].filter(Boolean);
-    return missing.length ? [{ key: `trade:${t.id}`, kind: "trade" as const, source: t.source, what: `${t.instrument} ${t.side ?? ""} ${t.status}: no ${missing.join(", no ")}`.replace(/ +/g, " ") }] : [];
+    if (str(t.source).startsWith("pf-") || timeOf(t.date, t.openedAt) < from) return [];
+    const missing = [t.side !== "long" && t.side !== "short" && "side", !isNum(t.entry) && "entry", !isNum(initialStop(t)) && "stop"].filter(Boolean);
+    return missing.length ? [{ key: `trade:${t.id}`, kind: "trade", source: str(t.source), what: [t.instrument, t.side, `${t.status}: no ${missing.join(", no ")}`].filter(Boolean).join(" ") }] : [];
   });
 }
 
 /** A bare copy of a trade that is also there in full: it would stay open for good. */
 function doubleGaps({ trades }: GapInput): CallGap[] {
   return trades.flatMap((t) => {
-    if (t.status !== "open" || isNum(t.entry) || !t.openedAt) return [];
-    const at = Date.parse(t.openedAt);
-    const full = trades.find((o) => o.id !== t.id && o.source === t.source && o.instrument === t.instrument && o.side === t.side && isNum(o.entry) && Math.abs(Date.parse(o.openedAt ?? "") - at) <= DOUBLE_MS);
-    return full ? [{ key: `double:${t.id}`, kind: "double" as const, source: t.source, what: `${t.id} is open with no entry; ${full.id} looks like the same trade in full` }] : [];
+    const at = timeOf(t.openedAt);
+    if (t.status !== "open" || isNum(t.entry) || !Number.isFinite(at)) return [];
+    const full = trades.find((o) => o.id !== t.id && o.source === t.source && o.instrument === t.instrument && o.side === t.side && isNum(o.entry) && Math.abs(timeOf(o.openedAt) - at) <= DOUBLE_MS);
+    return full ? [{ key: `double:${t.id}`, kind: "double" as const, source: str(t.source), what: `${t.id} is open with no entry; ${full.id} looks like the same trade in full` }] : [];
   });
 }
 
 export function callGaps(input: GapInput): CallGap[] {
-  const days = input.days ?? 7;
-  const from = dayOf(new Date(input.now).toISOString()) - days * DAY;
-  return [...showGaps(input, days), ...unreadGaps(input, from), ...planGaps(input, from), ...tradeGaps(input, from), ...doubleGaps(input)].filter((g) => !input.settled[g.key]);
+  const from = Date.parse(new Date(input.now).toISOString().slice(0, 10)) - (input.days ?? 7) * DAY;
+  return [...showGaps(input, from), ...unreadGaps(input, from), ...planGaps(input, from), ...tradeGaps(input, from), ...doubleGaps(input)].filter((g) => !Object.hasOwn(input.settled, g.key));
 }

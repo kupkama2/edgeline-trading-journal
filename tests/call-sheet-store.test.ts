@@ -146,8 +146,11 @@ describe.skipIf(!DB)("the Call Sheet's two doors", () => {
       expect((await gaps("wrong")).status).toBe(401);
       const bare = { source: "coach-a", instrument: "SOL", status: "open", side: "long", entry: 100, date: new Date().toISOString().slice(0, 10) };
       await push([{ op: "set", collection: "trades", id: "t2", data: bare }], TOKEN);
-      expect((await (await gaps()).json()).gaps).toEqual([{ key: "trade:t2", kind: "trade", source: "coach-a", what: "SOL long open: no stop" }]);
-      await push([{ op: "update", collection: "meta", id: "gapsDone", data: { "trade:t2": "he gave none" } }], TOKEN);
+      expect((await (await gaps()).json()).gaps).toEqual([
+        { key: "trade:t1", kind: "trade", source: "coach-a", what: "SOL open: no side, no stop" },
+        { key: "trade:t2", kind: "trade", source: "coach-a", what: "SOL long open: no stop" },
+      ]);
+      await push([{ op: "update", collection: "meta", id: "gapsDone", data: { "trade:t1": "a test", "trade:t2": "he gave none" } }], TOKEN);
       expect((await (await gaps()).json()).gaps).toEqual([]);
       await push([{ op: "delete", collection: "trades", id: "t2" }, { op: "delete", collection: "meta", id: "gapsDone" }], TOKEN);
 

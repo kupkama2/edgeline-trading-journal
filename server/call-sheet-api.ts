@@ -259,7 +259,7 @@ const importSchema = z.object({ collections: z.record(z.string(), z.record(z.str
 /* ------------------------------ built once per change ----------------------------- */
 
 /** Working documents the tasks read with the token, not the page: the indicator generator, the runbook with its scripts. */
-const META_OUT = ["pinegen", "pinepost", "pinepatch", "tools", "rsWatchlist", "artifactSync", "coachCards", "addon", "pilot", "pilotOld", "propr", "proprLive"];
+const META_OUT = ["pinegen", "pinepost", "pinepatch", "tools", "rsWatchlist", "artifactSync", "coachCards", "addon", "pilot", "pilotOld", "propr", "proprLive", "gapsDone"];
 const fingerprint = (text: string) => createHash("sha1").update(text).digest("base64url");
 /** `hash` is taken from the text itself: the same documents have the same one after a restart. */
 type SheetBuilt = { gen: number; json: string; hash: string; copy: Record<string, unknown> };
