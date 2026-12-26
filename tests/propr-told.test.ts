@@ -31,6 +31,7 @@ describe("the Propr account in words", () => {
   it("says when one trade's figures are old, and then takes the market's price over the record's", () => {
     const text = tradeText(doc({ trades: [trade()] }), trade(), names, NOW, 97, undefined, NOW - 3 * H);
     expect(text).toContain("now 97");
+    expect(text).not.toContain("$40");
     expect(text).toContain("⚠️ Last read 3h ago");
     expect(tradeText(doc(), trade(), names, NOW, 97, undefined, 0)).toContain("not read since");
     expect(ordersText(doc(), names, {}, NOW - 3 * H, NOW)).toContain("Last read 3h ago");
@@ -59,6 +60,7 @@ describe("the Propr account in words", () => {
   it("finds a trade by its market: the running ones, else the last that ended", () => {
     const d = doc({ trades: [ended("a", 1, 2 * H), ended("b", 1, H), short()] });
     expect(tradesNamed(d, "abc").map((t) => t.id)).toEqual(["b"]);
+    expect(["ABCUSDT", "abc-usd", "xyz:ABC"].map((w) => tradesNamed(d, w)[0]?.id)).toEqual(["b", "b", "b"]);
     expect(tradesNamed(d, "xyz").map((t) => t.id)).toEqual(["t2"]);
     expect(tradesNamed(d, "nope")).toEqual([]);
     expect([lasted(59 * 60_000), lasted(3 * H + 20 * 60_000), lasted(50 * H)]).toEqual(["59m", "3h 20m", "2d 2h"]);
@@ -174,6 +176,8 @@ describe("the chat asked about Propr", () => {
   it("shows a trade's old figures as old", async () => {
     readAt = Date.now() - 3 * H;
     await write("abc");
+    expect(told.titleOf(live, trade(), "15m")).toBe("ABC long · 15m · +$40.00");
+    expect(told.titleOf(live, trade(), "15m", true)).toBe("ABC long · 15m");
     expect(calls[0].body.caption).toMatch(/now 101[\s\S]*Last read 3h ago/);
   });
   it("puts the buttons of the orders in the order of the lines", async () => {
@@ -195,6 +199,29 @@ describe("the chat asked about Propr", () => {
     broken = true;
     await write("abc");
     expect(calls.map((c) => c.body.text)).toEqual(["The Propr record could not be read. Try again."]);
+    await write("/propr");
+    expect(calls.at(-1)!.body.text).toBe("The Propr record could not be read. Try again.");
+  });
+  it("still shows the Propr trade when the journal cannot be read, and says so", async () => {
+    const storage = await import("../server/storage");
+    vi.mocked(storage.accounts.owner).mockRejectedValue(new Error("down"));
+    await write("abc");
+    expect(calls.map((c) => c.method)).toEqual(["sendPhoto", "sendMessage"]);
+    expect(calls[1].body.text).toBe("Your own trades could not be read. Try again.");
+    vi.mocked(storage.accounts.owner).mockResolvedValue({ id: 1 } as never);
+    vi.mocked(storage.storageFor).mockReturnValue({ listOnOrWaiting: async () => Promise.reject(new Error("down")) } as never);
+    calls.length = 0;
+    await write("abc");
+    expect(calls.map((c) => c.method)).toEqual(["sendPhoto", "sendMessage"]);
+  });
+  it("never sends a text Telegram would refuse for its length", async () => {
+    live = doc({ trades: Array.from({ length: 300 }, (_, i) => short({ id: `s${i}` })) });
+    await write("/orders");
+    expect(calls[0].body.text.length).toBeLessThan(4096);
+    expect(calls[0].body.text).toMatch(/\n…$/);
+    const { sendTelegram } = await import("../server/telegram");
+    await sendTelegram("<b>line</b>\n".repeat(600), { html: true });
+    expect(calls[1].body.text).toMatch(/<\/b>\n…$/);
   });
   it("draws from before a trade to a little after its end", () => {
     const now = Date.now();

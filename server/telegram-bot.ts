@@ -23,7 +23,7 @@ import { waitingSets } from "@shared/trade-sets";
 import { telegramForm, telegramOn, type Buttons } from "./telegram";
 import { MENU, coachNames, resultPng, sendTrade, tradeKey } from "./propr-told";
 import { proprReadAt, readLive } from "./propr-live";
-import { cut, endedOf, HISTORY, historyText, nameOf, nearestFirst, openOf, ordersText, performanceText, positionsText, restingOf, tradesNamed } from "@shared/propr-told";
+import { bare, cut, endedOf, HISTORY, historyText, nameOf, nearestFirst, openOf, ordersText, performanceText, positionsText, restingOf, tradesNamed } from "@shared/propr-told";
 import type { LiveTrade, ProprLive } from "@shared/propr-live";
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN?.trim() || "";
@@ -242,19 +242,14 @@ async function sendProprTrade(key: string): Promise<void> {
 /** What a button of the Propr messages asks for. */
 const PROPR = { pp: sendPropr, po: sendProprOrders, pf: sendPerformance, ph: sendHistory };
 
-/** A market by its coin: "btc" of "BTC", "xyz:BTC", "BTCUSDT" and "BTC-USD". */
-const bare = (s: string): string => {
-  const x = s.split(":").pop()!.toLowerCase().replace(/\.p$/, "");
-  return x.replace(/[-/_]?(usdt|usdc|usd|perp)$/, "") || x;
-};
 /** "BTC" or "trade BTC": the trades there, Propr's first, then the owner's own. False when the text names none. */
 async function sendNamed(text: string): Promise<boolean> {
-  const word = /^(?:trade\s+|chart\s+)?\$?([a-z0-9]{1,15})$/.exec(text)?.[1];
+  const word = /^(?:trade\s+|chart\s+)?\$?([a-z0-9][a-z0-9:/_.-]{0,24})$/.exec(text)?.[1];
   if (!word) return false;
   const d = await readLive().catch((err) => (console.error("[telegram-bot] propr:", String(err?.message ?? err).slice(0, 200)), undefined));
   if (d === undefined) await say("The Propr record could not be read. Try again.");
   const there = d ? tradesNamed(d, word) : [];
-  const mine = await ownerTrades();
+  const mine = await ownerTrades().catch((err) => (console.error("[telegram-bot] journal:", String(err?.message ?? err).slice(0, 200)), null));
   const own = [...(mine?.open ?? []), ...(mine?.waiting ?? [])].filter((t) => [t.symbol, coinOf(t)].some((s) => bare(s) === bare(word)));
   // A waiting ladder is one chart, not one for each of its limits.
   const sets = new Set<string>();
@@ -262,7 +257,8 @@ async function sendNamed(text: string): Promise<boolean> {
   // Ended on Propr says less than one that is on.
   for (const t of there.filter((x) => x.state !== "done" || !one.length)) await sendTrade(d!, t, proprReadAt());
   for (const t of one) await sendChart(t.id);
-  if (d !== undefined && !there.length && !one.length) await say(`No trade on ${word.toUpperCase()}.`, MENU);
+  if (!mine) await say("Your own trades could not be read. Try again.");
+  else if (d !== undefined && !there.length && !one.length) await say(`No trade on ${word.toUpperCase()}.`, MENU);
   return true;
 }
 

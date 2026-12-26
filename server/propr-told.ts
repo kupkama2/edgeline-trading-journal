@@ -48,16 +48,19 @@ export function linesOf(t: LiveTrade): { lines: PngLine[]; boxes: PngBox[] } {
   if (target != null) lines.push({ price: target, color: "#f5c542", label: "TARGET" });
   return { lines, boxes: [{ from: t.filledAt ?? t.at, to: t.state === "done" ? t.closedAt ?? null : null, entry, stop: t.stop, target: target ?? null, waiting: t.state === "resting" }] };
 }
+/** The line over its chart. */
+export const titleOf = (d: ProprLive | null, t: LiveTrade, tf: string, old = false): string => {
+  // A result that is no longer read is not put on a chart of prices that are.
+  const pnl = old && t.state !== "done" ? null : d ? pnlOf(d, t) : t.state === "done" ? t.pnl ?? null : null;
+  return `${nameOf(t)} ${t.ticket.side} · ${tf}${pnl == null ? "" : ` · ${fmtMoney(pnl)}`}`;
+};
 /** Read behind what trades wait for. Null when there are no candles: a picture of no prices says nothing. */
 export async function tradePng(d: ProprLive | null, t: LiveTrade, now = Date.now(), old = false): Promise<{ png: Buffer; last: number } | null> {
   const { tf, from, to } = windowOf(t, now);
   const { coin } = await hlMarket(t.ticket.coin);
   const { candles } = await readHlCandles(coin, tf, from, to, BARS + 10, "chart");
   if (!candles.length) return null;
-  // A result that is no longer read is not put on a chart of prices that are.
-  const pnl = old && t.state !== "done" ? null : d ? pnlOf(d, t) : t.state === "done" ? t.pnl ?? null : null;
-  const title = `${nameOf(t)} ${t.ticket.side} · ${tf}${pnl == null ? "" : ` · ${fmtMoney(pnl)}`}`;
-  return { png: tradeChartPng({ title, candles, ...linesOf(t), entryAt: t.filledAt ?? null }), last: candles[candles.length - 1].c };
+  return { png: tradeChartPng({ title: titleOf(d, t, tf, old), candles, ...linesOf(t), entryAt: t.filledAt ?? null }), last: candles[candles.length - 1].c };
 }
 
 export const MENU: Buttons = [

@@ -112,7 +112,8 @@ export function tradeText(d: Pick<ProprLive, "positions" | "scale"> | null, t: L
   const k = t.ticket;
   const doc = { positions: d?.positions } as ProprLive;
   const pos = positionOf(doc, t);
-  const pnl = pnlOf(doc, t);
+  // An old result is not put beside a price of now.
+  const pnl = t.state !== "done" && isOld(readAt, now) ? null : pnlOf(doc, t);
   const target = t.mine?.target ?? k.target;
   const done = t.state === "done";
   const levels = `Stop ${px(t.stop)}${target == null ? "" : ` · target ${px(target)}`}`;
@@ -183,10 +184,15 @@ export function performanceText(d: ProprLive, names: Names, readAt: number, now:
   ]);
 }
 
+/** A market by its coin: "btc" of "BTC", "xyz:BTC", "BTCUSDT" and "BTC-USD". */
+export const bare = (s: string): string => {
+  const x = s.split(":").pop()!.toLowerCase().replace(/\.p$/, "");
+  return x.replace(/[-/_]?(usdt|usdc|usd|perp)$/, "") || x;
+};
 /** The trades a word names: those running on that market, else the last one there that ended. */
 export function tradesNamed(d: ProprLive, word: string): LiveTrade[] {
-  const w = word.toUpperCase();
-  const is = (t: LiveTrade) => [nameOf(t), shortOf(t.ticket.coin)].some((x) => x.toUpperCase() === w);
+  const w = bare(word);
+  const is = (t: LiveTrade) => [t.instrument, t.ticket.coin].some((x) => bare(x) === w);
   const on = d.trades.filter((t) => t.state !== "done" && is(t));
   return on.length ? on.slice(0, 3) : endedOf(d).filter(is).slice(0, 1);
 }

@@ -18,18 +18,21 @@ describe("a trade's chart for Telegram", () => {
   it("puts the box on the bars the trade was on for: one just filled is a bar wide, not the whole chart", () => {
     const bar = 9e5;
     const candles = Array.from({ length: 40 }, (_, i) => ({ t: i * bar, o: 100, c: 100, h: 100.1, l: 99.9 }));
-    /** How far along the picture the box's colour is, just under the entry line. */
+    const raw = (p: object) => {
+      const png = tradeChartPng({ title: "", candles, lines: [{ price: 90, color: "#000000", label: "" }, { price: 110, color: "#000000", label: "" }], width: 400, height: 300, ...p });
+      const idat = png.indexOf("IDAT");
+      return inflateSync(png.subarray(idat + 4, idat + 4 + png.readUInt32BE(idat - 4)));
+    };
+    const row = 220 * (400 * 3 + 1) + 1;
+    /** Where two pictures differ, across. */
+    const differ = (a: Buffer, b: Buffer, at = row) => {
+      const xs = Array.from({ length: 400 }, (_, x) => x).filter((x) => a[at + x * 3 + 2] !== b[at + x * 3 + 2]);
+      return [xs[0], xs[xs.length - 1]];
+    };
+    /** How far along the picture the box's colour is, under the entry line. */
     const span = (from: number, to: number | null) => {
       const box = { from, to, entry: 100, stop: 90, target: 110 };
-      const raw = (boxes: (typeof box)[]) => {
-        const png = tradeChartPng({ title: "", candles, lines: [{ price: 90, color: "#000000", label: "" }, { price: 110, color: "#000000", label: "" }], boxes, width: 400, height: 300 });
-        const idat = png.indexOf("IDAT");
-        return inflateSync(png.subarray(idat + 4, idat + 4 + png.readUInt32BE(idat - 4)));
-      };
-      const [a, b] = [raw([box]), raw([])];
-      const row = 220 * (400 * 3 + 1) + 1;
-      const xs = Array.from({ length: 400 }, (_, x) => x).filter((x) => a[row + x * 3 + 2] !== b[row + x * 3 + 2]);
-      return [xs[0], xs[xs.length - 1]];
+      return differ(raw({ boxes: [box] }), raw({}));
     };
     const slot = (400 - 118 - 10 - 6) / 40;
     const near = (got: number[], want: number[]) => got.forEach((x, i) => expect(Math.abs(x - want[i])).toBeLessThanOrEqual(2));
@@ -38,6 +41,8 @@ describe("a trade's chart for Telegram", () => {
     near(span(39 * bar + 3000, 39 * bar + 9000), [10 + 39 * slot, 10 + 40 * slot]);
     near(span(10 * bar + 3000, 20 * bar + 3000), [10 + 10 * slot, 10 + 21 * slot]);
     near(span(-bar, 20 * bar), [10, 10 + 21 * slot]);
+    // The dashed line where it began, on the same bar (its dots start at the top, 40 down).
+    near(differ(raw({ entryAt: 39 * bar + 3000 }), raw({}), 40 * (400 * 3 + 1) + 1), [10 + 39.5 * slot, 10 + 39.5 * slot]);
   });
   it("draws an open trade's entry, its stop as it stands, its targets and the limits still waiting with it", () => {
     const t: any = { id: 1, status: "open", direction: "short", entryPrice: 41, initialStop: 43.5, initialTarget: 36, extraTargets: "[34]", stopMoves: null, setId: "set:a", entryTime: "2026-12-14T08:00:00Z" };
