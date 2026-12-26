@@ -10,7 +10,7 @@
  * Stop, or a loss limit (shared/propr-live.ts), cancels what is waiting. Positions keep their stops and are followed
  * to their end. `PROPR_LIVE=off` stops the passes altogether.
  *
- * Markets beside crypto (shared/propr-other.ts) are sent once a test of their own passed, at an eighth of the risk;
+ * Markets beside crypto (shared/propr-other.ts) are sent once a test of their own passed;
  * `PROPR_OTHER=off` takes nothing new on them.
  */
 import { createHash } from "node:crypto";
@@ -21,7 +21,7 @@ import { ownOf, postedAtSec } from "@shared/call-sheet-trades";
 import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
-import { BAND_BARS, CLOSE_FROM, CLOSE_MS, closesTf, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, ladderZone, movedClose, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
+import { BAND_BARS, CLOSE_FROM, CLOSE_MS, clearCall, closesTf, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, ladderZone, movedClose, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
 import { LIVE_LIMITS, ROOM_TRIES, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, noRoom, num, outOrder, partRisk, partsAgain, results, stopOrder, targetOrder, wantedStop, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder, zoneWorked } from "@shared/propr-live";
 import { deskNonce, handCall, isHand } from "@shared/propr-desk";
 import { callConfidence, pilotPlan, wasFilled, type PilotDoc } from "@shared/pilot";
@@ -649,6 +649,15 @@ async function pass(now: number): Promise<void> {
   const tight = noRoom(doc.size, liveBook(doc, positions, [], fills, now), doc.trades);
   const crowded = new Set(Array.from(tight).filter((id) => counts && tightBefore.has(id)));
   if (counts) tightBefore = tight;
+  /** Whether a resting order, taken back now, would be sent again at another size: its market read, price near, and room for it. */
+  const otherSize = async (t: LiveTrade, call: CoachTrade): Promise<boolean> => {
+    if (!counts || !oldGone(now)) return false;
+    const on = await placed(doc, call, mid, read, now).catch(() => null);
+    if (!on || "waits" in on || !on.market) return false;
+    const book = liveBook({ ...doc, trades: doc.trades.filter((x) => x !== t) }, positions, [], fills, now);
+    const { ticket } = proprJudge(on.c, on.market, doc.size, book, now, doc.scale?.[t.id] ?? 1, brokeFor(doc, call));
+    return !!ticket && dayHolds(doc.size, book, ticket.risk) && Math.abs(ticket.risk - t.ticket.risk) > 0.1 * t.ticket.risk;
+  };
   // Whether any running trade's orders were read: a pass that read none of them is one that failed, said at its end.
   const sight = { read: 0, unread: null as unknown };
   for (const t of running()) {
@@ -690,7 +699,8 @@ async function pass(now: number): Promise<void> {
       // A breakout's order at the price of a minute ago that did not fill: looked at again, at the price now.
       const unfilled = t.state === "resting" && !level && t.ticket.market && call?.status === "planned" && now - t.at > 60_000 ? "did not fill" : null;
       const full = crowded.has(t.id) ? FULL : null;
-      const resized = t.state === "resting" && !level && !hand && (doc.scale?.[t.id] ?? 1) !== (t.scale ?? 1) ? AGAIN[4] : null;
+      // Another size by the owner's word, or for how clear the call reads now: that one only when it goes straight out again.
+      const resized = t.state === "resting" && !level && !hand && ((doc.scale?.[t.id] ?? 1) !== (t.scale ?? 1) || (t.ticket.coin.includes(":") && call != null && clearCall(call) !== !!t.clear && (await otherSize(t, call)))) ? AGAIN[4] : null;
       const early = t.state === "resting" && !level && unsure(call) ? AGAIN[2] : null;
       const orders = await listed.of(t.ticket.coin).catch((err) => {
         sight.unread = err;
@@ -853,7 +863,7 @@ async function pass(now: number): Promise<void> {
         const plan = pilotPlan(c)!;
         // Sent with the wider stop from the start: the book never shows one that would take it out on a touch of his price.
         const { orderGroupId, orders } = proprOrders(account, wide ? { ...ticket, stop: wide.hard } : ticket, (part) => idOf(account, now, c.id, part));
-        const t: LiveTrade = { id: c.id, source: String(c.source ?? ""), instrument: c.instrument, ticket, leverage: market.leverage ?? 1, sz: market.szDecimals, ...(gap ? { gap } : {}), at: now, posted: posted * 1000, plan: { entry: plan.entry, stop: plan.stop }, conf: callConfidence(c), ...(doc.scale?.[his.id] ? { scale: doc.scale[his.id] } : {}), state: "resting", stop: wide ? wide.hard : ticket.stop, ...(wide ? { soft: wide } : {}), took: [], sends: [{ orderGroupId, orders, sent: 0 }], n: 0 };
+        const t: LiveTrade = { id: c.id, source: String(c.source ?? ""), instrument: c.instrument, ticket, leverage: market.leverage ?? 1, sz: market.szDecimals, ...(gap ? { gap } : {}), ...(market.other && clearCall(his) ? { clear: true } : {}), at: now, posted: posted * 1000, plan: { entry: plan.entry, stop: plan.stop }, conf: callConfidence(c), ...(doc.scale?.[his.id] ? { scale: doc.scale[his.id] } : {}), state: "resting", stop: wide ? wide.hard : ticket.stop, ...(wide ? { soft: wide } : {}), took: [], sends: [{ orderGroupId, orders, sent: 0 }], n: 0 };
         // Sent with the owner's own stop or target: they stand, as ones set on the trade do, when the coach gets in.
         const mine = { ...(his.stopBy === "you" ? { stop: ticket.stop } : {}), ...(his.targetBy === "you" && ticket.target != null ? { target: ticket.target } : {}) };
         if (Object.keys(mine).length) t.mine = mine;

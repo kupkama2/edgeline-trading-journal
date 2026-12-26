@@ -361,12 +361,28 @@ export function proprHeld(t: CoachTrade): boolean {
   return t.hold === true || (ladders(t) && !ladderZone(t));
 }
 
+/** A timeframe not said is told by the stop: this near the entry, it is a low one. */
+const LTF_STOP = 0.01;
+/** A trade on a chart under an hour, or called a scalp or intraday one. */
+function lowTf(t: CoachTrade, entry: number, stop: number): boolean {
+  const tf = typeof t.tf === "string" ? t.tf : "";
+  if (/\b(ltf|scalp|intraday|m\d+|\d+ ?(m|mins?|minutes?))\b/i.test(tf)) return true;
+  if (/\b([hdw]\d+|\d+ ?(h|hrs?|hours?|d|days?|w|weeks?)|hourly|daily|weekly|monthly|swing|htf)\b/i.test(tf)) return false;
+  return Math.abs(entry - stop) <= LTF_STOP * entry;
+}
+/** Whether something in the call was worked out and not said by the coach: a price, or the condition it waits for. */
+const workedOut = (t: CoachTrade): boolean => isInferred(t, "entry") || isInferred(t, "stop") || isInferred(t, "target") || (Array.isArray(t.inferred) && t.inferred.some((x) => x === "trigger" || x === "tf"));
+/** A call on a market beside crypto that gets a crypto trade's risk: his own entry, stop and target, and not on a low timeframe. The owner's own trades say their risk themselves. */
+export function clearCall(t: CoachTrade): boolean {
+  const plan = pilotPlan(t);
+  return !!plan && plan.target != null && !t.id.startsWith("me:") && !workedOut(t) && !lowTf(t, plan.entry, plan.stop);
+}
 /** How far the owner may scale one call's risk, down and up. */
 export const SCALE_MIN = 0.25;
 export const SCALE_MAX = 2;
 
 /** A reason that passes: the call is looked at again, not put aside. */
-export const proprLater = (why: string | null): boolean => !!why && /^(needs too much margin|could pass the day's limit|the day's loss limit is reached|already (long|short) |opposes the |waits for a breakout|price is past the breakout|price is past his zone|price is far from his zone)/.test(why);
+export const proprLater = (why: string | null): boolean => !!why && /^(no live price|needs too much margin|could pass the day's limit|the day's loss limit is reached|already (long|short) |opposes the |waits for a breakout|price is past the breakout|price is past his zone|price is far from his zone)/.test(why);
 
 const no = (why: string) => ({ ticket: null, why });
 
@@ -437,13 +453,19 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   if (book.day <= -PROPR_LIMITS.dayLoss * size) return no("the day's loss limit is reached");
 
   // Half when a price was worked out, or the condition it waits for was: the scan lists what it inferred.
-  const inferred = isInferred(t, "entry") || isInferred(t, "stop") || isInferred(t, "target") || (Array.isArray(t.inferred) && t.inferred.some((x) => x === "trigger" || x === "tf"));
-  // The owner's own word on this call's size, within what the limits below still allow.
-  const risk = size * (m.other ? OTHER.risk : PROPR_LIMITS.risk) * (inferred ? 0.5 : 1) * Math.min(SCALE_MAX, Math.max(SCALE_MIN, scale));
-  const z = sizeHlPlan({ asset: 0, szDecimals: m.szDecimals, long, entry, stop: plan.stop, target: plan.target, risk: (risk * away) / (away + entry * 2 * fee) });
+  const inferred = workedOut(t);
+  const sized = (rate: number) => {
+    // The owner's own word on this call's size, within what the limits below still allow.
+    const risk = size * rate * (inferred ? 0.5 : 1) * Math.min(SCALE_MAX, Math.max(SCALE_MIN, scale));
+    return sizeHlPlan({ asset: 0, szDecimals: m.szDecimals, long, entry, stop: plan.stop, target: plan.target, risk: (risk * away) / (away + entry * 2 * fee) });
+  };
+  const roomy = (notional: number) => book.margin + notional / (m.leverage ?? proprLeverage(m.coin)) <= PROPR_LIMITS.margin * size;
+  let z = sized(!m.other || clearCall(t) ? PROPR_LIMITS.risk : OTHER.risk);
+  // A near stop on a market with little leverage can need more margin than there is: the small size then, not none.
+  if (m.other && clearCall(t) && !z.problems.length && !roomy(z.notional)) z = sized(OTHER.risk);
   if (z.problems.length) return no(z.problems[0]);
   const loss = z.loss + z.notional * 2 * fee;
-  if (book.margin + z.notional / (m.leverage ?? proprLeverage(m.coin)) > PROPR_LIMITS.margin * size) return no("needs too much margin");
+  if (!roomy(z.notional)) return no("needs too much margin");
   return { ticket: { coin: m.coin, side: plan.side, entry: z.entry, stop: z.stop, target: z.target, size: z.size, risk: Math.round(loss * 100) / 100, ...(now ? { market: true as const } : {}) }, why: null };
 }
 
