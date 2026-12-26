@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createServer, type Server } from "node:http";
 
 /**
@@ -380,6 +380,33 @@ describe.skipIf(!DB)("terminal rules against a stub venue", () => {
     mid = 100_000;
     expect(book.length).toBe(before);
     expect((await rules.listRules(userId)).find((x) => x.id === made[0].id)?.status).toBe("stopped");
+  });
+
+  it("places an order at the level of a Fib as of now, with the wick its last pass has not read", async () => {
+    const T = start + 50 * M;
+    tape.clear();
+    vi.useFakeTimers({ toFake: ["Date"], now: T });
+    try {
+      mid = 100_000;
+      const fib = await rules.createRule(userId, { kind: "fib", coin: "BTC", a: { t: T - 60 * M, p: 90_000 }, b: { t: T - M, p: 100_000 }, follow: true, until: 0.786, alerts: [], confirm: true });
+      vi.setSystemTime(T + M + 1_000);
+      await rules.checkRules();
+      // Up to 102,000 and back between two passes, in the minute whose bars were read a moment ago.
+      tape.set(T + M, { h: 102_000, l: 100_000 });
+      vi.setSystemTime(T + M + 50_000);
+      const peg = await rules.createRule(userId, { kind: "pegged_order", account: ACCOUNT, coin: "BTC", long: true, risk: 100, source: { fib: { fibId: fib.id, coeff: 0.618 } }, stopOff: 1000, confirm: true });
+      // 102,000 − 12,000 × 0.618.
+      expect(book.at(-1)!.limitPx).toBe("94584");
+      const sent = exchanged.length;
+      // The pass after it reads the same bars, and leaves the order where it is.
+      await rules.checkRules();
+      expect(exchanged.length).toBe(sent);
+      expect(((await rules.listRules(userId)).find((x) => x.id === fib.id)!.state as any).b.p).toBe(102_000);
+      await rules.stopRule(userId, peg.id).catch(() => {});
+      await rules.stopRule(userId, fib.id);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   afterAll(async () => {

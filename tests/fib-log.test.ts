@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createServer, type Server } from "node:http";
 
 /**
@@ -18,6 +18,12 @@ vi.mock("../server/telegram", async (original) => ({
 }));
 
 let mid = 100_000;
+/** How often one-minute bars were asked for; `down`: they are refused. `wick`: the highest price of every bar, when it is not the mid. */
+let asked = 0;
+let down = false;
+/** The bar that closed last is not in the venue's list yet. */
+let late = false;
+let wick: number | null = null;
 let venue: Server;
 const startVenue = () =>
   new Promise<string>((ready) => {
@@ -28,11 +34,13 @@ const startVenue = () =>
         const b = JSON.parse(body || "{}");
         const out: any[] = [];
         if (b.type === "candleSnapshot") {
+          asked++;
+          if (down) return void ((res.statusCode = 500), res.end());
           const p = String(mid);
-          for (let t = Math.ceil(b.req.startTime / M) * M; t <= b.req.endTime; t += M) out.push({ t, T: t + M - 1, s: "BTC", i: "1m", o: p, c: p, h: p, l: p, v: "1", n: 1 });
+          for (let t = Math.ceil(b.req.startTime / M) * M; t <= b.req.endTime; t += M) if (!late || t >= Math.floor(b.req.endTime / M) * M) out.push({ t, T: t + M - 1, s: b.req.coin, i: "1m", o: p, c: p, h: String(wick ?? mid), l: p, v: "1", n: 1 });
         }
         res.setHeader("content-type", "application/json");
-        res.end(JSON.stringify(b.type === "allMids" ? { BTC: String(mid) } : out));
+        res.end(JSON.stringify(b.type === "allMids" ? { BTC: String(mid), ETH: String(mid) } : out));
       });
     });
     venue.listen(0, "127.0.0.1", () => ready(`http://127.0.0.1:${(venue.address() as any).port}`));
@@ -105,5 +113,82 @@ describe.skipIf(!DB)("what a following Fib writes to the terminal log", () => {
     const f = await one(fibId);
     expect(f.state).toMatchObject({ a: { p: 90_000 }, b: { p: 100_000 }, following: false });
     expect(f.line).toContain("broken");
+  });
+
+  describe("reads the bars of the last minute", () => {
+    /** Four passes in one minute, a quarter of it apart. */
+    const minute = async () => {
+      now = (Math.floor(now / M) + 1) * M;
+      asked = 0;
+      for (let i = 0; i < 4; i++) await rules.checkRules(now + i * 15_000);
+      return asked;
+    };
+    afterEach(() => {
+      down = late = false;
+      wick = null;
+    });
+
+    it("once a minute when nothing hangs on it, one read for two on a market", async () => {
+      await arm();
+      const first = fibId;
+      await arm();
+      try {
+        await minute();
+        expect(await minute()).toBe(1);
+      } finally {
+        await rules.stopRule(userId, first);
+      }
+    });
+
+    it("on every pass when an alert hangs on it", async () => {
+      await arm([{ from: 0.786, to: 0.786 }]);
+      expect(await minute()).toBe(4);
+    });
+
+    it("on every pass when an order is pegged to it", async () => {
+      await arm();
+      const { db } = await import("../server/storage");
+      const { terminalRules } = await import("../shared/schema");
+      const at = new Date().toISOString();
+      const params = { account: "test", long: true, risk: 100, source: { fib: { fibId, coeff: 0.618 } }, stopOff: 1000 };
+      await db.insert(terminalRules).values({ userId, kind: "pegged_order", coin: "BTC", params: JSON.stringify(params), state: "{}", status: "live", createdAt: at, armedAt: at } as any);
+      expect(await minute()).toBe(4);
+    });
+
+    it("on every pass until the one that closed last is among them", async () => {
+      await arm();
+      late = true;
+      expect(await minute()).toBe(4);
+      late = false;
+      expect(await minute()).toBe(1);
+    });
+
+    it("each market's own for two Fibs on two markets", async () => {
+      await arm();
+      const btc = fibId;
+      fibId = (await rules.createRule(userId, { kind: "fib", coin: "ETH", a: { t: now - 60 * M, p: 90_000 }, b: { t: now - M, p: 100_000 }, follow: true, until: 0.382, alerts: [], confirm: true })).id;
+      try {
+        expect(await minute()).toBe(2);
+      } finally {
+        await rules.stopRule(userId, btc);
+      }
+    });
+
+    it("again on the next pass when they did not come", async () => {
+      await arm();
+      down = true;
+      expect(await minute()).toBe(4);
+    });
+
+    it("and follows both the price now, on every pass, and a wick between two passes", async () => {
+      await arm();
+      await minute();
+      mid = 101_000;
+      await rules.checkRules(now + 50_000);
+      expect((await one(fibId)).line).toContain("101,000");
+      wick = 102_000;
+      await minute();
+      expect((await one(fibId)).line).toContain("102,000");
+    });
   });
 });

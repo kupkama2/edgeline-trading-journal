@@ -209,8 +209,9 @@ export async function checkRules(now = Date.now()): Promise<void> {
     const mid = (coin: string): number | null => (Number.isFinite(mids[coin]) ? mids[coin] : null);
 
     const fibs = new Map<number, FibState>();
+    const shared: SharedBars = new Map();
     for (const f of rules.filter((r) => r.kind === "fib")) {
-      const state = await stepOneFib(f, rules, mid(f.coin), now).catch((err) => {
+      const state = await stepOneFib(f, rules, mid(f.coin), now, shared).catch((err) => {
         console.error(`[rules] fib ${f.id}:`, said(err));
         return f.state as FibState;
       });
@@ -231,15 +232,32 @@ export async function checkRules(now = Date.now()): Promise<void> {
   }
 }
 
+/** One-minute bars asked for in this pass by the Fibs nothing hangs on, by market: two on one market share the read. */
+type SharedBars = Map<string, Promise<{ t: number; h: number; l: number }[]>>;
+/** The minute a Fib nothing hangs on last had its bars read. */
+const fibRead = new Map<number, number>();
+
 /** A Fib over the bars since its last pass: it follows, its alerts fire, and what changed is kept. */
-async function stepOneFib(f: Rule, rules: Rule[], mid: number | null, now: number): Promise<FibState> {
+async function stepOneFib(f: Rule, rules: Rule[], mid: number | null, now: number, shared: SharedBars): Promise<FibState> {
   const p = f.params as FibParams;
   const s = f.state as FibState;
   const alerts = rules.filter((r) => r.kind === "fib_alert" && (r.params as FibAlertParams).fibId === f.id);
   const pegged = rules.some((r) => r.kind === "pegged_order" && "fib" in (r.params as PeggedParams).source && (r.params as any).source.fib.fibId === f.id);
   // Neither following nor watched: nothing to read.
   if (!(s.following && p.follow) && !alerts.length && !pegged) return s;
-  const bars: { t: number; h: number; l: number }[] = await barsAfter(f.coin, s.through, now).catch(() => []);
+  let bars: { t: number; h: number; l: number }[] = [];
+  if (alerts.length || pegged) bars = await barsAfter(f.coin, s.through, now).catch(() => []);
+  else if (mid == null || fibRead.get(f.id) !== Math.floor(now / 60_000)) {
+    // Only its line on the chart moves: the price now moves it on every pass, and the bars, for a wick between two
+    // passes, are read once a minute, when one has closed. Each read is a fiftieth of the venue's minute, which the
+    // charts wait for.
+    const key = `${f.coin} ${Math.max(s.through, now - DAY)}`;
+    if (!shared.has(key)) shared.set(key, barsAfter(f.coin, s.through, now));
+    bars = [...(await shared.get(key)!.catch(() => []))];
+    // Done for this minute once the bar that closed with the last one is among them.
+    const minute = Math.floor(now / 60_000);
+    if (bars.some((b) => b.t === (minute - 1) * 60_000)) fibRead.set(f.id, minute);
+  }
   if (mid != null) bars.push({ t: now, h: mid, l: mid });
   const out = stepFib(
     s,
@@ -593,13 +611,20 @@ export async function listRules(userId: number): Promise<(Rule & { line: string 
   return rows.map((r) => ({ ...r, line: ruleLine(r, fibOf) }));
 }
 
-/** A pegged order's level now: a watched Fib's level, or the VWAP. */
-async function levelNow(userId: number, coin: string, source: PegSource): Promise<{ level: number | null; fib: FibState | null }> {
+/**
+ * A pegged order's level now: a watched Fib's level, or the VWAP. `placing`: an order goes out at it, so a following
+ * Fib is taken as of now, with the bars its last pass has not read.
+ */
+async function levelNow(userId: number, coin: string, source: PegSource, placing = false): Promise<{ level: number | null; fib: FibState | null }> {
   if (!("fib" in source)) return { level: await vwapNow(coin, source, Date.now()), fib: null };
   const f = await ownRule(userId, source.fib.fibId);
   if (f.kind !== "fib" || f.status !== "live") throw httpError(400, "That fib is not watched.");
   if (f.coin !== coin) throw httpError(400, "That fib is on another market.");
-  const fib = f.state as FibState;
+  let fib = f.state as FibState;
+  if (placing && fib.following && (f.params as FibParams).follow) {
+    const now = Date.now();
+    fib = stepFib(fib, f.params as FibParams, [], await barsAfter(coin, fib.through, now).catch(() => []), now).state;
+  }
   return { level: fibAt(fib, source.fib.coeff), fib };
 }
 
@@ -637,7 +662,7 @@ export async function createRule(userId: number, body: unknown): Promise<Rule> {
   // A pegged order: where the level is now, placed there once.
   const now = Date.now();
   const params: PeggedParams = { account: c.account, long: c.long, risk: c.risk, source: c.source, stopOff: c.stopOff ?? null, targetOff: c.targetOff ?? null, stopCoeff: c.stopCoeff ?? null, targetCoeff: c.targetCoeff ?? null, stopAt: c.stopAt ?? null, voidAt: c.voidAt ?? null, expires: c.hours != null ? now + c.hours * 3_600_000 : null };
-  const { level, fib } = await levelNow(userId, c.coin, c.source);
+  const { level, fib } = await levelNow(userId, c.coin, c.source, true);
   if (level == null) throw httpError(502, "The level could not be read now.");
   const want = pegPrices(params, level, fib);
   if (!want) throw httpError(400, "The stop would be on the wrong side of the entry.");

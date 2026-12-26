@@ -168,10 +168,13 @@ export let lastPriceRun: { at: string; done: number; failed: string[] } | null =
 export function refreshCallSheetPrices(now = Date.now(), turn = new Turn()): Promise<{ done: number; failed: string[] }> {
   if (running) {
     running.turn.join(turn);
+    // The venue's coin list too, when the run still waits for it.
+    hlAsking?.turn.join(turn);
     return running.run;
   }
-  // However busy the charts are, a run is over before the next is due: what is left halfway there waits behind them no longer, but never ahead of them.
-  const hurry = setTimeout(() => turn.join(new Turn("chart")), EVERY_MS() / 2);
+  // However busy the charts are, a run is over before the next is due: what is left after a while waits with what is
+  // read beside the chart on screen, and late in its time as that chart does, never ahead of it.
+  const hurry = ([[0.3, "beside"], [0.7, "chart"]] as const).map(([part, lane]) => setTimeout(() => turn.join(new Turn(lane)), EVERY_MS() * part));
   const run = (async () => {
     const kept = (await callSheetStore.ids("candles")).map((d) => d.id);
     const today = new Date(now).toISOString().slice(0, 10);
@@ -194,7 +197,7 @@ export function refreshCallSheetPrices(now = Date.now(), turn = new Turn()): Pro
     if (done) notifyAll("callsheetprices");
     return { done, failed };
   })().finally(() => {
-    clearTimeout(hurry);
+    hurry.forEach(clearTimeout);
     running = null;
   });
   running = { run, turn };
@@ -207,8 +210,8 @@ export async function callSheetPricesTick(now = Date.now()): Promise<boolean> {
   // Nothing imported yet: nothing to price, and no reason to ask again for a while.
   const counts = await callSheetStore.count();
   if (!counts.calls && !counts.trades) return void (lastRun = now), false;
-  // Nobody is waiting for it: a chart just opened goes first.
-  void refreshCallSheetPrices(now, new Turn("beside")).catch((err) => console.error(`[call-sheet] ${String(err?.message ?? err)}`));
+  // Nobody is waiting for it: a chart just opened goes first, and so do the timeframes read beside it.
+  void refreshCallSheetPrices(now, new Turn("ahead")).catch((err) => console.error(`[call-sheet] ${String(err?.message ?? err)}`));
   return true;
 }
 
