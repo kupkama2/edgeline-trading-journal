@@ -164,8 +164,9 @@ export interface LiveTest {
   steps: { what: string; ok: boolean; note?: string }[];
   /** What each fill cost, as a share of its size. */
   fee?: number;
-  /** The coin it was made on, when it is not always the same one. */
+  /** The coin it was made on, when it is not always the same one, and the moment its orders' ids are made of (ms). */
   coin?: string;
+  ms?: number;
 }
 export interface ProprLive {
   on: boolean;
@@ -315,14 +316,14 @@ export const num = (v: unknown): number => {
 };
 const LIVE_ORDER = ["pending", "open", "partially_filled"];
 export const isLive = (o: Pick<PxOrder, "status">): boolean => LIVE_ORDER.includes(o.status);
-/** The side of the position an order opens or takes off. Where Propr leaves it out it is told by what the order does: one that takes off sells a long. */
-export const orderSide = (o: Pick<PxOrder, "positionSide" | "side" | "type" | "triggerPrice" | "reduceOnly">): "long" | "short" => {
-  if (o.positionSide === "long" || o.positionSide === "short") return o.positionSide;
+/**
+ * The side of the position an order opens or takes off, told by what it does: one that takes off sells a long. Not by
+ * the position side Propr lists: it gives the stop and target of a short as "long" (seen on 26 Dec 2026).
+ */
+export const orderSide = (o: Pick<PxOrder, "side" | "type" | "triggerPrice" | "reduceOnly">): "long" | "short" => {
   const exit = o.reduceOnly ?? (num(o.triggerPrice) > 0 || /stop|take/i.test(o.type));
   return exit === (o.side === "sell") ? "long" : "short";
 };
-/** Orders of a coin on one side: the other side's are another trade's, never touched for this one. */
-export const onSide = <T extends PxOrder>(orders: T[], side: "long" | "short"): T[] => orders.filter((o) => orderSide(o) === side);
 const DONE = ["win", "loss", "be", "closed"];
 const EPS = 1e-9;
 /** How long a stop that was sent is waited for before another is. Price past the stop closes the position meanwhile. */

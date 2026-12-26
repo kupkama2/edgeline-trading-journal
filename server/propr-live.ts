@@ -22,7 +22,7 @@ import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
 import { BAND_BARS, CLOSE_FROM, CLOSE_MS, clearCall, closesTf, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, ladderZone, movedClose, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
-import { LIVE_LIMITS, ROOM_TRIES, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, noRoom, num, onSide, orderSide, outOrder, partRisk, partsAgain, results, stopOrder, targetOrder, wantedStop, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder, zoneWorked } from "@shared/propr-live";
+import { LIVE_LIMITS, ROOM_TRIES, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, noRoom, num, orderSide, outOrder, partRisk, partsAgain, results, stopOrder, targetOrder, wantedStop, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder, zoneWorked } from "@shared/propr-live";
 import { deskNonce, handCall, isHand } from "@shared/propr-desk";
 import { callConfidence, pilotPlan, wasFilled, type PilotDoc } from "@shared/pilot";
 import { callSheetStore } from "./storage";
@@ -131,6 +131,12 @@ function sendPart(account: string, t: LiveTrade, i: number): NonNullable<LiveTra
 }
 /** Every name the entry orders of a call may have gone out under. */
 const ENTRY_NAMES = ["entry", ...Array.from({ length: ROOM_TRIES + 1 }, (_, n) => [0, 1, 2].map((i) => partName("entry", i, n))).flat()];
+
+/** Every name an order of a trade may have gone out under, as ids. */
+function idsOf(account: string, t: LiveTrade): Set<string> {
+  const names = ["entry", "stop", "target", ...Array.from({ length: t.n }, (_, i) => `more${i + 1}`)];
+  return new Set([...names.map((p) => idOf(account, t.at, t.id, p)), ...(t.rungs ?? []).flatMap((r) => [r.id, r.stop, r.target ?? ""]), ...t.sends.flatMap((s) => s.orders.map((o) => o.intentId))]);
+}
 
 const coachTrade = (body: string, id: string): CoachTrade | null => {
   try {
@@ -304,7 +310,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
           break;
         }
         // What Propr lists for the coin, when none of it reads as this trade's stop.
-        console.error(`[propr-live] ${name}: no stop found at ${hlWire(s.price)} among ${JSON.stringify(orders.filter((o) => isLive(o)).slice(0, 6).map((o) => [o.type, o.side, o.positionSide, o.status, o.quantity, o.triggerPrice]))}`);
+        console.error(`[propr-live] ${name}: no stop found at ${hlWire(s.price)} among ${JSON.stringify(orders.filter((o) => isLive(o)).slice(0, 6).map((o) => [o.type, o.side, o.positionSide, o.status, o.quantity, o.triggerPrice, o.reduceOnly]))}`);
         // Refusals count toward closing only while the position has no stop at all.
         if (!s.bare) t.badStop = 0;
         const was = t.stop;
@@ -859,7 +865,10 @@ async function pass(now: number): Promise<void> {
         sight.unread = err;
         throw err;
       });
-      const orders = onSide(listing, t.ticket.side);
+      // Its own by their ids, and what else is on its side of the coin. Never another trade's.
+      const own = idsOf(account, t);
+      const others = new Set(running().filter((x) => x !== t && x.ticket.coin === t.ticket.coin).flatMap((x) => Array.from(idsOf(account, x))));
+      const orders = listing.filter((o) => own.has(o.intentId) || (!others.has(o.intentId) && orderSide(o) === t.ticket.side));
       sight.read++;
       // A level's order is taken back to go out again only once Propr lists it: before that there is nothing to cancel.
       // Not one the owner gave a stop or target of his own, which a new order would lose, nor beside an order not ours.
@@ -943,6 +952,14 @@ async function pass(now: number): Promise<void> {
     } catch (err) {
       console.error(`[propr-live] stray ${o.base}: ${said(err)}`);
     }
+  }
+
+  // The long and short test failed a moment ago, and an order of its that was not listed then is there now.
+  const tried = doc.testBoth;
+  if (counts && tried?.state === "failed" && tried.coin && tried.ms && now - tried.ms < TEST_LATE_MS && !running().some((t) => t.ticket.coin === tried.coin)) {
+    const its = new Set(["a", "b", "c"].map((n) => idOf(account, tried.ms!, TEST_BOTH_ID, `${n} entry`)));
+    const late = (await listed.all().catch(() => [] as PxOrder[])).filter((o) => its.has(o.intentId));
+    if (late.some(isLive) || (late.some((o) => num(o.cumulativeQuantity) > 0) && positions.some((p) => p.base === tried.coin))) await clear(account, tried.coin, 2);
   }
 
   // Taken back only because price left: the call still stands, and goes out again when price is near.
@@ -1234,11 +1251,12 @@ async function clear(account: string, coin: string, looks = 1): Promise<boolean>
       if (!orders.length && !pos.length) return ++empty >= looks;
       empty = 0;
       // The position first: its stop is the last thing to go.
+      const each = (x: string, p: Promise<unknown>) => p.catch((err) => console.error(`[propr-live] clearing ${coin} ${x}: ${said(err)}`));
       for (const p of pos) {
         const side = p.positionSide === "short" ? "short" : "long";
-        await propr.send(account, [outOrder(account, coin, side, p.positionId, num(p.quantity), true, idOf(account, Date.now(), coin, `clear ${p.positionId}`))]);
+        await each(side, propr.send(account, [outOrder(account, coin, side, p.positionId, num(p.quantity), true, idOf(account, Date.now(), coin, `clear ${p.positionId}`))]));
       }
-      if (!pos.length) for (const o of orders) await propr.cancel(account, o.orderId);
+      if (!pos.length) for (const o of orders) await each(o.type, propr.cancel(account, o.orderId));
     } catch (err) {
       console.error(`[propr-live] clearing ${coin}: ${said(err)}`);
     }
@@ -1319,6 +1337,9 @@ async function runTest(which: "test" | "testOther"): Promise<LiveTest> {
 const TEST_BOTH = ["SOL", "XRP", "DOGE", "LTC", "AVAX"];
 /** About this much a time, a little over the smallest order Propr takes. */
 const TEST_BOTH_USD = 20;
+const TEST_BOTH_ID = "test both";
+/** For this long after that test failed an order of it is still looked for: one whose answer was lost may show late. */
+const TEST_LATE_MS = 10 * 60_000;
 /**
  * That the account does what its documents say with several trades of one coin: a short sold beside a long is a
  * position of its own, a second long joins the first with its own stop beside the first's, and one of the two is
@@ -1350,9 +1371,9 @@ async function runTestBoth(): Promise<LiveTest> {
     const qty = roundQty(TEST_BOTH_USD, mid, szDecimals);
     // Kept before anything is sent, with its coin: a server that dies here is cleared up after.
     coin = test.coin = free!;
+    const ms = (test.ms = Date.now());
     await save({ ...doc, testBoth: test });
-    const ms = Date.now();
-    const id = (part: string) => idOf(account, ms, "test both", part);
+    const id = (part: string) => idOf(account, ms, TEST_BOTH_ID, part);
     const px = (x: number) => hlPrice(mid * x, szDecimals);
     const open = async (name: string, side: "long" | "short", stop: number) => {
       const up = side === "long" ? 1 : -1;
@@ -1376,6 +1397,8 @@ async function runTestBoth(): Promise<LiveTest> {
     await open("b", "short", 0.03);
     step("Short held beside the long", !!(await until(() => holds(qty, qty))));
     step("Each has its stop", !!(await until(() => stops("a", "b"))));
+    const listed = await propr.orders(account, coin, true);
+    step("Each stop is told by its side", ([["a", "long"], ["b", "short"]] as const).every(([n, side]) => listed.some((o) => o.intentId === id(`${n} stop`) && orderSide(o) === side)));
     await open("c", "long", 0.04);
     step("Second long added", !!(await until(() => holds(2 * qty, qty))));
     step("Three stops, each for its own size", !!(await until(() => stops("a", "b", "c"))));

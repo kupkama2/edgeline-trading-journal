@@ -318,7 +318,8 @@ class FakePropr {
       o.status = "cancelled";
       return { status: 201, json: o };
     }
-    if (method === "GET") return page(this.orders.filter((o) => !(o.listedFrom > Date.now()) && (!u.searchParams.get("base") || o.base === u.searchParams.get("base"))));
+    // The stop and target of a short are listed as "long", as Propr does: the side of the order, not of the position.
+    if (method === "GET") return page(this.orders.map((o) => (o.reduceOnly && o.positionSide ? { ...o, positionSide: o.side === "buy" ? "long" : "short" } : o)).filter((o) => !((o as any).listedFrom > Date.now()) && (!u.searchParams.get("base") || o.base === u.searchParams.get("base"))));
     this.posts++;
     if (body.orders.length > 1 && !body.orderGroupId) return { status: 400, json: { code: 13059, message: "group id required" } };
     for (const o of body.orders) {
@@ -833,7 +834,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect((await press("testBoth")).status).toBe(200);
     const t = (await doc()).testBoth!;
     expect([t.state, t.coin]).toEqual(["passed", "XRP"]);
-    expect(t.steps.map((s) => s.what)).toEqual(["A coin is free", "Price read", "Long filled", "Short held beside the long", "Each has its stop", "Second long added", "Three stops, each for its own size", "Position read", "One long closed, the rest untouched", "The others keep their stops", "Long closed whole", "The short stays, with its stop", "Nothing left"]);
+    expect(t.steps.map((s) => s.what)).toEqual(["A coin is free", "Price read", "Long filled", "Short held beside the long", "Each has its stop", "Each stop is told by its side", "Second long added", "Three stops, each for its own size", "Position read", "One long closed, the rest untouched", "The others keep their stops", "Long closed whole", "The short stays, with its stop", "Nothing left"]);
     expect(fake.on).toEqual([]);
     expect(fake.positions.filter((p) => p.quantity !== "0").map((p) => p.base)).toEqual(["SOL"]);
   });
@@ -877,6 +878,24 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await new Promise((x) => setTimeout(x, 150));
     expect(fake.fills.length).toBeGreaterThan(1);
     expect(fake.on).toEqual([]);
+    expect(fake.positions.every((p) => p.quantity === "0")).toBe(true);
+  });
+  it("clears an order of that test that shows only minutes after it failed, and nobody else's", async () => {
+    await begin();
+    fake.swallow = () => true;
+    expect((await press("testBoth")).body.message).toBe("Test failed: Long filled");
+    fake.swallow = null;
+    const t = (await doc()).testBoth!;
+    // Somebody's own order on that coin is not the test's.
+    const own = { ...order(), orderId: "X1", intentId: "01HZZZZZZZZZZZZZZZZZZZZZZZ", base: t.coin!, price: "50" };
+    fake.orders.push(own);
+    await tick();
+    expect(own.status).toBe("open");
+    fake.orders = [];
+    const late = { ...order(), orderId: "L1", intentId: m.idOf("acc", t.ms!, "test both", "a entry"), base: t.coin!, price: "101" };
+    fake.orders.push(late);
+    fake.fill(late);
+    await tick();
     expect(fake.positions.every((p) => p.quantity === "0")).toBe(true);
   });
   it("does not take the word of that test for another account", async () => {
