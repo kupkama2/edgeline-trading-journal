@@ -135,11 +135,15 @@ const fieldsOf = (x: unknown, at = "", depth = 0): string =>
 const named = <T extends { base: string; asset?: string }>(rows: T[]): T[] => rows.map((x) => (x.asset?.includes(":") ? { ...x, base: x.asset } : x));
 
 /**
- * Stops and targets Propr took a cancel of, and when. Its list may still show one as open for a moment: taken for a
+ * Stops and targets Propr was asked to cancel and did not refuse, and when. Its list may still show one as open for a moment: taken for a
  * stop that is there, the real one would be cleared as the spare. After that the list is believed again: sooner than the owner's own cancel gives up on an answer (18 s), so one that stayed can be pressed again.
  */
 const pulled = new Map<string, number>();
 const PULLED_MS = 15_000;
+const pull = (orderId: string): void => {
+  for (const [id, when] of Array.from(pulled)) if (Date.now() - when >= PULLED_MS) pulled.delete(id);
+  pulled.set(orderId, Date.now());
+};
 const unpulled = (o: PxOrder): PxOrder => {
   const when = pulled.get(o.orderId);
   return when != null && Date.now() - when < PULLED_MS && isLive(o) && Number(o.triggerPrice) > 0 && !opens(o) ? { ...o, status: "cancelled" } : o;
@@ -199,11 +203,12 @@ export const propr = {
   async cancel(account: string, orderId: string): Promise<boolean> {
     try {
       await call("POST", `${at(account)}/orders/${encodeURIComponent(orderId)}/cancel`, {});
-      for (const [id, when] of Array.from(pulled)) if (Date.now() - when >= PULLED_MS) pulled.delete(id);
-      pulled.set(orderId, Date.now());
+      pull(orderId);
       return true;
     } catch (err) {
       if (err instanceof ProprRefused) return false;
+      // Its answer lost, it may well have been carried out. Wrong, it costs a spare stop for a moment.
+      if (err instanceof ProprNoAnswer) pull(orderId);
       throw err;
     }
   },

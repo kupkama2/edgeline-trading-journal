@@ -2582,6 +2582,49 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
         }
         expect(stops()).toEqual(["95"]);
       });
+    it("nor when the cancel was carried out and its answer lost", async () => {
+      await begin();
+      handPos();
+      fake.orders.push(stopAt(95, { positionId: "H" }));
+      lateList();
+      const real = fake.handle.bind(fake);
+      let once = true;
+      fake.handle = (url, method, body) => {
+        const out = real(url, method, body);
+        return once && /cancel$/.test(url) ? ((once = false), { status: 502, json: {} }) : out;
+      };
+      await expect(desk.deskDo({ do: "protect", position: "H", stop: 97 }, nonce())).rejects.toThrow();
+      await desk.deskDo({ do: "protect", position: "H", stop: 95 }, nonce());
+      expect(fake.on.filter((o) => o.type === "stop_market").map((o) => o.triggerPrice)).toEqual(["95"]);
+    });
+    for (const [was, coach] of [[95, 96], [97, 95]])
+      it(`ends on the coach's ${coach} when the owner's own was refused on its way over ${was} and then taken back`, async () => {
+        await begin();
+        await put(fresh({ entry: 100 }));
+        await tick();
+        fake.fill(fake.entries[0]);
+        await tick();
+        const stops = () => fake.on.filter((o) => o.type === "stop_market").map((o) => o.triggerPrice);
+        let at = 2200;
+        if (coach === 96) await put(fresh({ entry: 100, status: "open", events: [{ at: iso(now() + 1), kind: "stop", price: 96 }] as never }));
+        else {
+          await press("edit", "t1", { stop: 97 });
+          await m.proprLiveTick(now() + at, true);
+          await m.proprLiveTick(now() + 22_000);
+          at = 222_000;
+        }
+        fake.refuse = (o) => o.type === "stop_market" && Number(o.triggerPrice) === 98;
+        await press("edit", "t1", { stop: 98 });
+        await m.proprLiveTick(now() + at, true);
+        expect((await doc()).trades[0].sends[0]).toMatchObject({ was });
+        expect((await press("edit", "t1", { stop: null })).status).toBe(200);
+        expect((await doc()).trades[0].sends[0].was).toBe(coach === 96 ? was : undefined);
+        for (let i = 1; i < 14; i++) {
+          await m.proprLiveTick(now() + at + i * 20_000);
+          expect(stops().length).toBeGreaterThan(0);
+        }
+        expect(stops()).toEqual([String(coach)]);
+      });
     /** Propr says yes to a cancel, and the order fills or stays all the same. */
     const cancelsFor = (then: (o: any) => void) => {
       const real = fake.handle.bind(fake);
@@ -2606,6 +2649,11 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       cancelsFor((o) => void ((o.status = "filled"), (o.cumulativeQuantity = o.quantity)));
       expect(await desk.deskDo({ do: "cancel", order: "tp" }, nonce())).toBe("It had filled first.");
       spy.mockRestore();
+    });
+    it("does not pass the live test with an order left that Propr said it had cancelled", async () => {
+      cancelsFor(() => {});
+      await press("test");
+      expect((await doc()).test).toMatchObject({ state: "failed" });
     });
     it("keeps the stop of a stop entry that fills after Propr took its cancel, also when Propr does not say that it opens", async () => {
       await begin();
