@@ -94,8 +94,8 @@ async function inTurn<T>(fn: () => Promise<T>): Promise<T> {
     else out--;
   }
 }
-/** How a list's last whole read went, by its address: how many rows it had, and how long its pages were. */
-const walked = new Map<string, { rows: number; page: number }>();
+/** How a list's last whole read went, by its address: how many rows it had, how long its pages were, and its row when it had one only. */
+const walked = new Map<string, { rows: number; page: number; only?: string }>();
 /** Until when lists are read a page after the other again (ms), and how long that was last time: Propr asked for fewer requests while pages were read side by side. */
 let apart = { until: 0, ms: 0 };
 const APART_MS = 10 * 60_000;
@@ -155,7 +155,7 @@ async function all<T>(path: string, params: Record<string, string>, idOf: (x: T)
     return data;
   };
   const done = (longest: number): T[] => {
-    if (got.size && longest) walked.set(key, { rows: got.size, page: longest });
+    if (got.size && longest) walked.set(key, { rows: got.size, page: longest, ...(got.size === 1 ? { only: Array.from(got.keys())[0] } : {}) });
     else walked.delete(key);
     return Array.from(got.values());
   };
@@ -188,6 +188,23 @@ async function all<T>(path: string, params: Record<string, string>, idOf: (x: T)
       if (pages[pages.length - 1].length === 1 && got.size === had.rows) return done(longest);
       asked = pages.length;
     }
+  }
+  // A list of one row (the one position that is on) has no row for two pages to share, and was read a page after the
+  // other every time: the row, then the empty page after it, each pass a request longer than the longest list. Both are
+  // asked for together. Only the same row with nothing after it is taken for the list as it was; anything else is read
+  // from where the first page ends, as it always was.
+  if (had?.only != null && Date.now() >= apart.until) {
+    let pages: T[][];
+    try {
+      pages = await sideBySide([0, 1], page);
+    } catch (err) {
+      walked.delete(key);
+      throw err;
+    }
+    for (const x of pages[0]) got.set(idOf(x), x);
+    longest = pages[0].length;
+    if (pages[0].length === 1 && idOf(pages[0][0]) === had.only && pages[1].length === 0) return done(longest);
+    asked = 1;
   }
   // The account's fills are all needed for its result, and while they cannot be read no trade is managed: a long walk
   // is better than none, though a pass takes as long as it does.
