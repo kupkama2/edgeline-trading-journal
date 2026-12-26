@@ -314,13 +314,13 @@ export const TradeRow = memo(function TradeRow({ t, pos, paper, scale, sheet, go
   );
   return (
     <div className="border-b border-border/50">
-      <button type="button" onClick={() => setShown((x) => !x)} aria-expanded={shown} className="flex w-full items-center gap-3 px-1 py-1.5 text-left text-sm tabular-nums hover:bg-secondary/50" data-testid={`propr-row-${t.id}`}>
+      <button type="button" onClick={() => setShown((x) => !x)} aria-expanded={shown} className="flex w-full items-center gap-1.5 px-1 py-2 text-left text-xs sm:gap-3 sm:text-sm tabular-nums hover:bg-secondary/50" data-testid={`propr-row-${t.id}`}>
         <span className="h-4 w-0.5 shrink-0 rounded" style={{ background: coachColor(sheet.ctx, t.source) }} />
         <span className="w-28 truncate text-muted-foreground max-sm:hidden">{hand ? "You" : coachName(sheet.ctx, t.source)}</span>
         <b className="w-24 truncate"><SymbolIcon symbol={t.instrument} size={14} />{t.instrument}</b>
         <span className="w-12"><SideWord side={t.ticket.side} /></span>
-        <ConfMark c={conf} className="w-14 max-sm:hidden" />
-        <span className="w-16 text-right text-muted-foreground" title={t.state === "done" ? "What it risked" : "At risk to the stop in force, fees included"} data-testid={`propr-risk-${t.id}`}>
+        <ConfMark c={conf} className="w-16 max-sm:hidden" />
+        <span className="w-16 text-right text-muted-foreground sm:w-24" title={t.state === "done" ? "What it risked" : "At risk to the stop in force, fees included"} data-testid={`propr-risk-${t.id}`}>
           {fmtFees(t.state === "open" ? stopRisk(t, pos?.qty) : t.ticket.risk)}
         </span>
         <b className={`w-24 text-right ${tone(pnl)}`}>{pnl == null ? "–" : fmtMoney(pnl)}</b>
@@ -447,21 +447,35 @@ function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }
     (list.length > 0 || extra) && (
       <section className="space-y-1">
         <h3 className={title}>{name}</h3>
-        <div>{list.map((t) => <TradeRow key={t.id} t={t} pos={t.state === "open" ? posOf(t) : undefined} paper={d.paper?.[t.id]} scale={scaleWanted(t, d.scale)} sheet={sheet} go={go} />)}{extra}</div>
+        {list.length > 0 && (
+          <div className="flex items-center gap-1.5 border-b border-border/60 px-1 py-1 text-[11px] text-muted-foreground sm:gap-3">
+            <span className="w-0.5 shrink-0" />
+            <span className="w-28 max-sm:hidden">Source</span>
+            <span className="w-24">Market</span>
+            <span className="w-12">Side</span>
+            <span className="w-16 max-sm:hidden">Confidence</span>
+            <span className="w-16 text-right sm:w-24">Risk</span>
+            <span className="w-24 text-right">P&amp;L</span>
+            <span className="w-16 text-right">R</span>
+            <span className="ml-auto max-sm:hidden">Time</span>
+          </div>
+        )}
+        <div>{list.map((t) => <TradeRow key={t.id} t={t} pos={t.state === "open" ? posOf(t) : undefined} paper={d.paper?.[t.id]} scale={scaleWanted(t, d.scale)} sheet={sheet} go={go} />)}</div>
+        {extra}
       </section>
     );
   return (
     <section className="space-y-5" data-testid="propr-live">
       <div className="flex flex-wrap items-center gap-2">
-        <h3 className={title}>Account <span className="font-normal normal-case tracking-normal">{d.size > 0 ? `${fmtFees(d.size)} · ` : ""}{d.on ? "on" : "off"}</span></h3>
+        <h3 className={title}>Live account <span className="font-normal normal-case tracking-normal">{d.size > 0 ? `${fmtFees(d.size)} · ` : ""}{d.on ? "Automation on" : "Automation off"}</span></h3>
         {old && <span className="text-xs text-amber-500">read {fmtCallTime(d.at! / 1000)}</span>}
         <span className="ml-auto flex flex-wrap justify-end gap-2">
           {d.on && <button type="button" aria-expanded={adding} onClick={() => setAdding((x) => !x)} className="rounded-md border border-border px-3 py-2 text-xs font-medium hover:bg-secondary" data-testid="propr-new-open">New trade</button>}
           {ready && d.testOther?.state !== "passed" && button("testOther", "Test other markets", false)}
-          {d.on ? button("stop", "Stop", false) : (
+          {d.on ? button("stop", "Stop automation", false) : (
             <>
               {!running && button("test", "Test", !ready)}
-              {ready && button("start", "Start", true)}
+              {ready && button("start", "Start automation", true)}
             </>
           )}
         </span>

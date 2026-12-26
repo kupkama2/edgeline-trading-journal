@@ -463,7 +463,7 @@ export default function ScreenerPage() {
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-sm font-semibold">Relative strength vs {yardstick} · {span === "auto" ? tf : CHART_SPANS.find((x) => x.id === span)!.label}{shownUniverse !== "all" ? ` · ${ASSET_CLASS_LABEL[shownUniverse]}` : ""}</h2>
           <div className="ml-auto flex items-center gap-2">
-          <Segmented value={span} onChange={pickSpan} options={[{ id: "auto" as const, label: tf }, ...CHART_SPANS.map((x) => ({ id: x.id, label: x.label }))]} size="sm" ariaLabel="Chart span" testId="screener-chart-span" />
+          <Segmented value={span} onChange={pickSpan} options={[{ id: "auto" as const, label: "Auto" }, ...CHART_SPANS.map((x) => ({ id: x.id, label: x.label }))]} size="sm" ariaLabel="Chart span" testId="screener-chart-span" />
           <Button size="sm" variant="outline" className="h-7 px-2.5 text-[12px]" onClick={resetChart} title="Back to the top 8 and bottom 3, zoomed to fit" data-testid="screener-chart-reset">
             <RefreshCw className="mr-1 h-3 w-3" /> Reset
           </Button>

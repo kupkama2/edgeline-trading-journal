@@ -1765,7 +1765,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                   <input value={leverage} onChange={(e) => setLeverage(e.target.value.replace(/[^\d.]/g, ""))} inputMode="decimal" className="w-6 bg-transparent text-right font-mono outline-none" data-testid="input-terminal-leverage" />
                   <span>×</span>
                 </label>
-                <span className="ml-auto font-mono text-[12px] text-muted-foreground">
+                <span className={`ml-auto font-mono text-[12px] text-muted-foreground ${focusLayout ? "xl:hidden" : ""}`}>
                   Avbl <span className="text-foreground">{free != null ? fmtAmount(free, 2) : "—"}</span> {quote}
                 </span>
               </div>
