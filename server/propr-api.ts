@@ -76,19 +76,101 @@ async function once<T>(method: "GET" | "POST" | "PUT", path: string, body: unkno
   return json as T;
 }
 
-/** Every row of a list, page by page until one brings nothing new (the page size is the server's to cap). */
+/** How many pages of one list are asked for at a time. */
+const SIDE_BY_SIDE = 6;
+/** How a list's last whole read went, by its address: how many rows it had, and how long its pages were. */
+const walked = new Map<string, { rows: number; page: number }>();
+/** Until when lists are read a page after the other again (ms), and how long that was last time: Propr asked for fewer requests while pages were read side by side. */
+let apart = { until: 0, ms: 0 };
+const APART_MS = 10 * 60_000;
+/** `fn` over `xs`, `n` at a time, the answers in the order of `xs`. The first failure is the whole's. */
+async function sideBySide<A, B>(xs: A[], n: number, fn: (x: A) => Promise<B>): Promise<B[]> {
+  const out = new Array<B>(xs.length);
+  let next = 0;
+  let failed = false;
+  const lane = async () => {
+    // After a failure nothing more is asked for: only what was on its way already.
+    while (next < xs.length && !failed) {
+      const i = next++;
+      try {
+        out[i] = await fn(xs[i]);
+      } catch (err) {
+        failed = true;
+        throw err;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(n, xs.length) }, lane));
+  return out;
+}
+
+/**
+ * Every row of a list, page by page until one brings nothing new (the page size is the server's to cap).
+ *
+ * A list read before is asked for by the pages it had then, several at a time, with the page after its last row among
+ * them: a pass waits for the slowest of them, not for one after the other, and a long-lived account's list is as many
+ * pages as it has hundreds of orders. They are the same requests. The list ends as it always did, on a page from where
+ * the rows read so far end that brings nothing new: when it has grown since, it is read on from there, a page after the
+ * other. Pages that do not join up (the server cut them shorter than last time, the list shrank) are not used: the list
+ * is read from its start, as it was before.
+ */
 async function all<T>(path: string, params: Record<string, string>, idOf: (x: T) => string): Promise<T[]> {
   const got = new Map<string, T>();
-  // The account's fills are all needed for its result, and while they cannot be read no trade is managed: a long walk
-  // is better than none, though a pass takes as long as it does.
-  for (let page = 0; page < 400; page++) {
-    const q = new URLSearchParams({ ...params, limit: "100", offset: String(got.size) });
+  const key = `${path}?${new URLSearchParams(params)}`;
+  const page = async (offset: number): Promise<T[]> => {
+    const q = new URLSearchParams({ ...params, limit: "100", offset: String(offset) });
     const { data } = await call<{ data?: T[] }>("GET", `${path}?${q}`);
     if (!Array.isArray(data)) throw new ProprNoAnswer("Propr sent a list that cannot be read");
+    return data;
+  };
+  const done = (longest: number): T[] => {
+    if (got.size && longest) walked.set(key, { rows: got.size, page: longest });
+    else walked.delete(key);
+    return Array.from(got.values());
+  };
+  let asked = 0;
+  let longest = 0;
+  const had = walked.get(key);
+  if (had && Date.now() >= apart.until) {
+    const offsets: number[] = [];
+    for (let at = 0; at < had.rows && offsets.length < 399; at += had.page) offsets.push(at);
+    offsets.push(had.rows);
+    let pages: T[][];
+    try {
+      pages = await sideBySide(offsets, SIDE_BY_SIDE, page);
+    } catch (err) {
+      walked.delete(key);
+      // Told to slow down: a page after the other for a while, longer each time it happens.
+      if (err instanceof ProprNoAnswer && err.slow) {
+        const ms = Math.min(Math.max(APART_MS, apart.ms * 2), 24 * 3_600_000);
+        apart = { until: Date.now() + ms, ms };
+      }
+      throw err;
+    }
+    // Each page reaches the one after it: no row between two of them was left unread.
+    if (pages.every((p, i) => i === pages.length - 1 || p.length >= offsets[i + 1] - offsets[i])) {
+      let last = 0;
+      for (const p of pages) {
+        const before = got.size;
+        for (const x of p) got.set(idOf(x), x);
+        last = got.size - before;
+        longest = Math.max(longest, p.length);
+      }
+      // The page from where the rows end brought nothing new: the list is as long as it was.
+      if (!last && got.size === had.rows) return done(longest);
+      asked = pages.length;
+    }
+  }
+  // The account's fills are all needed for its result, and while they cannot be read no trade is managed: a long walk
+  // is better than none, though a pass takes as long as it does.
+  for (let n = asked; n < 400; n++) {
+    const data = await page(got.size);
     const before = got.size;
     for (const x of data) got.set(idOf(x), x);
-    if (got.size === before) return Array.from(got.values());
+    longest = Math.max(longest, data.length);
+    if (got.size === before) return done(longest);
   }
+  walked.delete(key);
   throw Object.assign(new ProprNoAnswer("Propr's list does not end"), { endless: true });
 }
 
