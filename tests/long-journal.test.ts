@@ -1,8 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { QueryClientProvider } from "@tanstack/react-query";
+import React, { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { useProgression } from "../client/src/components/xp";
+import { ChapterProvider } from "../client/src/lib/chapters";
+import { queryClient } from "../client/src/lib/queryClient";
+import { shownTrades } from "../client/src/lib/data";
+import { CURRENT, type Chapter, type ChapterView } from "../shared/chapters";
 import { journalHealth, staleAfterMs } from "../shared/health";
 import { sizedTrades, sizingReport } from "../shared/sizing-edge";
 import { computeProgression, progressionOf } from "../shared/xp";
-import type { DailyNote, WeeklyReview } from "../shared/schema";
+import type { DailyNote, TradeWithTags, WeeklyReview } from "../shared/schema";
 import { trade } from "./helpers";
 
 /**
@@ -22,12 +30,14 @@ function journal(n: number) {
   return Array.from({ length: n }, (_, i) => {
     const entry = NOW - Math.floor(rnd() * 400 * DAY);
     const open = rnd() < 0.08;
-    const hold = pick([0.02, 0.2, 1, 3, 9, 30]) * DAY * (0.5 + rnd());
+    const styleId = pick([null, 1, 2, 3]);
+    // Each style holds for its own length of time, so one style's norm is wrong for any other.
+    const hold = { none: 20, 1: 0.1, 2: 5, 3: 45 }[styleId ?? "none"]! * DAY * (0.5 + rnd());
     const stop = 90 + Math.floor(rnd() * 8);
     return trade({
       id: i + 1,
       symbol: pick(["BTC", "ETH", "SOL", "NQ", "ES"]),
-      styleId: pick([null, 1, 2, 3]),
+      styleId,
       account: "HL Main",
       status: open ? "open" : "closed",
       entryTime: new Date(entry).toISOString(),
@@ -85,6 +95,11 @@ describe("a long journal", () => {
  * out on: anything else gets its own answer, never the kept one.
  */
 describe("the kept progression", () => {
+  afterEach(() => {
+    queryClient.clear();
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
   const today = new Date(2026, 7, 6, 10);
   const note = (day: string): DailyNote =>
     ({ id: 1, day, body: "Solid morning, sat out the chop after 11. Tomorrow: only A-setups.", updatedAt: "" }) as DailyNote;
@@ -137,17 +152,60 @@ describe("the kept progression", () => {
     expect(progressionOf(one, notes, reviews, today)).toEqual(first);
   });
 
-  it("is worked out again on a new day", () => {
+  /** The day is the trader's own, wherever the test runs: a day by the clock in London is the same thing only there. */
+  it.each(["UTC", "America/New_York", "Asia/Tokyo"])("is worked out again on a new day, and only then, in %s", (zone) => {
+    vi.stubEnv("TZ", zone);
     const trades = [written(1)];
     const notes = [note("2026-08-06")];
     const reviews = [review];
-    const first = progressionOf(trades, notes, reviews, today);
+    const first = progressionOf(trades, notes, reviews, new Date(2026, 7, 6, 0, 10));
     expect(first.streak.todayDone).toBe(true);
-    // The next morning the same lists say something else: today is not written up yet.
-    const tomorrow = new Date(2026, 7, 7, 10);
-    const second = progressionOf(trades, notes, reviews, tomorrow);
-    expect(second).not.toBe(first);
-    expect(second).toEqual(computeProgression(trades, notes, reviews, tomorrow));
+    const late = new Date(2026, 7, 6, 23, 50);
+    expect(progressionOf(trades, notes, reviews, late)).toBe(first);
+    // Twenty minutes on, past midnight, the same lists say something else: today is not written up yet.
+    const next = new Date(2026, 7, 7, 0, 10);
+    expect(next.getTime() - late.getTime()).toBe(20 * 60_000);
+    const second = progressionOf(trades, notes, reviews, next);
+    expect(second).toEqual(computeProgression(trades, notes, reviews, next));
     expect(second.streak.todayDone).toBe(false);
+  });
+
+  /** Read the way the header's chip, the toaster and the Stats card read it: each through the hook, side by side. */
+  const readers = (all: TradeWithTags[], chapters: Chapter[], n = 3) => {
+    const seen: ReturnType<typeof useProgression>[] = [];
+    const Reader = () => (seen.push(useProgression()), null);
+    queryClient.setQueryData(["/api/trades"], all);
+    queryClient.setQueryData(["/api/chapters"], chapters);
+    queryClient.setQueryData(["/api/daily-notes"], [note("2026-08-05")]);
+    queryClient.setQueryData(["/api/weekly-reviews"], [review]);
+    const each = Array.from({ length: n }, (_, key) => createElement(Reader, { key }));
+    renderToStaticMarkup(createElement(QueryClientProvider, { client: queryClient }, createElement(ChapterProvider, null, each)));
+    return seen;
+  };
+
+  it("is one for every component on the page, with and without a fresh start", () => {
+    vi.stubGlobal("React", React);
+    const all = [written(1), { ...written(2), entryTime: "2026-08-05T09:30:00.000Z" }];
+    const fresh = [{ id: 1, startedAt: "2026-08-04T00:00:00.000Z", name: null }] as Chapter[];
+    const both = readers(all, []);
+    const since = readers(all, fresh);
+    for (const seen of [both, since]) {
+      expect(seen).toHaveLength(3);
+      for (const p of seen) expect(p.events).toBe(seen[0].events);
+    }
+    const ids = (p: { events: { id: string }[] }) => [...new Set(p.events.map((e) => e.id.split(":")[0]))];
+    expect(ids(both[0])).toEqual(["1", "2", "day", "week"]);
+    expect(ids(since[0])).toEqual(["2", "day", "week"]);
+    // A changed journal reaches all of them.
+    const changed = readers([...all, { ...written(3), entryTime: "2026-08-06T09:30:00.000Z" }], fresh);
+    for (const p of changed) expect(ids(p)).toEqual(["2", "3", "day", "week"]);
+  });
+
+  it("follows the chapter asked for, and is a copy of the journal's own list", () => {
+    const all = [written(1), { ...written(2), entryTime: "2026-08-05T09:30:00.000Z" }];
+    const fresh = [{ id: 1, startedAt: "2026-08-04T00:00:00.000Z", name: null }] as Chapter[];
+    const views: ChapterView[] = [CURRENT, { kind: "chapter", id: 0 }, { kind: "all" }, CURRENT];
+    expect(views.map((v) => shownTrades(all, fresh, v).map((t) => t.id))).toEqual([[2], [1], [1, 2], [2]]);
+    expect(shownTrades(all, [], CURRENT)).not.toBe(all);
   });
 });
