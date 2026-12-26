@@ -987,7 +987,7 @@ async function pass(now: number): Promise<void> {
     // The paper pilot counts a touch: its word is not taken for a call that waits for a candle to close.
     for (const p of paper?.positions ?? []) if (unsure(calls.get(p.id)) && doc.metAs?.[p.id] !== ANEW && calls.get(p.id)!.condBy !== "you" && !calls.get(p.id)!.condBad && !proprHeld(calls.get(p.id)!) && !triggerOf(calls.get(p.id)!)?.close && (wasFilled(p) || (p.state === "waiting" && p.via && p.via !== "trigger"))) (doc.triggered ??= {})[p.id] = now;
   }
-  // What is on, to the stops in force, and what rests beside it: an order that could with them end the day past its limit is pulled.
+  // What is on, to the stops in force: a resting order that could with it end the day past its limit is pulled.
   // Only when two of the loop's passes in a row say so: as an order fills or a trade is stopped, Propr's lists and the
   // record may count it twice for a pass, and an order taken back loses its place (the owner's own does not return).
   const tight = noRoom(doc.size, liveBook(doc, positions, [], fills, now), doc.trades);
@@ -1106,7 +1106,7 @@ async function pass(now: number): Promise<void> {
         let risk = t.rest ?? 0;
         for (const i of partsAgain(t, his, orders.find((o) => o.intentId === idOf(account, t.at, t.id, "entry")) ?? null, orders, pos, t.sz ?? 0, now)) {
           const more = partRisk(t, i);
-          if (!dayHolds(doc.size, book, risk - (t.rest ?? 0) + more + 0.01)) break;
+          if (!dayHolds(doc.size, book, risk + more + 0.01)) break;
           fits.push(i);
           risk += more;
         }
@@ -1129,6 +1129,9 @@ async function pass(now: number): Promise<void> {
       console.error(`[propr-live] ${t.ticket.coin}: ${said(err)}`);
     }
   }
+  // Again with what filled in this pass, so that the next, which reads the lists anew, is the second to say so.
+  // Not while the list lacks the position of a trade that is on: what filled of it in part would count beside its whole.
+  if (counts && doc.trades.every((t) => t.state !== "open" || positions.some((p) => p.positionId === t.positionId))) tightBefore = noRoom(doc.size, liveBook(doc, positions, [], fills, now), doc.trades);
 
   const today = new Date(now).toISOString().slice(0, 10);
   if (doc.reported !== today) {
