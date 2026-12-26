@@ -84,11 +84,11 @@ export function coachTradeBoxes(trades: CoachTrade[], now: number): { waiting: W
 }
 
 /** Whether a coach level is one of these trades' own entry, stop or target (the box draws it). */
-export function drawnByBox(level: { price: number; src?: string; about?: { label?: string } | null }, boxes: { src: string; entry: number; range?: { lo: number; hi: number } | null; stop: number | null; target: number | null }[]): boolean {
+export function drawnByBox(level: { price: number; src?: string; about?: { label?: string } | null }, boxes: { src: string; side?: "long" | "short"; entry: number; range?: { lo: number; hi: number } | null; stop: number | null; target: number | null }[]): boolean {
   const label = level.about?.label ?? "";
   if (!/\b(entry|stop|target|limit)\b/i.test(label)) return false;
-  // A range's edges are entries: another trade's stop or target at the same price is not its own.
-  const entry = /\b(entry|limit)\b/i.test(label);
+  // A waiting range's edges are entries on its own side: another trade's price at the same place stays (only waiting boxes say their side).
+  const edgeOf = (side?: string) => !!side && new RegExp(`\\b${side} (entry|limit)\\b`, "i").test(label);
   const same = (a: number | null) => a != null && Math.abs(a - level.price) <= Math.abs(a) * 1e-4;
-  return boxes.some((b) => (!level.src || b.src === level.src) && (same(b.entry) || (entry && !!b.range && (same(b.range.lo) || same(b.range.hi))) || same(b.stop) || same(b.target)));
+  return boxes.some((b) => (!level.src || b.src === level.src) && (same(b.entry) || (edgeOf(b.side) && !!b.range && (same(b.range.lo) || same(b.range.hi))) || same(b.stop) || same(b.target)));
 }
