@@ -1,0 +1,50 @@
+/**
+ * The original posts behind calls another reader made. The hourly task reads the coaches' channels itself and
+ * writes finished calls and trades; here it leaves the posts it read, and what it took each for, as a record only.
+ */
+import * as z from "zod";
+import { intakePostSchema, parsedPostSchema, type StoredPost } from "./call-sheet-intake";
+import type { CallDoc, CoachTrade } from "./call-sheet-view";
+
+const messageId = z.string().regex(/^\d{15,22}$/);
+const instant = z.string().datetime({ offset: true });
+/** What the task took a post for. "update" is a word on a trade already saved: no reading of its own to compare. */
+export const VERDICTS = ["call", "trade", "update", "video", "noise"] as const;
+
+export const archiveSchema = z.object({
+  posts: z.array(intakePostSchema.omit({ source: true }).extend({
+    messageId, receivedAt: instant,
+    coach: z.string().max(64).optional(),
+    /** Pictures the task saw and cannot send a link for. */
+    missingImages: z.number().int().min(0).max(100).optional(),
+  })).max(200).default([]),
+  verdicts: z.array(z.object({ messageId, kind: z.enum(VERDICTS) })).max(200).default([]),
+  model: z.string().max(100).optional(),
+}).refine((b) => b.posts.length + b.verdicts.length > 0, "Nothing to keep");
+export type ArchivedPost = z.infer<typeof archiveSchema>["posts"][number];
+
+/** Whether a document's link is this message, not one whose id starts the same. */
+const links = (link: unknown, id: string) => typeof link === "string" && new RegExp(`/${id}(?!\\d)`).test(link);
+const text = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : undefined);
+const price = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+const KINDS = new Set(["support", "resistance", "target", "pivot", "zone"]);
+
+/** What was saved from this one message, in the shape a parsed post has. Null when nothing links to it, empty when what does cannot be put in that shape. */
+export function readingOf(id: string, calls: CallDoc[], trades: CoachTrade[]): StoredPost["reading"] | null {
+  const items = calls.flatMap((c) => (c.items ?? []).filter((i) => links(i.link ?? c.link, id)).map((i) => ({
+    instrument: i.instrument, bias: i.bias ?? "none", context: text(i.context, 1200) ?? "",
+    levels: (i.levels ?? []).filter((l) => price(l.price) != null).slice(0, 30).map((l) => ({
+      kind: KINDS.has(String(l.kind)) ? l.kind : "pivot", label: text(l.label, 160) ?? "", price: l.price, priceHigh: price(l.priceHigh),
+    })),
+  })));
+  const taken = trades.filter((t) => links(t.link, id)).map((t) => {
+    const zone = Array.isArray(t.entryZone) && t.entryZone.length === 2 ? t.entryZone.map(price) : [];
+    return {
+      instrument: t.instrument, side: t.side, status: t.status, entry: zone[0] ?? price(t.entry), entryHigh: zone[1],
+      stop: price(t.stop), target: price(t.target), r: price(t.r), invalidation: text(t.invalidation, 600), headline: text(t.headline, 200),
+    };
+  });
+  if (!items.length && !taken.length) return null;
+  const out = parsedPostSchema.safeParse({ kind: taken.length ? "trade" : "call", items, trades: taken });
+  return out.success ? { items: out.data.items, trades: out.data.trades } : { items: [], trades: [] };
+}

@@ -98,6 +98,8 @@ export async function ingestPost(post: IntakePost, now = new Date(), lookedBack 
   if (had) {
     // The same message again, but fuller (Discord drew its embed or image after the text): keep the fuller copy and read it again.
     const old = parse(had.body) as unknown as StoredPost;
+    // Read elsewhere and traded from there already: reading it here too would make its trade twice.
+    if (old.status === "archived") return { id, stored: false };
     // What the coach edited is kept beside the message, for the audit page to show.
     const edited = post.editedAt != null && Date.parse(post.editedAt) > Date.parse(old.editedAt ?? old.postedAt) && post.text !== old.text;
     const noted = edited && (await noteEdit(id, post, now));
@@ -628,7 +630,8 @@ export async function pollYoutube(): Promise<{ channels: number; posts: number }
 
 /** Count the posts by status into meta/intake, written only when a count changed. */
 export async function countPosts(): Promise<void> {
-  const counts = (await callSheetStore.postCounts()) as Partial<Record<StoredPost["status"], number>>;
+  // The archive is no part of the intake: counting it would make the intake look alive.
+  const { archived: _kept, ...counts } = (await callSheetStore.postCounts()) as Partial<Record<StoredPost["status"], number>>;
   await changeIntakeMeta((m) => (JSON.stringify(m.counts ?? {}) === JSON.stringify(counts) ? m : { ...m, counts }));
 }
 
