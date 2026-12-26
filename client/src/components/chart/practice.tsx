@@ -15,7 +15,7 @@ function Round({ trade,close }: {trade:TradeWithTags;close:()=>void}) {
   const [exit,setExit] = useState(false);
   const plan = practicePlan(trade);
   if (q.isLoading || q.isPlaceholderData) return <p>Loading candles…</p>;
-  if (q.isError) return <p role="status">The candles could not be read just now.</p>;
+  if (q.isError && !q.data) return <p role="status">The candles could not be read just now.</p>;
   const bars = q.data?.candles ?? [];
   const start = plan ? practiceStart(bars,Date.parse(trade.entryTime),plan) : -1;
   if (!plan || start < 0) return <p role="status">No reliable entry candle, or a level was touched during the fill. Try another trade.</p>;
