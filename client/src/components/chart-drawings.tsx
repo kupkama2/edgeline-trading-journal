@@ -284,11 +284,11 @@ export function quietFib(base: any): boolean {
   return lines.length === FIB_MAIN.length && lines.every((l, i) => l.coeff === FIB_MAIN[i]);
 }
 
-function fibLit(base: any): any {
+export function fibLit(base: any): any {
   // Found by the mouse on its levels drawn forward, so it reaches there while lit too: a lit fib that ended at
   // its own high would no longer be under the mouse, go back to a ghost, be found again, and flicker.
   // And it says where it was drawn from: a dotted line from its first point to its second.
-  return { ...base, ...(quietFib(base) ? { showCoeffs: false } : {}), extendRight: true, fibTrendLine: { color: "rgba(242,243,245,0.7)", width: 1, ...(base.fibTrendLine ?? {}), visible: true, style: "dotted" } };
+  return { ...base, extendRight: true, fibTrendLine: { color: "rgba(242,243,245,0.7)", width: 1, ...(base.fibTrendLine ?? {}), visible: true, style: "dotted" } };
 }
 /**
  * Away from the mouse: each level as strong as it is near price, full within 15% of the pane's height, gone past
@@ -304,8 +304,8 @@ function nearness(price: number, chart: { chart: IChartApi; series: ISeriesApi<"
   return Math.round(Math.max(0, Math.min(1, 1 - (Math.abs(y - yNow) / h - 0.15) / 0.35)) * 10) / 10;
 }
 /** Away from the mouse the fib itself is a ghost (there to be found by the mouse): its levels are drawn forward instead. */
-function fibGhost(base: any): any {
-  return { ...base, ...(quietFib(base) ? { showCoeffs: false } : {}), fillBackground: false, showText: false, extendRight: true, levels: (base.levels ?? []).map((l: Lvl) => ({ ...l, color: alphaTimes(l.color, 0.12) })) };
+export function fibGhost(base: any): any {
+  return { ...base, fillBackground: false, showText: false, extendRight: true, levels: (base.levels ?? []).map((l: Lvl) => ({ ...l, color: alphaTimes(l.color, 0.12) })) };
 }
 const solid = (c: string, a: number) => {
   const m = /^rgba\(([^)]*),\s*[\d.]+\)$/.exec(c.replace(/\s+/g, ""));
@@ -349,8 +349,11 @@ export function useChartDrawings(
         formatLabel: ((l: { id: string; text: string; coeff?: number; drawingId?: string; kind?: string; r?: number; distance?: number; percent?: number; ratio?: number; digits?: number }) => {
           const said = plainLabel(l);
           if (said != null) return said;
-          if (l.id !== "fib-level" || l.kind !== "fib-retracement" || l.coeff == null || FIB_MAIN.includes(l.coeff)) return undefined;
+          if (l.id !== "fib-level" || l.kind !== "fib-retracement" || l.coeff == null) return undefined;
           const d = m.get(l.drawingId ?? "");
+          // Kept out of the style: a copy made by Ctrl+drag keeps the style it was seen in, also once its levels are edited.
+          if (d && quietFib(baseOf(d))) return "";
+          if (FIB_MAIN.includes(l.coeff)) return undefined;
           const lv = (d ? baseOf(d).levels : null)?.find((x: Lvl) => Math.abs(x.coeff - l.coeff!) < 1e-6 && isLine(x));
           return d && !lv ? "" : undefined;
         }) as any,

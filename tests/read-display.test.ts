@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { fibLevels, quietFib, FIB_MAIN } from "../client/src/components/chart-drawings";
+import { fibGhost, fibLevels, fibLit, quietFib, FIB_MAIN } from "../client/src/components/chart-drawings";
 import { tileText, uniqueTracks } from "../client/src/components/market-read";
 
 it("hides standard pocket captions without changing any levels or overriding custom prices", () => {
@@ -11,6 +11,10 @@ it("hides standard pocket captions without changing any levels or overriding cus
     expect(quietFib({ ...style, showPrices: true })).toBe(false);
     expect(quietFib({ ...style, levels: levels.filter(l => l.coeff !== 0.757) })).toBe(false);
   }
+});
+it("leaves the hidden captions out of what a copied fib would keep", () => {
+  const style = { levels: fibLevels("255,152,0"), horzLabelsAlign: "right" };
+  for (const dressed of [fibLit(style), fibGhost(style)]) expect(dressed).not.toHaveProperty("showCoeffs");
 });
 it("keeps the direction score available on a ranging tile", () => {
   const read = { reg: -1 as const, score: 61, rpos: 0.92 };
