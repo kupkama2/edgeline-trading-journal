@@ -1,4 +1,4 @@
-import { TradeRange } from "@/components/trade-range";
+import { EntryGap, TradeRange } from "@/components/trade-range";
 import { useLayout } from "@/lib/layout";
 /**
  * The Propr account. Without a key on the server: what it would have sent, one line a call. With one: where the
@@ -8,7 +8,8 @@ import { Suspense, lazy, memo, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { levelEdit, parseTypedNumber } from "@shared/loose-number";
 import { fmtFees, fmtMoney } from "@shared/metrics";
-import { coachName } from "@shared/call-sheet-view";
+import { useOrderMids } from "@/lib/order-mids";
+import { coachName, lastPrice } from "@shared/call-sheet-view";
 import { CONF_BANDS, callConfidence, confidenceSays } from "@shared/pilot";
 import type { ProprDecision } from "@shared/propr";
 import { PROPR_RULES, cutSeen, cutWaits, fillCost, fillTally, liveCurve, livePollMs, scaleWanted, stopRisk, type PaperTrade, type LivePosition, type LiveTest, type LiveTrade, type ProprLive } from "@shared/propr-live";
@@ -101,19 +102,27 @@ function Meter({ what, title: hint, value, end, good }: { what: string; title: s
 /** A call not sent yet: who, what, which way, what it waits for. Its own page a click away. */
 function WaitRow({ w, sheet, go }: { w: Waiting; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
   const [shown, setShown] = useState(false);
+  const focus = useLayout().version === "v5";
   const call = sheet.ctx.trades.find((x) => x.id === w.id);
+  // The last candle of a closed market is not a price now.
+  const mark = w.off == null && !w.cond ? null : lastPrice(sheet.ctx.candles, w.instrument);
   return (
     <div className="border-b border-border/50">
-      <button type="button" onClick={() => setShown((x) => !x)} aria-expanded={shown} className="flex w-full items-center gap-3 px-1 py-1.5 text-left text-sm tabular-nums hover:bg-secondary/50" data-testid={`propr-wait-${w.id}`}>
+      <button type="button" onClick={() => setShown((x) => !x)} aria-expanded={shown} className={`flex w-full items-center gap-3 px-1 py-1.5 text-left text-sm tabular-nums hover:bg-secondary/50 ${focus ? "flex-wrap" : ""}`} data-testid={`propr-wait-${w.id}`}>
         <span className="h-4 w-0.5 shrink-0 rounded" style={{ background: coachColor(sheet.ctx, w.source) }} />
         <span className="w-28 truncate text-muted-foreground max-sm:hidden">{coachName(sheet.ctx, w.source)}</span>
         <b className="w-24 truncate"><SymbolIcon symbol={w.instrument} size={14} />{w.instrument}</b>
         <span className="w-12"><SideWord side={w.side} /></span>
         <ConfMark c={call && callConfidence(call)} className="w-14 max-sm:hidden" />
-        <span className="w-24 text-right">{w.entry}</span>
-        <span className="ml-auto text-[11px] text-muted-foreground" title={w.cond ? "What it waits for" : w.off != null ? "How far price is from the entry. The order goes out within 10%." : "Its market is closed or not switched on"}>
+        {focus ? <>
+          <span className="min-w-0 flex-1 max-sm:order-last max-sm:basis-full">
+            <TradeRange order={w.entry} mark={mark} stop={call?.stop} target={call?.target} short={w.side === "short"} />
+          </span>
+          {mark != null && <EntryGap entry={w.entry} mark={mark} />}
+        </> : <span className="w-24 text-right">{w.entry}</span>}
+        {(!focus || w.cond || mark == null) && <span className="ml-auto text-[11px] text-muted-foreground" title={w.cond ? "What it waits for" : w.off != null ? "How far price is from the entry. The order goes out within 10%." : "Its market is closed or not switched on"}>
           {w.cond ?? (w.off != null ? `${(w.off * 100).toFixed(1)}% away` : "market closed")}
-        </span>
+        </span>}
       </button>
       {shown && call && <TradeUnfold ctx={sheet.ctx} t={call} go={go} ours />}
     </div>
@@ -234,7 +243,7 @@ const confOf = (sheet: SectionProps["sheet"], t: LiveTrade) => {
  * whole sheet. What is the same in a new answer is the same object as before. New prices for the calls, or a call that
  * is saved, are a new sheet, and still draw them all.
  */
-export const TradeRow = memo(function TradeRow({ t, pos, paper, scale, sheet, go }: { t: LiveTrade; pos?: LivePosition; paper?: PaperTrade; scale: number; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
+export const TradeRow = memo(function TradeRow({ t, mid, pos, paper, scale, sheet, go }: { t: LiveTrade; mid?: number; pos?: LivePosition; paper?: PaperTrade; scale: number; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
   // A row left as it was would keep its amounts on show when they are to be hidden.
   usePublicMode();
   const [shown, setShown] = useState(false);
@@ -382,12 +391,12 @@ export const TradeRow = memo(function TradeRow({ t, pos, paper, scale, sheet, go
         <span className="w-12"><SideWord side={t.ticket.side} /></span>
         <ConfMark c={conf} className="w-16 max-sm:hidden" />
         {focus && t.state !== "done" && <span className="min-w-0 flex-1 max-sm:order-last max-sm:basis-full">
-          <TradeRange entry={t.fill} order={t.state === "open" ? null : t.ticket.entry} stop={stopNow} target={targetNow} mark={pos?.mark} short={t.ticket.side === "short"} />
+          <TradeRange entry={t.fill} order={t.state === "open" ? null : t.ticket.entry} stop={stopNow} target={targetNow} mark={pos?.mark ?? mid} short={t.ticket.side === "short"} />
         </span>}
         <span className="w-16 text-right text-muted-foreground sm:w-24" title={t.state === "done" ? "What it risked" : "At risk to the stop in force, fees included"} data-testid={`propr-risk-${t.id}`}>
           {fmtFees(t.state === "open" ? stopRisk(t, pos?.qty) : t.ticket.risk)}
         </span>
-        <b className={`w-24 text-right ${tone(pnl)}`}>{pnl == null ? "–" : fmtMoney(pnl)}</b>
+        <b className={`w-24 text-right ${tone(pnl)}`}>{focus && t.state === "resting" ? <EntryGap entry={t.ticket.entry} mark={mid} /> : pnl == null ? "–" : fmtMoney(pnl)}</b>
         <span className={`w-16 text-right ${tone(pnl)} ${focus ? "max-lg:hidden" : ""}`}>{pnl != null && t.ticket.risk > 0 ? rText(pnl / t.ticket.risk) : ""}</span>
         <span className="ml-auto text-[11px] text-muted-foreground max-sm:hidden">{fmtCallTime((t.closedAt ?? t.filledAt ?? t.at) / 1000)}</span>
       </button>
@@ -448,6 +457,7 @@ function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }
   const posOf = (t: LiveTrade) => d.positions.find((p) => p.id === t.positionId) ?? d.positions.find((p) => p.coin === t.ticket.coin && p.side === t.ticket.side);
   const open = d.trades.filter((t) => t.state === "open");
   const resting = d.trades.filter((t) => t.state === "resting");
+  const mids = useOrderMids(focus ? resting.map(t => t.ticket.coin) : []);
   const done = d.trades.filter((t) => t.state === "done" && t.filledAt);
   const mine = new Set(open.map((t) => posOf(t)?.id));
   // The whole account, as Propr has it: what no trade here follows is shown beside those that are.
@@ -484,12 +494,12 @@ function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }
             <span className="w-16 max-sm:hidden">Confidence</span>
             {focus && list[0]?.state !== "done" && <span className="flex-1 text-center max-sm:hidden">Range</span>}
             <span className="w-16 text-right sm:w-24">Risk</span>
-            <span className="w-24 text-right">P&amp;L</span>
+            <span className="w-24 text-right">{focus && list[0]?.state === "resting" ? "To entry" : "P&L"}</span>
             <span className={`w-16 text-right ${focus ? "max-lg:hidden" : ""}`}>R</span>
             <span className="ml-auto max-sm:hidden">Time</span>
           </div>
         )}
-        <div>{list.map((t) => <TradeRow key={t.id} t={t} pos={t.state === "open" ? posOf(t) : undefined} paper={d.paper?.[t.id]} scale={scaleWanted(t, d.scale)} sheet={sheet} go={go} />)}</div>
+        <div>{list.map((t) => <TradeRow key={t.id} t={t} mid={t.state === "resting" ? mids[t.ticket.coin] : undefined} pos={t.state === "open" ? posOf(t) : undefined} paper={d.paper?.[t.id]} scale={scaleWanted(t, d.scale)} sheet={sheet} go={go} />)}</div>
         {extra}
       </section>
     );

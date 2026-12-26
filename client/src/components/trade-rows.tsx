@@ -1,6 +1,6 @@
 import { Link } from "wouter";
 import { parseTerminalRef } from "@shared/terminal";
-import { TradeRange } from "@/components/trade-range";
+import { EntryGap, TradeRange } from "@/components/trade-range";
 import { useLayout } from "@/lib/layout";
 /**
  * A trade waiting for a fill, as one row. (Open and closed rows are in trade-rows-v2.tsx.)
@@ -27,10 +27,12 @@ const STALE_PENDING_DAYS = 3;
  * live, which is what the row surfaces.
  */
 export function PendingTradeRow({
+  mark,
   t,
   onEdit,
   onResolve,
 }: {
+  mark?: number;
   t: TradeWithTags;
   onEdit: () => void;
   onResolve: () => void;
@@ -59,15 +61,16 @@ export function PendingTradeRow({
   }
   return (
     <Card className="min-w-0 p-3" data-testid={`row-pending-${t.id}`}>
-      <div className="flex items-center gap-2">
+      <div className={`flex items-center gap-2 ${focus ? "flex-wrap" : ""}`}>
         {t.direction === "long" ? (
           <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-gain" />
         ) : (
           <ArrowDownRight className="h-3.5 w-3.5 shrink-0 text-loss" />
         )}
         <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-xs font-semibold"><SymbolIcon symbol={t.symbol} size={14} />{t.symbol}</span>
-        {focus ? <span className="min-w-0 flex-1">
-          <TradeRange order={t.entryPrice} stop={t.initialStop} target={t.initialTarget} short={t.direction === "short"} />
+        {focus ? <span className="order-last flex basis-full items-center gap-2">
+          <TradeRange mark={mark} order={t.entryPrice} stop={t.initialStop} target={t.initialTarget} short={t.direction === "short"} />
+          <EntryGap entry={t.entryPrice} mark={mark} />
         </span> : (
         <span className="min-w-0 truncate font-mono text-[12px] text-muted-foreground">
           {maskIfQuote(t.sizeUnit, String(t.size))}

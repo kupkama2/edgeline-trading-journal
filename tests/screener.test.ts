@@ -934,3 +934,159 @@ describe.skipIf(!DB)("a run measured from the shelf", () => {
     expect(packed.anomalies).toEqual(plain.anomalies);
   });
 });
+
+describe("a run's arithmetic made cheaper", () => {
+  // A small generator of the same numbers every time.
+  const rnd = (seed: number) => () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff), seed / 0x7fffffff);
+  const same = (a: unknown, b: unknown) => expect(JSON.stringify(a)).toBe(JSON.stringify(b));
+  const noisy = (n: number, step: number, seed: number, odd = false): ScreenerCandle[] => {
+    const r = rnd(seed);
+    return Array.from({ length: n }, (_, i) => {
+      const c = 50 + r() * 50;
+      const bar = { t: T0 + i * step, o: c * 0.99, h: c * (1 + r() / 10), l: c * (1 - r() / 10), c, v: r() * 1000 };
+      // What a bad answer leaves behind: a close of nothing, a gap, a repeat, a high that is not a number.
+      if (odd && i % 13 === 5) bar.c = 0;
+      if (odd && i % 17 === 3) bar.h = NaN;
+      if (odd && i % 19 === 7) bar.t -= step;
+      if (odd && i % 23 === 11) bar.t += step / 2;
+      return bar;
+    });
+  };
+
+  it("takes the blocks' closes, highs and lows as it did when it copied each block out", async () => {
+    const { blocksOf } = await import("../shared/screener");
+    const before = (candles: ScreenerCandle[], L: number, n: number) => {
+      const c: number[] = [];
+      const h: number[] = [];
+      const l: number[] = [];
+      for (let end = candles.length - 1, k = 0; end - L + 1 >= 0 && k < n; end -= L, k++) {
+        const b = candles.slice(end - L + 1, end + 1);
+        c.unshift(b[b.length - 1].c);
+        h.unshift(Math.max(...b.map((x) => x.h)));
+        l.unshift(Math.min(...b.map((x) => x.l)));
+      }
+      return { c, h, l };
+    };
+    const strange = noisy(40, HOUR, 5, true);
+    strange[7] = { ...strange[7], h: null as unknown as number, l: undefined as unknown as number };
+    strange[9] = { ...strange[9], h: -0, l: 0 };
+    for (const bars of [noisy(720, HOUR, 1), noisy(721, HOUR, 2, true), noisy(3, HOUR, 3), strange, []])
+      for (const L of [1, 4, 7, 12, 24, 30, 800]) for (const n of [0, 1, 20, 80]) same(blocksOf(bars, L, n), before(bars, L, n));
+    expect(Object.is(blocksOf(strange, 1, 40).h[9], before(strange, 1, 40).h[9])).toBe(true);
+  });
+
+  it("rates the universe as it did when it counted every coin against every other", () => {
+    const before = (rows: Parameters<typeof rsRatings>[0], tf: "1D" | "1W" | "1M") => {
+      const have = rows.filter((r) => r.rs[tf] != null);
+      const sorted = have.map((r) => r.rs[tf]!).sort((a, b) => a - b);
+      return have.map((r) => sorted.filter((v) => v <= r.rs[tf]!).length / sorted.length);
+    };
+    const r = rnd(9);
+    const pick = (i: number, strange: boolean) => (i % 11 === 0 ? null : strange && i % 7 === 0 ? [Infinity, -Infinity, NaN][i % 3] : Math.round(r() * 40) / 100 - 0.2);
+    for (const strange of [false, true]) {
+      const rows = Array.from({ length: 150 }, (_, i) => ({ coin: `C${i}`, rs: { "1D": pick(i, strange), "1W": pick(i + 1, strange), "1M": pick(i + 2, strange) } }));
+      const got = rsRatings(rows);
+      // The rating is the blend of the three places; with only one timeframe given it is that place alone.
+      for (const tf of ["1D", "1W", "1M"] as const) {
+        const alone = rsRatings(rows.map((x) => ({ coin: x.coin, rs: { "1D": null, "1W": null, "1M": null, [tf]: x.rs[tf] } })));
+        const places = before(rows, tf);
+        rows.filter((x) => x.rs[tf] != null).forEach((x, i) => expect(alone.get(x.coin), `${tf} ${x.coin}`).toBe(Math.max(1, Math.min(99, Math.round(places[i] * 99)))));
+      }
+      expect(got.size).toBe(rows.filter((x) => x.rs["1D"] != null || x.rs["1W"] != null || x.rs["1M"] != null).length);
+    }
+  });
+
+  it("reads a coin against a yardstick whose closes are held as it does against one whose are not", async () => {
+    const { holdCloses, strengthOf, rsOver } = await import("../shared/screener");
+    const alt = { "1h": noisy(720, HOUR, 21, true), "1d": noisy(640, DAY, 22, true) };
+    const yard = () => ({ "1h": noisy(700, HOUR, 23, true), "1d": noisy(650, DAY, 24, true) });
+    const plain = yard();
+    const held = yard();
+    holdCloses(held["1h"]);
+    holdCloses(held["1d"]);
+    const read = (y: typeof plain) => ({
+      ratio: ratioSeries(alt["1h"], y["1h"]),
+      tf: coinMetrics(alt, y, 0.4),
+      pairs: pairedReturns(alt["1h"], y["1h"]),
+      strength: strengthOf(alt, y),
+      alpha: TIMEFRAMES.map((tf) => alphaOver(alt["1h"], y["1h"], tf === "1h" ? 1 : 24, 0.8)),
+    });
+    same(read(held), read(plain));
+    expect(read(plain).ratio.length).toBeGreaterThan(400);
+    // The one number the readings against ETH and the basket keep is the number the whole timeframe gave.
+    for (const y of [plain, { "1h": noisy(30, HOUR, 25), "1d": [] as ScreenerCandle[] }])
+      for (const tf of TIMEFRAMES) for (const b of ["1h", "1d"] as const) expect(rsOver(ratioSeries(alt[b], y[b]), tf)).toBe(tfMetrics(ratioSeries(alt[b], y[b]), tf).rs);
+  });
+
+  it("makes the basket and the flags in steps, one a coin, with the same answer whoever takes the steps", async () => {
+    const { basketSteps, flagSteps } = await import("../shared/screener");
+    const alts = Array.from({ length: 12 }, (_, i) => ({ candles: noisy(200 - i * 5, HOUR, 40 + i, i % 3 === 0), weight: i === 4 ? 0 : 1 + i }));
+    const steps = basketSteps(alts);
+    let n = 0;
+    let end = steps.next();
+    for (; !end.done; end = steps.next()) n++;
+    same(end.value, basketSeries(alts));
+    // A stop after each coin read, each coin weighed and each timestamp.
+    expect(n).toBeGreaterThanOrEqual(11 + 11 + (end.value as ScreenerCandle[]).length);
+    const row = (coin: string, rs: number): ScreenerRow =>
+      ({ coin, mark: 1, volume24h: 1, fundingHourly: 0, fundingAnnual: rs, openInterest: 1, oiChange: 0.5, leverageDriven: false, tf: Object.fromEntries(TIMEFRAMES.map((tf) => [tf, { rs, accel: "up", breakout: false, rvol: 2, breakoutLevel: null }])), flags: {}, price: {}, signals: {}, positioning: null, error: null, bars: { "1h": 1, "1d": 1 } }) as unknown as ScreenerRow;
+    const rows = [...Array.from({ length: 15 }, (_, i) => row(`C${i}`, i / 100 - 0.05)), ...Array.from({ length: 12 }, (_, i) => row(`xyz:S${i}`, i / 300))];
+    const flags = flagSteps(rows, DEFAULT_SCREENER_SETTINGS);
+    let stops = 0;
+    let done = flags.next();
+    for (; !done.done; done = flags.next()) stops++;
+    same(done.value, flagRows(rows, DEFAULT_SCREENER_SETTINGS));
+    expect(stops).toBeGreaterThanOrEqual(rows.length);
+  });
+});
+
+describe.skipIf(!DB)("a run that gives the rest of the server its turns", () => {
+  it("makes no two coins' rows without a turn between, shows the last run and starts no second one meanwhile, and saves what it saved in one go", async () => {
+    const { runScreener, latestScreenerRun, setScreenerTurnEvery, BarShelf } = await import("../server/screener");
+    const { screenerStore } = await import("../server/storage");
+    const at = Date.now();
+    // Never a turn: the arithmetic in one go, as it was.
+    setScreenerTurnEvery(Infinity);
+    const inOneGo = await runScreener({ force: true, now: () => at });
+    const bodyInOneGo = (await screenerStore.latestRun())!.body;
+
+    // A turn at every step. A coin's bars come off the shelf once for its row (and once for ETH, before the rows).
+    setScreenerTurnEvery(0);
+    const offShelf = vi.spyOn(BarShelf.prototype, "getSeries");
+    const seen: number[] = [];
+    const meanwhile: { same: boolean; latest: Promise<{ id: number } | null> }[] = [];
+    let on = true;
+    const started = runScreener({ force: true, now: () => at });
+    const watch = () => {
+      if (!on) return;
+      const n = offShelf.mock.calls.length;
+      if (seen[seen.length - 1] !== n) {
+        seen.push(n);
+        // Asked in the middle of the arithmetic: the run that is on, and the run before it.
+        if (n > 0) meanwhile.push({ same: runScreener({ force: true }) === started, latest: latestScreenerRun() });
+      }
+      setImmediate(watch);
+    };
+    watch();
+    const inTurns = await started;
+    on = false;
+    const total = offShelf.mock.calls.length;
+    offShelf.mockRestore();
+    setScreenerTurnEvery(8);
+
+    // Every count from none to all was there to be seen: something else ran between any two coins.
+    expect(total).toBeGreaterThanOrEqual(3);
+    expect(seen).toEqual(Array.from({ length: total + 1 }, (_, i) => i));
+    expect(meanwhile.length).toBe(total);
+    expect(meanwhile.every((m) => m.same)).toBe(true);
+    for (const m of meanwhile.slice(0, -1)) expect((await m.latest)?.id).toBe(inOneGo.id);
+
+    // And the turns changed nothing: the same rows, and the same text saved, to the letter.
+    expect(JSON.stringify(inTurns.rows)).toBe(JSON.stringify(inOneGo.rows));
+    expect(inTurns.breadth).toBe(inOneGo.breadth);
+    const saved = (await screenerStore.latestRun())!;
+    expect(saved.id).toBe(inTurns.id);
+    expect(saved.body).toBe(bodyInOneGo);
+    expect(saved.body).toBe(JSON.stringify({ barsTo: inTurns.barsTo, fullReads: inTurns.fullReads, breadth: inTurns.breadth, btc: inTurns.btc, flowStatus: inTurns.flowStatus, liqStatus: inTurns.liqStatus, spotStatus: inTurns.spotStatus, anomalies: inTurns.anomalies, rows: inTurns.rows }));
+  });
+});

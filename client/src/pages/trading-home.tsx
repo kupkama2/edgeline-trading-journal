@@ -6,11 +6,12 @@ import { Link } from "wouter";
 import { ArrowUpRight, BookOpen, ChartCandlestick, Plus } from "lucide-react";
 import { HEALTH_LABELS, journalHealth } from "@shared/health";
 import { useAccountSettings, useAllTrades, useMarks, useTrades } from "@/lib/data";
-import { useTerminalStatus, useTerminalTrades, type Book } from "@/lib/terminal";
+import { useOrderMids } from "@/lib/order-mids";
+import { tickerUrl, type Ticker, useTerminalStatus, useTerminalTrades, type Book } from "@/lib/terminal";
 import { usePublicMode } from "@/lib/public-mode";
 import { statTrades } from "@/lib/stat-trades";
 import { aggregate, fmtMoney, fmtR } from "@shared/metrics";
-import { TradeRange } from "@/components/trade-range";
+import { EntryGap, TradeRange } from "@/components/trade-range";
 import { distance } from "@/lib/price-range";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { standingOf } from "@shared/marks";
@@ -22,7 +23,7 @@ import { PROPR_DESK, PROPR_LIVE } from "@/components/propr-act";
 import type { LiveData } from "@/components/call-sheet/propr";
 
 const TradeTerminalChart = lazy(() => import("@/components/coach-chart").then((m) => ({ default: m.TradeTerminalChart })));
-type Row = { short?: boolean; entry?: number | null; r?: number | null; stop?: number | null; target?: number | null; key: string; market: string; side: string; source: string; price: number | null; size: number | null; href: string; pnl?: number | null; mark?: number; kind?: string };
+type Row = { pending?: boolean; ticker?: string; coin?: string; short?: boolean; entry?: number | null; r?: number | null; stop?: number | null; target?: number | null; key: string; market: string; side: string; source: string; price: number | null; size: number | null; href: string; pnl?: number | null; mark?: number; kind?: string };
 const number = (v: number | null | undefined) => v == null || !Number.isFinite(v) ? "—" : v.toLocaleString("en-US", { maximumSignificantDigits: 8 });
 const tone = (v?: number | null) => !v ? "" : v > 0 ? "text-gain" : "text-loss";
 const marketLink = (symbol: string, account: string, side: string) =>
@@ -75,10 +76,10 @@ function BookRows({ rows, orders, loading, partial }: { rows: Row[]; orders?: bo
                       </span>
                     </span>
                     <span className="min-w-0 max-sm:order-last max-sm:col-span-full">
-                      <TradeRange entry={orders ? r.entry : r.price} mark={r.mark} stop={r.stop} target={r.target}
+                      <TradeRange entry={orders ? r.pending ? null : r.entry : r.price} mark={r.mark} stop={r.stop} target={r.target}
                         order={orders ? r.price : null} short={r.short ?? r.side === "short"} />
                     </span>
-                    {orders ? <><span>{distance(r.price, r.mark) ?? "—"}</span><span className="text-xs capitalize">{r.kind}</span></> : (
+                    {orders ? <><span>{r.pending ? <EntryGap entry={r.price} mark={r.mark} /> : distance(r.price, r.mark) ?? "—"}</span><span className="text-xs capitalize">{r.kind}</span></> : (
                       <>
                         <b className={tone(r.pnl)}>{r.pnl == null ? "—" : fmtMoney(r.pnl)}</b>
                         <span className={`justify-self-end rounded-md px-2 py-1 font-semibold ${tone(r.r)} ${!r.r ? "" : r.r > 0 ? "bg-gain/10" : "bg-loss/10"}`}>{r.r == null ? "—" : fmtR(r.r)}</span>
@@ -88,7 +89,7 @@ function BookRows({ rows, orders, loading, partial }: { rows: Row[]; orders?: bo
                   {active && (
                     <div className="space-y-2 bg-background/50 px-2 pb-3 sm:px-4">
                       <Suspense fallback={<div className="h-96 animate-pulse bg-secondary"/>}>
-                        <TradeTerminalChart symbol={r.market} binancePair={r.href.startsWith("/terminal/")} height={390} testId="home-chart"
+                        <TradeTerminalChart personal symbol={r.market} binancePair={r.href.startsWith("/terminal/")} height={390} testId="home-chart"
                           levels={[
                             ...(r.price == null ? [] : [{price:r.price, title:orders ? r.kind ?? "Order" : "Entry", color:"#94a3b8", keep:true}]),
                             ...(r.entry == null || r.entry === r.price ? [] : [{price:r.entry,title:"Entry",color:"#94a3b8",keep:true}]),
@@ -129,7 +130,7 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
   const desk = useQuery<Desk>({ queryKey: PROPR_DESK, enabled: !!live && !isPublic, refetchInterval: 30000 });
   const journal = useTrades();
   const all = useAllTrades();
-  const marks = useMarks(!isPublic && !!all.data?.some((t) => t.status === "open" && !t.contract?.trim()));
+  const marks = useMarks(!isPublic && !!all.data?.some((t) => (t.status === "open" || t.status === "pending") && !t.contract?.trim()));
   const tracked = useTerminalTrades(terminal && !isPublic);
   const linked = (tracked.data ?? []).filter((t) => t.status === "open").map((t) => ({t, ref:parseTerminalRef(t.terminal)}));
   const [filter, setFilter] = useState<"All" | "Personal" | "Propr">("All");
@@ -174,7 +175,9 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
         return ref?.venue === "binance" && ref.account === a.name && ref.symbol === o.symbol && ref.entryOrderId === o.orderId;
       });
       const armed = pending && parseTerminalRef(pending.terminal)?.armOnFill;
-      orders.push({ entry:pending?.entryPrice ?? pos?.price, mark:pos?.mark, stop:pending ? Number(armed?.stop.stopPrice) || pending.initialStop : pos?.stop, target:pending ? Number(armed?.targets[0]?.stopPrice) || pending.initialTarget : pos?.target,
+      orders.push({ pending: !!pending || (!pos && !o.reduceOnly && !o.closePosition),
+        ticker: !pos && !o.reduceOnly && !o.closePosition ? tickerUrl(a.name, o.symbol) : undefined,
+        entry:pending?.entryPrice ?? pos?.price, mark:pos?.mark, stop:pending ? Number(armed?.stop.stopPrice) || pending.initialStop : pos?.stop, target:pending ? Number(armed?.targets[0]?.stopPrice) || pending.initialTarget : pos?.target,
         key:JSON.stringify([a.name,o.symbol,o.orderId]), market:o.symbol, source, href:marketLink(o.symbol, a.name, o.positionSide),
         short:pos ? pos.side === "short" : o.positionSide === "SHORT" || (o.positionSide === "BOTH" && o.side === "SELL"),
         side:o.side.toLowerCase(), kind:o.type.toLowerCase().replaceAll("_"," "), price:o.stopPrice || o.price, size:o.closePosition ? null : o.origQty - o.executedQty });
@@ -188,7 +191,7 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
     if (ref?.venue === "binance" && ready.has(ref.account)) continue;
     const mark = marks.data?.[t.id];
     const value = t.status === "open" && mark ? standingOf(t,mark.price) : null;
-    (t.status === "open" ? positions : orders).push({ entry:t.entryPrice, r:value?.currentR, pnl:value?.pnl, mark:mark?.price, stop:currentStop(t), target:t.initialTarget, key:"journal-" + t.id, market:t.symbol, side:t.direction, source:t.account ? t.account + " · Journal" : "Journal",
+    (t.status === "open" ? positions : orders).push({ pending:t.status === "pending", entry:t.entryPrice, r:value?.currentR, pnl:value?.pnl, mark:t.status === "pending" && (mark?.stale || marks.isError) ? undefined : mark?.price, stop:currentStop(t), target:t.initialTarget, key:"journal-" + t.id, market:t.symbol, side:t.direction, source:t.account ? t.account + " · Journal" : "Journal",
       price:t.status === "open" && t.fills?.length ? positionLedger(t).avgEntry : t.entryPrice, size:t.size, href:"/trade/" + t.id, kind:"Entry" });
   }
   const personalOpen = positions.length;
@@ -207,7 +210,7 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
       const pos = desk.data.positions.find((p) => p.coin === o.coin && p.side === o.side);
       const pending = o.kind === "entry";
       orders.push({ key:"o-"+o.id, href, market:o.coin, side:o.side, source:sourceOf(o.trade), price:o.price, size:o.qty, kind:o.kind,
-        entry:pending ? o.price : pos?.entry, mark:pos?.mark,
+        pending, coin:pending && !pos ? o.coin : undefined, entry:pending ? o.price : pos?.entry, mark:pos?.mark,
         stop:pending ? t?.mine?.stop ?? t?.stop : pos?.stop, target:pending ? t?.noTarget ? null : t?.mine?.target ?? t?.ticket.target : pos?.target });
     }
   } else if (live) {
@@ -215,7 +218,20 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
       if (t.state === "done") continue;
       const p = live.positions.find((x) => x.id === t.positionId);
       (t.state === "open" ? positions : orders).push({ key:"p-"+t.id, href, market:t.instrument, side:t.ticket.side, source:sourceOf(t.id),
-        entry:t.fill ?? t.ticket.entry, r:p && t.ticket.risk > 0 ? p.pnl / t.ticket.risk : null, stop:t.mine?.stop ?? t.stop, target:t.noTarget ? null : t.mine?.target ?? t.ticket.target, price:t.fill ?? t.ticket.entry, size:p?.qty ?? t.ticket.size, pnl:p?.pnl, mark:p?.mark, kind:"Entry" });
+        pending:t.state === "resting", coin:t.state === "resting" ? t.ticket.coin : undefined, entry:t.fill ?? t.ticket.entry, r:p && t.ticket.risk > 0 ? p.pnl / t.ticket.risk : null, stop:t.mine?.stop ?? t.stop, target:t.noTarget ? null : t.mine?.target ?? t.ticket.target, price:t.fill ?? t.ticket.entry, size:p?.qty ?? t.ticket.size, pnl:p?.pnl, mark:p?.mark, kind:"Entry" });
+    }
+  }
+  const mids = useOrderMids(isPublic ? [] : orders.flatMap(r => r.coin ? [r.coin] : []));
+  const tickers = isPublic ? [] : [...new Set(orders.flatMap(r => r.ticker ? [r.ticker] : []))];
+  const quotes = useQueries({ queries: tickers.map(url => ({
+    queryKey: [url], refetchInterval: 15_000, retry: false,
+    select: (data: Ticker) => data.mark ?? data.last,
+  })) });
+  for (const row of orders) {
+    if (row.coin) row.mark = mids[row.coin];
+    if (row.ticker) {
+      const q = quotes[tickers.indexOf(row.ticker)];
+      if (q?.isSuccess && q.data != null && q.data > 0) row.mark = q.data;
     }
   }
   const visible = (rows: Row[], n: number) => filter === "Personal" ? rows.slice(0,n) : filter === "Propr" ? rows.slice(n) : rows;
