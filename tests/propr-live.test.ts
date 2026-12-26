@@ -3381,6 +3381,43 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(d.decisions.find((x) => x.id === "old")).toMatchObject({ ticket: null, why: "no usable entry and stop" });
     expect(d.decisions).toHaveLength(4);
   });
+  it("sends a waiting limit whose target price was already past when he said it, and not one that ran without us", async () => {
+    await begin();
+    const said = now() - 5 * 3600_000;
+    const at = (h: number) => Math.floor((said + h * 3600_000) / 900_000) * 900_000;
+    Object.assign(mids, { BTC: "109", ETH: "109", SOL: "109" });
+    bars.BTC = [{ t: at(0), c: 108 }, { t: at(4), c: 109 }];
+    bars.ETH = [{ t: at(0), c: 103 }, { t: at(4), c: 109 }];
+    delete bars.SOL;
+    for (const instrument of ["BTC", "ETH", "SOL"]) await put(fresh({ id: instrument, instrument, entry: 100, stop: 98, target: 106, postedAt: iso(said) }));
+    await tick();
+    await tick();
+    const d = await doc();
+    expect(d.trades.map((t) => t.id)).toEqual(["BTC"]);
+    expect(fake.entries.at(-1)).toMatchObject({ base: "BTC", type: "limit", price: "100", status: "open" });
+    expect(d.decisions.find((x) => x.id === "ETH")).toMatchObject({ ticket: null, why: "price got to the target first" });
+    // Its candles could not be read: it waits.
+    expect(d.waiting?.find((w) => w.id === "SOL")?.cond).toBe("no live price");
+  });
+  it("does not join a trade the coach is in once price has been to its stop or target since", async () => {
+    await begin();
+    const said = now() - 30 * 3600_000;
+    const at = (h: number) => Math.floor((said + h * 3600_000) / 900_000) * 900_000;
+    // The candle he spoke in had been lower before he did.
+    bars.ABC = [{ t: at(0), c: 90 }, { t: at(9), c: 101 }];
+    bars.BTC = [{ t: at(0), c: 101 }, { t: at(9), c: 94 }, { t: at(20), c: 101 }];
+    // At the stop before he got in, not after.
+    bars.SOL = [{ t: at(9), c: 94 }, { t: at(20), c: 101 }];
+    await put(fresh({ id: "SOL", instrument: "SOL", status: "open", entry: 100, stop: 95, target: 115, postedAt: iso(said), openedAt: iso(said + 10 * 3600_000) }));
+    bars.ETH = [{ t: at(0), c: 101 }, { t: at(9), c: 116 }, { t: at(20), c: 101 }];
+    for (const instrument of ["ABC", "BTC", "ETH"]) await put(fresh({ id: instrument, instrument, status: "open", entry: 100, stop: 95, target: 115, postedAt: iso(said) }));
+    await tick();
+    await tick();
+    const d = await doc();
+    expect(d.trades.map((t) => t.id).sort()).toEqual(["ABC", "SOL"]);
+    expect(d.decisions.find((x) => x.id === "BTC")).toMatchObject({ ticket: null, why: "price has been to the stop" });
+    expect(d.decisions.find((x) => x.id === "ETH")).toMatchObject({ ticket: null, why: "price has been to the target" });
+  });
   it("holds a call back until the owner lets it go, and takes back an order resting for it", async () => {
     await begin();
     // Saved with a hold, and a new call of the coach who ladders his bids: neither goes out, waiting or with the coach in.

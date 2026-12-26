@@ -21,7 +21,7 @@ import { ownOf, postedAtSec } from "@shared/call-sheet-trades";
 import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
-import { BAND_BARS, CLOSE_FROM, CLOSE_MS, NO_PLAN, clearCall, closesTf, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, ladderZone, movedClose, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprBook, type ProprMarket } from "@shared/propr";
+import { BAND_BARS, CLOSE_FROM, CLOSE_MS, NO_PLAN, RAN, clearCall, closesTf, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, ladderZone, movedClose, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprBook, type ProprMarket } from "@shared/propr";
 import { LIVE_LIMITS, ROOM_TRIES, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, noRoom, num, orderSide, outOrder, partRisk, partsAgain, results, stopOrder, targetOrder, wantedStop, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder, zoneWorked } from "@shared/propr-live";
 import { deskNonce, handCall, isHand } from "@shared/propr-desk";
 import { callConfidence, pilotPlan, wasFilled, type PilotDoc } from "@shared/pilot";
@@ -606,6 +606,20 @@ const closedSince = (coin: string, tf: CloseTf, n: number, since: number): numbe
   return k;
 };
 
+/**
+ * A market's 15-minute candles from the one `since` (ms) falls in, or null when they cannot be read. Read for a call
+ * that is about to be sent or put aside, so once each.
+ */
+async function barsSince(coin: string, since: number, now: number): Promise<{ t: number; h: number; l: number; c: number }[] | null> {
+  try {
+    const { coin: name } = await hlMarket(coin);
+    return (await readHlCandles(name, "15m", Math.floor(since / CLOSE_MS["15m"]) * CLOSE_MS["15m"], now)).candles;
+  } catch (err) {
+    console.error(`[propr-live] ${coin} candles: ${said(err)}`);
+    return null;
+  }
+}
+
 /** Orders in the whole list from which a trade does not have it read again (ten pages). */
 const LONG_LIST = 1000;
 /**
@@ -897,6 +911,8 @@ async function pass(now: number): Promise<void> {
     // A call saved before its stop was known, and it has one now: judged as any other. One the coach is in only for a
     // day after he said it: price may have been through that stop since, and nothing here would know.
     if (c && d.why === NO_PLAN && pilotPlan(c) && (c.status === "planned" || now - (saidSec(c) ?? 0) * 1000 < 24 * 3600_000)) return false;
+    // Put aside for its target before it was asked where price was when he said it.
+    if (c?.status === "planned" && d.why === "price is past the target") return false;
     const at = c?.status === "planned" ? Date.parse(String(ownOf(c).editedAt ?? "")) : NaN;
     return !(at > Date.parse(d.at));
   });
@@ -1183,7 +1199,27 @@ async function pass(now: number): Promise<void> {
         // As read for this pass: what is sent in it is in the record.
         seenNow ??= await listed.all();
         const book = bookOf(doc, positions, seenNow, fills, now);
+        const level = his.id.startsWith("lv:");
         let { ticket, why } = over ? { ticket: null, why: "over before it was seen" as string | null } : proprJudge(c, market, doc.size, book, now, doc.scale?.[his.id] ?? 1, brokeFor(doc, his));
+        // At its target while it waits: the move ran without us, or he said it with price up there and waits for it to come back.
+        if (why === RAN && market && !level) {
+          const then = (await barsSince(market.coin, posted * 1000, now))?.[0];
+          const target = pilotPlan(c)?.target;
+          if (!then) why = "no live price";
+          else if (target != null && (c.side === "long" ? then.c >= target : then.c <= target)) ({ ticket, why } = proprJudge(c, market, doc.size, book, now, doc.scale?.[his.id] ?? 1, brokeFor(doc, his), true));
+        }
+        // He is in, and it is seen only now: over if price has been to its stop or its target since, whatever the call
+        // still says. Not one who is out on a candle's close: a touch of his stop is not that.
+        if (ticket && market && c.status === "open" && !level && !closeStop(c)) {
+          // From when he got in, where that was after he gave the plan.
+          const since = Math.max(posted * 1000, Date.parse(String(his.openedAt ?? "")) || 0);
+          const [bars, plan] = [await barsSince(market.coin, since, now), pilotPlan(c)!];
+          const long = plan.side === "long";
+          const after = (bars ?? []).filter((b) => b.t > since);
+          if (!bars) [ticket, why] = [null, "no live price"];
+          else if (after.some((b) => (long ? b.l <= plan.stop : b.h >= plan.stop))) [ticket, why] = [null, "price has been to the stop"];
+          else if (plan.target != null && after.some((b) => (long ? b.h >= plan.target! : b.l <= plan.target!))) [ticket, why] = [null, "price has been to the target"];
+        }
         // The coach who is out on a candle's close: on, its stop on the book is the wider one, so what it may lose
         // is counted to there from the start.
         const wide = ticket && market && !market.other ? wideStop(c, ticket, gap, market.szDecimals) : null;
@@ -1194,7 +1230,6 @@ async function pass(now: number): Promise<void> {
         // A level is a limit only: one that price went through is put aside, as it always was.
         // Kept in the coach's own prices: the gap to another market moves.
         const plan0 = pilotPlan(his);
-        const level = his.id.startsWith("lv:");
         if (why === "waits for a breakout" && !level && !triggerOf(c) && plan0 && !brokeFor(doc, his)) (doc.broke ??= {})[his.id] = { side: plan0.side, entry: plan0.entry };
         // Tried enough: the market does not let it in near the price.
         if (ticket?.market && c.status === "planned" && (doc.unfilled?.[his.id] ?? 0) >= BREAK_TRIES) [ticket, why] = [null, "the breakout did not fill"];

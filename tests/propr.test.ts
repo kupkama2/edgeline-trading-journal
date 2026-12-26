@@ -27,7 +27,11 @@ describe("propr: which calls it takes", () => {
     expect(judge(trade({ inferred: ["setup", "side"] })).why).toBe("not a call he made");
     expect(judge(trade({ status: "open" }), { ...market, mid: 102 }).why).toBe("price has left the entry");
     expect(judge(trade(), { ...market, mid: 94 }).why).toBe("price is past the stop");
-    expect(judge(trade(), { ...market, mid: 116 }).why).toBe("price is past the target");
+    expect(judge(trade(), { ...market, mid: 116 }).why).toBe("price got to the target first");
+    expect(judge(trade({ status: "open" }), { ...market, mid: 116 }).why).toBe("price is past the target");
+    // Said with price up there already: the limit waits for it to come back.
+    expect(proprJudge(trade(), { ...market, mid: 116 }, 5000, empty(), NOW, 1, false, true).ticket).toEqual(judge().ticket);
+    expect(proprJudge(trade({ status: "open" }), { ...market, mid: 116 }, 5000, empty(), NOW, 1, false, true).ticket).toBeNull();
     expect(judge(trade(), null).why).toBe("not a market it trades");
     expect(judge(trade({ instrument: "XAU" })).why).toBe("not a market it trades");
     expect(judge(trade(), { ...market, mid: undefined as unknown as number }).why).toBe("no live price");
@@ -41,6 +45,11 @@ describe("propr: which calls it takes", () => {
     expect(judge(old()).ticket!.risk).toBeCloseTo(judge().ticket!.risk, 0);
     expect(judge(trade({ status: "open", postedAt: undefined, date: "2026-02-28" })).ticket?.market).toBe(true);
     expect(judge(old(), { ...market, mid: 97 }).why).toBe("price is too near the stop");
+    // A scalp only for a day, whether he says so or its stop does.
+    expect(judge(old({ tf: "5m" })).why).toBe("seen too late");
+    expect(judge(old({ stop: 99.2 }), { ...market, mid: 100 }).why).toBe("seen too late");
+    expect(judge(old({ tf: "5m", postedAt: ago(23 * 60) })).ticket).not.toBeNull();
+    expect(judge(old({ tf: "5m", status: "planned" })).ticket).not.toBeNull();
     expect(judge().ticket?.market).toBeUndefined();
     expect(judge(old(), { ...market, mid: 102 }).why).toBe("price has left the entry");
     expect(judge(old({ stopInitial: 95, stop: 100 })).why).toBe("he has changed it since");

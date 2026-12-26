@@ -406,6 +406,10 @@ export const proprLater = (why: string | null): boolean => !!why && /^(no live p
 const no = (why: string) => ({ ticket: null, why });
 /** The reason of a call that says too little to be traded: it lapses once the call says enough. */
 export const NO_PLAN = "no usable entry and stop";
+/** The reason of a waiting call with price at its target: the move may be over, unless price was there when he said it. */
+export const RAN = "price got to the target first";
+/** How long a scalp the coach is in can still be joined. */
+const SCALP_MS = 24 * 3600_000;
 
 /**
  * Whether a waiting call is entered as price goes through its entry, not on a pullback to it, as the paper pilot
@@ -421,9 +425,10 @@ export function breaksIn(t: CoachTrade, plan: { side: "long" | "short"; entry: n
 
 /**
  * A coach's trade against the rules above: the ticket it would be, or the first reason it is not one. `broke`: the
- * call was seen waiting for price to break its entry.
+ * call was seen waiting for price to break its entry. `beyond`: price was past its target already when he said it, so
+ * that he waits for it to come back.
  */
-export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, book: ProprBook, nowMs: number, scale = 1, broke = false): { ticket: ProprTicket | null; why: string | null } {
+export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, book: ProprBook, nowMs: number, scale = 1, broke = false, beyond = false): { ticket: ProprTicket | null; why: string | null } {
   const plan = pilotPlan(t);
   if (!plan) return no(NO_PLAN);
   if (!m || (HL_TRADFI[t.instrument] && !m.other)) return no("not a market it trades");
@@ -436,11 +441,13 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   if (age > PROPR_LIMITS.staleWaitMs || (waiting && expired(t, nowMs))) return no("seen too late");
   if (!waiting && age > PROPR_LIMITS.staleOpenMs && touched(t, nowMs)) return no("he has changed it since");
 
+  if (!waiting && age > SCALP_MS && lowTf(t, plan.entry, plan.stop)) return no("seen too late");
+
   const long = plan.side === "long";
   const dir = long ? 1 : -1;
   const per = Math.abs(plan.entry - plan.stop);
   if (dir * (m.mid - plan.stop) <= 0) return no("price is past the stop");
-  if (plan.target != null && dir * (m.mid - plan.target) >= 0) return no("price is past the target");
+  if (plan.target != null && dir * (m.mid - plan.target) >= 0 && !(waiting && beyond)) return no(waiting ? RAN : "price is past the target");
   const zone = m.other ? null : ladderZone(t);
   // His own entry outside the zone is one price of his: a plain order there, as any call he corrected.
   const his = ownOf(t).at?.entry && typeof ownOf(t).entry === "number" ? ownOf(t).entry! : null;
