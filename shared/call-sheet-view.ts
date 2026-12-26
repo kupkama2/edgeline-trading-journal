@@ -274,122 +274,35 @@ const r4 = (x: number) => Math.round(x * 1e4) / 1e4;
 const r3 = (x: number) => Math.round(x * 1e3) / 1e3;
 
 /**
- * Scores already worked out. The same level on the same document is not scored twice (`had`), and an outcome
- * that can no longer change is kept for the instrument, across the documents that follow one another (`Kept`):
- * the price moving in the last bar, or a new bar, re-scores only the levels still open.
- *
- * An outcome is kept with the number of leading bars it rests on: the bars up to the first one that ends at or
- * past the level's window (or its six hours of reaction). Later bars start past that, so the scoring never reads
- * their prices, and any document with the same leading bars gives the same outcome. That needs bars a full bar
- * apart and in order (`regular`); a document that is not is scored on its own, as before. The leading bars a
- * document shares with the kept ones are counted bar by bar, never assumed: bars rewritten or dropped off the
- * front share fewer, and what rested on the others is scored again.
- */
-const COLS = ["t", "o", "h", "l", "c"] as const;
-interface Kept {
-  tf: number;
-  /** The bars the kept outcomes were read from: a copy, so nothing done to a document later reaches them. */
-  bars: Record<(typeof COLS)[number], unknown[]>;
-  /** Goes up whenever `bars` change. */
-  gen: number;
-  /** No kept outcome rests on more bars than this. */
-  top: number;
-  map: Map<string, { o: LevelOutcome; bars: number }>;
-}
-interface Seen {
-  had: Map<string, LevelOutcome | null>;
-  /** Bars in order of time. */
-  ordered: boolean;
-  /** Null when the bars are not regular. */
-  kept: Kept | null;
-  /** How many leading bars this document shares with the kept ones, as of `gen`. */
-  same: number;
-  gen: number;
-}
-const kept = new Map<string, Kept>();
-const scored = new WeakMap<CandleDoc, Seen>();
-/** How many leading bars of a document are the kept ones, bar for bar. */
-function sameBars(k: Kept, cd: CandleDoc): number {
-  if (k.tf !== cd.tf) return 0;
-  const n = Math.min(k.bars.t.length, cd.t.length);
-  let i = 0;
-  while (i < n && COLS.every((c) => k.bars[c][i] === (cd[c] as unknown[])[i])) i++;
-  return i;
-}
-/** A document met for the first time: its bars checked, and the kept ones brought to it. */
-function meet(cd: CandleDoc, inst: string): Seen {
-  const n = cd.t.length;
-  let ordered = true;
-  // Whole seconds, so the sums below are exact.
-  let regular = Number.isSafeInteger(cd.tf) && cd.tf > 0 && Number.isSafeInteger(cd.t[0]);
-  for (let i = 1; i < n; i++) {
-    if (!(cd.t[i] >= cd.t[i - 1])) ordered = false;
-    if (!Number.isSafeInteger(cd.t[i]) || !(cd.t[i] >= cd.t[i - 1] + cd.tf)) regular = false;
-  }
-  const seen: Seen = { had: new Map(), ordered, kept: null, same: n, gen: 0 };
-  if (!regular) return seen;
-  let k = kept.get(inst);
-  if (!k) kept.set(inst, (k = { tf: cd.tf, bars: { t: [], o: [], h: [], l: [], c: [] }, gen: 0, top: 0, map: new Map() }));
-  const same = sameBars(k, cd);
-  if (same < k.top) {
-    k.map.forEach((e, key) => {
-      if (e.bars > same) k.map.delete(key);
-    });
-    k.top = same;
-  }
-  k.tf = cd.tf;
-  for (const c of COLS) {
-    k.bars[c].length = same;
-    for (let i = same; i < n; i++) k.bars[c].push((cd[c] as unknown[])[i]);
-  }
-  seen.kept = k;
-  seen.gen = ++k.gen;
-  return seen;
-}
-/** How many leading bars an outcome rests on, or 0 while later bars could still change it. */
-function restsOn(out: LevelOutcome, lv: CallLevel, at: number, cd: CandleDoc): number {
-  const end = at + (lv.horizon === "swing" ? SWING_W : DAY_W);
-  const until = out.touchedAt == null ? end : Math.min(out.touchedAt + REACT_W, end);
-  const { t, tf } = cd;
-  let a = 0;
-  let b = t.length;
-  while (a < b) {
-    const m = (a + b) >> 1;
-    if (t[m] + tf >= until) b = m;
-    else a = m + 1;
-  }
-  return a < t.length ? a + 1 : 0;
-}
-/**
  * What price did at a level after it was given (`at`, seconds): reached or
  * not within its window (a day, ten for a swing level), and in the six
  * hours after the touch, whether it ran a threshold through (broke) or came
  * a threshold back (held) first.
  */
+/** Scores already worked out, by the candles they were read from: the same level on the same bars is not scored twice. */
+const scored = new WeakMap<CandleDoc, Map<string, LevelOutcome | null>>();
+/** Whether a document's bars are in order of time, looked at once for each. */
+const ordered = new WeakMap<CandleDoc, boolean>();
+function inOrder(cd: CandleDoc): boolean {
+  let ok = ordered.get(cd);
+  if (ok === undefined) {
+    ok = true;
+    for (let i = 1; i < cd.t.length && ok; i++) ok = cd.t[i] >= cd.t[i - 1];
+    ordered.set(cd, ok);
+  }
+  return ok;
+}
 export function scoreLevel(lv: CallLevel, at: number | null, cd: CandleDoc | null | undefined, inst: string): LevelOutcome | null {
   if (typeof lv.price !== "number" || lv.score === false || !cd || cd.line || !cd.t?.length || !cd.o || !cd.h || !cd.l || !at) return null;
-  let seen = scored.get(cd);
-  if (!seen) scored.set(cd, (seen = meet(cd, inst)));
+  let had = scored.get(cd);
+  if (!had) scored.set(cd, (had = new Map()));
   const key = `${lv.price}|${lv.priceHigh ?? ""}|${lv.horizon ?? ""}|${at}|${inst}`;
-  if (seen.had.has(key)) return seen.had.get(key) as LevelOutcome | null;
-  const k = seen.kept;
-  if (k) {
-    if (seen.gen !== k.gen) {
-      seen.same = sameBars(k, cd);
-      seen.gen = k.gen;
-    }
-    const e = k.map.get(key);
-    if (e && e.bars <= seen.same) return e.o;
-  }
-  const out = scoreFresh(lv, at, cd, inst, seen.ordered);
-  const bars = k && out ? restsOn(out, lv, at, cd) : 0;
-  if (k && out && bars && bars <= seen.same) {
-    k.map.set(key, { o: out, bars });
-    if (bars > k.top) k.top = bars;
-  } else seen.had.set(key, out);
+  if (had.has(key)) return had.get(key) as LevelOutcome | null;
+  const out = scoreFresh(lv, at, cd, inst);
+  had.set(key, out);
   return out;
 }
-function scoreFresh(lv: CallLevel, at: number, cd: CandleDoc, inst: string, ordered: boolean): LevelOutcome | null {
+function scoreFresh(lv: CallLevel, at: number, cd: CandleDoc, inst: string): LevelOutcome | null {
   if (typeof lv.price !== "number" || !cd.t?.length) return null;
   const lo = lv.price;
   const hi = lv.priceHigh || lo;
@@ -431,7 +344,7 @@ function scoreFresh(lv: CallLevel, at: number, cd: CandleDoc, inst: string, orde
   }
   if (touch < 0) {
     // Bars in order of time have none of the window left past its end; bars out of order are read to the last, as they always were.
-    if (!ordered)
+    if (!inOrder(cd))
       for (i++; i < n; i++)
         if (t[i] < end) {
           seen = true;

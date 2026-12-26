@@ -1,8 +1,8 @@
 /**
- * The level scoring was rewritten for speed (no list of bar numbers for each level; settled outcomes kept across
- * the documents that follow one another). It must say exactly what it said before: these scores are what the page
- * tells the reader about a coach's levels. The scoring as it was is kept here, word for word, and the two are
- * compared on generated levels and candles, through the changes a page's candles go through.
+ * The level scoring was rewritten for speed: it walks a level's window once, without a list of bar numbers for
+ * each level. It must say exactly what it said before: these scores are what the page tells the reader about a
+ * coach's levels. The scoring as it was is kept here, word for word, and the two are compared on generated
+ * levels and candles, through the changes a page's candles go through.
  */
 import { describe, expect, it } from "vitest";
 import type { CandleDoc } from "../shared/call-sheet";
@@ -268,22 +268,17 @@ describe("the level scoring says what it said before", () => {
   it("through the changes a page's candles go through, one after another under the same names", () => {
     const R = rng(23);
     let n = 0;
-    let kept = 0;
     for (let s = 0; s < 250; s++) {
       let cd = series(R, R.pick([1, 30, 97, 150, 300]), R.pick([900, 900, 900, 300, 3600]), R.pick(["regular", "regular", "regular", "gaps", "ragged"]));
       const levels = Array.from({ length: 30 }, () => levelFor(R, cd));
       const docs: CandleDoc[] = [cd];
-      const last = new Map<Lv, LevelOutcome | null>();
       for (let k = 0; k < 14; k++) {
         // Mostly the newest document; now and then one from before, as a page still drawing its last reading.
         const use = R() < 0.2 ? R.pick(docs) : cd;
         const frozen = JSON.stringify(use);
         for (const L of R() < 0.5 ? levels : levels.slice().reverse()) {
           if (R() < 0.15) continue;
-          const got = scoreLevel(L.lv, L.at, use, L.inst);
-          expect(got).toStrictEqual(oldScore(L.lv, L.at, use, L.inst));
-          if (got && got === last.get(L)) kept++;
-          last.set(L, got);
+          expect(scoreLevel(L.lv, L.at, use, L.inst)).toStrictEqual(oldScore(L.lv, L.at, use, L.inst));
           n++;
         }
         // Scoring never writes to the candles.
@@ -296,12 +291,10 @@ describe("the level scoring says what it said before", () => {
       }
     }
     expect(n).toBeGreaterThan(80_000);
-    // The memory is in use: thousands of outcomes were answered from an earlier document's.
-    expect(kept).toBeGreaterThan(5000);
   });
 });
 
-describe("what is kept of a level's outcome from one reading of the candles to the next", () => {
+describe("each reading of the candles is scored from its own bars", () => {
   const AT = T0 + 40 * 900;
   /** Two days of quarter-hours at 4,950, with a visit to 5,000 two hours after the level was given. */
   const base = (): CandleDoc => {
@@ -316,7 +309,7 @@ describe("what is kept of a level's outcome from one reading of the candles to t
   const open: CallLevel = { price: 4000, horizon: "swing" };
   const iso = new Date(AT * 1000).toISOString();
 
-  it("a tick that moves only the forming bar re-scores nothing settled, and still moves what is open", () => {
+  it("a tick that moves only the forming bar leaves what is settled as it was, and moves what is open", () => {
     const cd = base();
     const a = scoreLevel(touched, AT, cd, "ES");
     const b = scoreLevel(never, AT, cd, "ES");
@@ -326,15 +319,15 @@ describe("what is kept of a level's outcome from one reading of the candles to t
     expect(w).toMatchObject({ status: "waiting", closest: 949 });
     const tick = withLivePrice(cd, 4900, cd.t[199] + 60);
     expect(tick).not.toBe(cd);
-    expect(scoreLevel(touched, AT, tick, "ES")).toBe(a);
-    expect(scoreLevel(never, AT, tick, "ES")).toBe(b);
+    expect(scoreLevel(touched, AT, tick, "ES")).toStrictEqual(a);
+    expect(scoreLevel(never, AT, tick, "ES")).toStrictEqual(b);
     expect(scoreLevel(open, AT, tick, "ES")).toStrictEqual({ ...w, closest: 900 });
     const bar = withLivePrice(tick, 4890, cd.t[199] + 900 + 60, tick);
     expect(bar.t.length).toBe(201);
-    expect(scoreLevel(touched, AT, bar, "ES")).toBe(a);
+    expect(scoreLevel(touched, AT, bar, "ES")).toStrictEqual(a);
     expect(scoreLevel(open, AT, bar, "ES")).toStrictEqual(oldScore(open, AT, bar, "ES"));
     // Through the page's own reading, with the time as it is written on the call.
-    expect(levelOutcome(touched, "ES", iso, { ES: bar })).toBe(a);
+    expect(levelOutcome(touched, "ES", iso, { ES: bar })).toStrictEqual(a);
   });
 
   it("older candles filled in before the first bar are scored again", () => {
@@ -355,7 +348,7 @@ describe("what is kept of a level's outcome from one reading of the candles to t
     const a = scoreLevel(never, AT, cd, "ES");
     expect(a).toMatchObject({ status: "not_reached" });
     const after: CandleDoc = { ...cd, h: cd.h!.map((x, i) => (i === 190 ? 5200 : x)) };
-    expect(scoreLevel(never, AT, after, "ES")).toBe(a);
+    expect(scoreLevel(never, AT, after, "ES")).toStrictEqual(a);
     const inside: CandleDoc = { ...cd, h: cd.h!.map((x, i) => (i === 60 ? 5200 : x)) };
     const b = scoreLevel(never, AT, inside, "ES");
     expect(b).toStrictEqual(oldScore(never, AT, inside, "ES"));
@@ -375,24 +368,23 @@ describe("what is kept of a level's outcome from one reading of the candles to t
       for (const lv of [touched, never, open]) expect(scoreLevel(lv, AT, next, "ES")).toStrictEqual(oldScore(lv, AT, next, "ES"));
   });
 
-  it("is not misled by a document changed in place after it was read", () => {
+  it("reads the next document from its own bars, whatever became of the one before", () => {
     const cd = base();
     const a = scoreLevel(never, AT, cd, "ES");
-    cd.h![60] = 5200; // nothing in the app does this; the next document must be read from its own bars all the same
+    cd.h![60] = 5200; // nothing in the app writes to a document it has read
     const next = { ...cd, h: cd.h!.slice() };
     expect(scoreLevel(never, AT, next, "ES")).toStrictEqual(oldScore(never, AT, next, "ES"));
     expect(scoreLevel(never, AT, next, "ES")).not.toStrictEqual(a);
   });
 
-  it("keeps nothing from bars that are not a full bar apart and in order", () => {
+  it("reads bars out of order to the last one, as it always did", () => {
     const cd = base();
-    const ragged: CandleDoc = { ...cd, t: cd.t.map((x, i) => (i === 150 ? x - 1800 : x)) };
-    const a = scoreLevel(touched, AT, ragged, "ES");
-    expect(a).toStrictEqual(oldScore(touched, AT, ragged, "ES"));
-    const again = { ...ragged };
-    const b = scoreLevel(touched, AT, again, "ES");
-    expect(b).toStrictEqual(a);
-    expect(b).not.toBe(a);
+    // A bar that belongs inside the window, filed after its end.
+    const ragged: CandleDoc = { ...cd, t: cd.t.map((x, i) => (i === 150 ? T0 + 60 * 900 + 1 : x)), h: cd.h!.map((x, i) => (i === 150 ? 5090 : x)) };
+    const got = scoreLevel(never, AT, ragged, "ES");
+    expect(got).toStrictEqual(oldScore(never, AT, ragged, "ES"));
+    expect(got).toMatchObject({ status: "not_reached", closest: 10 });
+    expect(scoreLevel(never, AT, cd, "ES")).toMatchObject({ status: "not_reached", closest: 98 });
   });
 
   it("knows every instrument's own threshold apart on the same bars", () => {
