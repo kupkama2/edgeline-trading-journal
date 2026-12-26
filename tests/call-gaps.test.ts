@@ -107,3 +107,28 @@ it("counts a late show's time to be read across midnight", () => {
   expect(keys({ schedule: late, now: Date.parse("2026-03-04T23:30:00Z") })).toEqual([]);
   expect(keys({ schedule: late, now: Date.parse("2026-03-05T01:30:00Z") })).toEqual(["show:2026-03-04:22:00:a"]);
 });
+
+it("finds the price wherever a line puts it", () => {
+  const cases: [string, number[], string | null][] = [
+    ["If BTC sweeps the stops below 46,000 → long", [46000], "long"],
+    ["If BTC hits the target at 49,500 → short", [49500], "short"],
+    ["If BTC dips to 46,000/45,500 → long", [46000, 45500], "long"],
+    ["If ES dips to 7,000 points → long", [7000], "long"],
+    ["If BTC sells off into 46,000 → long", [46000], "long"],
+    ["If BTC sells off to 46,000 → 49,000", [46000], null],
+    ["Hold 47,500 → 49,500", [47500], null],
+    ["Update: if BTC dips to 46,000 → long", [46000], "long"],
+    ["Live stream 4 Mar: below 45,000 → 44,000", [45000], null],
+  ];
+  for (const [line, at, side] of cases) expect(planOf(line), line).toEqual({ at, side });
+  expect(keys({ calls: call(["If BTC sweeps 48,107 and drops to 47,550 → long", "If BTC breaks 48,107 and retests → long"]) })).toHaveLength(2);
+});
+
+it("does not let another video stand in for a missed show", () => {
+  const day = { tz: "Europe/Prague", slots: [{ days: [3], time: "10:00", show: "Daily Update", coach: "a" }, { days: [3], time: "14:00", show: "Daily Update", coach: "a" }] };
+  const video = (id: string, at: string, o = {}) => ({ id, source: "a", at: `2026-03-04T${at}:00Z`, title: "Daily Update", deep: { transcript: true }, ...o });
+  expect(keys({ schedule: day, videos: [video("yt_1", "09:10"), video("yt_2", "10:30")] })).toEqual(["show:2026-03-04:14:00:a"]);
+  expect(keys({ schedule: day, videos: [video("yt_1", "09:10", { title: "60s clip", status: "skip", deep: undefined }), video("yt_2", "13:00")] })).toEqual(["show:2026-03-04:10:00:a"]);
+  // One more show that day, by an override with no name, moves none of the others.
+  expect(keys({ schedule: { ...day, overrides: [{ date: "2026-03-04", time: "15:00", coach: "a" }] } })).toHaveLength(3);
+});
