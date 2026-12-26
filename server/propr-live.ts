@@ -32,6 +32,7 @@ import { hlMarket, HlExchangeError } from "./hl-trade";
 import { levelCalls, otherReader, type OtherReader } from "./propr-other";
 import { ProprNoAnswer, ProprRefused, propr, proprKey, proprWrites, saveProprKey } from "./propr-api";
 import { tellPropr as tell } from "./propr-told";
+import type { PxFill } from "@shared/propr-live";
 
 const LOCK = 7_205_512;
 /** Only for an account whose size Propr does not say: it is read from the account otherwise. */
@@ -116,7 +117,7 @@ const coachTrade = (body: string, id: string): CoachTrade | null => {
 };
 
 /** Bring one trade in line. `orders` are its coin's. */
-async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders: PxOrder[], positions: Awaited<ReturnType<typeof propr.positions>>, now: number, off: string | null): Promise<void> {
+async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders: PxOrder[], positions: Awaited<ReturnType<typeof propr.positions>>, now: number, off: string | null, fills: PxFill[]): Promise<void> {
   const account = doc.account!;
   const k = t.ticket;
   const name = `${k.coin} ${k.side}`;
@@ -297,8 +298,10 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
         t.how = s.why;
         if (!closing) close(s.positionId, s.qty, id());
       } else {
-        const fills = t.filledAt ? (await propr.fills(account)).filter((f) => f.positionId === t.positionId) : [];
-        Object.assign(t, { state: "done", how: s.how, closedAt: now, pnl: Math.round(fills.reduce((x, f) => x + num(f.realizedPnl) - num(f.fee), 0) * 100) / 100 });
+        // The fills this pass began with: the position has been gone for several passes, so its last fill is among them.
+        // Read again here, every trade that ended walked the whole list, a hundred rows a request, a second time.
+        const its = t.filledAt ? fills.filter((f) => f.positionId === t.positionId) : [];
+        Object.assign(t, { state: "done", how: s.how, closedAt: now, pnl: Math.round(its.reduce((x, f) => x + num(f.realizedPnl) - num(f.fee), 0) * 100) / 100 });
         // Only what happened to a trade that was on: stopped, target, or closed and why.
         if (t.filledAt) tell(s.how === "stop or target" ? `${name} ${(t.pnl ?? 0) < 0 ? "stopped" : "target hit"}, ${usd(t.pnl ?? 0)}` : `${name} closed, ${usd(t.pnl ?? 0)} (${s.how})`, t);
       }
@@ -709,7 +712,7 @@ async function pass(now: number): Promise<void> {
       sight.read++;
       const his = call ? shiftCall(call, t.gap ?? 0) : null;
       const why = (t.quit ? QUIT : null) ?? off ?? early ?? late ?? unfilled ?? resized ?? widen ?? away ?? full;
-      await follow(doc, t, his, orders, positions, now, why);
+      await follow(doc, t, his, orders, positions, now, why, fills);
       // Parts of its zone taken back for want of room: out again, the nearest first, as far as there is room now. The
       // loop's passes only, and not while the server this one replaces may still act on a record without them.
       if (NO_ROOM[t.id] === t.at && !t.room && t.rungs) t.room = t.rungs.map((r) => r.id);

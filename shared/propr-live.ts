@@ -256,7 +256,9 @@ export const scaleWanted = (t: LiveTrade, asked: Record<string, number> | undefi
 /** Whether something the owner pressed has not been carried out yet: a close, a part off, another size, his stop, orders to take back after Stop. */
 export function livePending(d: { on: boolean; trades: LiveTrade[]; scale?: Record<string, number> }): boolean {
   return d.trades.some((t) => {
-    if (t.state === "done") return false;
+    // Taken back to go out again at the size he asked for: the pass saves that before it sends the new order, and
+    // read just then the page saw nothing left to wait for and looked again only fifteen seconds later.
+    if (t.state === "done") return t.how === "resized" && !t.filledAt && !t.quit;
     if (t.quit || t.sends.length > 0 || cutWaits(t)) return true;
     if (t.state === "resting") return !d.on || scaleWanted(t, d.scale) !== (t.scale ?? 1);
     // The one in force is rounded to the market's steps.
