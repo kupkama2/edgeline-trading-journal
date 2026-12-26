@@ -15,7 +15,7 @@ describe("the Propr account in words", () => {
   it("lists what is on with its money and R, what was opened by hand, and how old the figures are", () => {
     const d = doc({ trades: [trade(), short()], positions: [...doc().positions!, { id: "p9", coin: "QQQ", side: "short", mark: 1, pnl: -5, qty: 1 }] });
     expect(positionsText(d, names, NOW - 10_000, NOW)).toBe(
-      ["<b>Propr $25,312.50</b>", "Today +$40.00 · in all +$313", "", "▲ <b>ABC</b> +$40.00 · +0.4R · Ann &lt;A&amp;B&gt;", "▼ <b>QQQ</b> −$5.00 · by hand", "", "Open +$35.00 · at risk $100.00", "1 order waiting"].join("\n"),
+      ["<b>Propr $25,312.50</b>", "Today +$40.00 · in all +$313", "", "▲ <b>ABC</b> +$40.00 · +0.4R · Ann &lt;A&amp;B&gt;", "▼ <b>QQQ</b> −$5.00 · by hand", "", "Open +$35.00 · at risk $100.00, by hand not counted", "1 order waiting"].join("\n"),
     );
     expect(positionsText(d, names, NOW - 300_000, NOW)).toContain("⚠️ Last read 5m ago");
     expect(positionsText(doc({ on: false, halted: "loss limit", positions: [] }), names, 0, NOW)).toMatch(/Switched off: loss limit[\s\S]*not read since[\s\S]*Nothing open\./);
@@ -36,6 +36,14 @@ describe("the Propr account in words", () => {
     expect(tradeText(doc(), trade(), names, NOW, 97, undefined, 0)).toContain("not read since");
     expect(ordersText(doc(), names, {}, NOW - 3 * H, NOW)).toContain("Last read 3h ago");
     expect(performanceText(doc(), names, NOW - 3 * H, NOW)).toContain("Last read 3h ago");
+  });
+  it("shows no target that was taken off, his own stop on a waiting order, and what a cancel is", () => {
+    const said = (x: Partial<LiveTrade>) => tradeText(doc(), trade(x), names, NOW);
+    expect(said({ noTarget: "clear" })).toContain("\nStop 95\n");
+    expect(said({ noTarget: "clear", mine: { target: 120 } })).toContain("target 120");
+    expect(said({ state: "resting", mine: { stop: 97 } })).toContain("Stop 97");
+    expect(said({ state: "resting", quit: true })).toMatch(/Cancelling$/);
+    expect(said({ quit: true })).toMatch(/Closing$/);
   });
   it("cuts a long text between lines", () => {
     const text = cut(Array.from({ length: 500 }, (_, i) => `<b>line ${i}</b>`).join("\n"));
@@ -236,6 +244,16 @@ describe("the chat asked about Propr", () => {
     expect(orders({ added: 1, rest: 12 })).toEqual([98]);
     expect(orders({ added: 1, rest: 0 })).toEqual([]);
     expect(orders({ state: "done", rest: 12 })).toEqual([]);
+  });
+  it("draws no target that was taken off", () => {
+    const { lines, boxes } = told.linesOf(trade({ noTarget: "none" }));
+    expect(lines.map((l) => l.label)).toEqual(["ENTRY", "STOP"]);
+    expect(boxes[0].target).toBeNull();
+  });
+  it("shows a position opened by hand when its market is named", async () => {
+    live = doc({ trades: [], positions: [{ id: "p9", coin: "HND", side: "short", mark: 1, pnl: -5, qty: 1 }] });
+    await write("hnd");
+    expect(calls.map((c) => c.body.text)).toEqual(["▼ <b>HND</b> −$5.00 · by hand"]);
   });
   it("tells nothing to another chat", async () => {
     for (const x of ["/propr", "/orders", "/performance", "/history", "abc", "hello"]) await write(x, "8");

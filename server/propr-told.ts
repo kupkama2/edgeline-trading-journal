@@ -9,7 +9,7 @@ import { hlMarket } from "./hl-trade";
 import { readHlCandles } from "./hyperliquid";
 import { callSheetStore } from "./storage";
 import { sendTelegram, telegramForm, type Buttons } from "./telegram";
-import { endedOf, isOld, nameOf, pnlOf, tradeText, type Names } from "@shared/propr-told";
+import { endedOf, isOld, nameOf, pnlOf, stopOf, targetOf, tradeText, type Names } from "@shared/propr-told";
 import { fmtMoney } from "@shared/metrics";
 import type { LiveTrade, ProprLive } from "@shared/propr-live";
 
@@ -39,14 +39,15 @@ export function windowOf(t: LiveTrade, now: number): { tf: Interval; from: numbe
 export function linesOf(t: LiveTrade): { lines: PngLine[]; boxes: PngBox[] } {
   const k = t.ticket;
   const entry = t.fill ?? k.entry;
-  const target = t.mine?.target ?? k.target;
+  const target = targetOf(t);
+  const stop = stopOf(t);
   const lines: PngLine[] = [{ price: entry, color: "#e5e7eb", label: t.state === "resting" ? "ORDER" : "ENTRY" }];
   // The parts of a zone still out: none once what rests of it is nothing, filled or taken back.
   if (t.state === "resting" || (t.state === "open" && t.rest)) for (const r of (k.rungs ?? []).slice(t.state === "open" ? t.added ?? 0 : 0)) lines.push({ price: r.entry, color: "#9ca3af", label: "ORDER", dashed: true });
-  lines.push({ price: t.stop, color: "#2962ff", label: "STOP" });
+  lines.push({ price: stop, color: "#2962ff", label: "STOP" });
   if (t.soft && t.mine?.stop == null && t.soft.price !== t.stop && t.state !== "done") lines.push({ price: t.soft.price, color: "#2962ff", label: `${t.soft.tf} CLOSE`, dashed: true });
   if (target != null) lines.push({ price: target, color: "#f5c542", label: "TARGET" });
-  return { lines, boxes: [{ from: t.filledAt ?? t.at, to: t.state === "done" ? t.closedAt ?? null : null, entry, stop: t.stop, target: target ?? null, waiting: t.state === "resting" }] };
+  return { lines, boxes: [{ from: t.filledAt ?? t.at, to: t.state === "done" ? t.closedAt ?? null : null, entry, stop, target: target ?? null, waiting: t.state === "resting" }] };
 }
 /** The line over its chart. */
 export const titleOf = (d: ProprLive | null, t: LiveTrade, tf: string, old = false): string => {

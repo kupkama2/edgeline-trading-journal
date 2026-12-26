@@ -30,6 +30,11 @@ export function lasted(ms: number): string {
 }
 const when = (ms: number): string => new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Prague", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }).format(ms);
 
+/** The target in force: his own, else the one it was sent with, unless that was taken off. */
+export const targetOf = (t: LiveTrade): number | null => t.mine?.target ?? (t.noTarget ? null : t.ticket.target);
+/** The stop in force. His own on an order still waiting is on the record until the fill. */
+export const stopOf = (t: LiveTrade): number => (t.state === "resting" ? t.mine?.stop ?? t.stop : t.stop);
+
 /** The account's position a trade is, as the page tells them apart. */
 export const positionOf = (d: ProprLive, t: LiveTrade): LivePosition | null => (t.state !== "open" ? null : d.positions?.find((p) => p.id === t.positionId) ?? d.positions?.find((p) => p.coin === t.ticket.coin && p.side === t.ticket.side) ?? null);
 /** Dollars: as it stands for one that is on, the result for one that ended, null where there is none. */
@@ -45,7 +50,7 @@ export const endedOf = (d: ProprLive): LiveTrade[] => d.trades.filter((t) => t.s
 /** A record that is not being renewed is said to be old, never passed off as now. */
 const OLD_MS = 2 * 60_000;
 export const isOld = (readAt: number, now: number): boolean => !readAt || now - readAt > OLD_MS;
-const age = (readAt: number, now: number): string[] => (!readAt ? ["⚠️ Propr not read since the server started"] : isOld(readAt, now) ? [`⚠️ Last read ${lasted(now - readAt)} ago`] : []);
+export const ageOf = (readAt: number, now: number): string[] => (!readAt ? ["⚠️ Propr not read since the server started"] : isOld(readAt, now) ? [`⚠️ Last read ${lasted(now - readAt)} ago`] : []);
 const head = (d: ProprLive): string[] => [
   `<b>Propr ${d.total == null ? "" : fmtFees(d.size + d.total)}</b>`,
   ...(d.day == null || d.total == null ? [] : [`Today ${fmtMoney(d.day)} · in all ${fmtMoney(d.total)}`]),
@@ -53,23 +58,28 @@ const head = (d: ProprLive): string[] => [
 ];
 const joined = (parts: string[][]): string => parts.filter((x) => x.length).map((x) => x.join("\n")).join("\n\n");
 
+/** What is on the account and no trade here follows. */
+export function byHand(d: ProprLive): LivePosition[] {
+  const mine = new Set(openOf(d).map((t) => positionOf(d, t)?.id));
+  return (d.positions ?? []).filter((p) => !mine.has(p.id));
+}
+export const handLine = (p: LivePosition): string => `${arrow(p.side)} <b>${esc(shortOf(p.coin))}</b> ${fmtMoney(p.pnl)} · by hand`;
 /** Everything that is on. */
 export function positionsText(d: ProprLive, names: Names, readAt: number, now: number): string {
   const open = openOf(d);
-  const mine = new Set(open.map((t) => positionOf(d, t)?.id));
-  const others = (d.positions ?? []).filter((p) => !mine.has(p.id));
+  const others = byHand(d);
   const lines = [
     ...open.map((t) => `${arrow(t.ticket.side)} <b>${esc(nameOf(t))}</b> ${money(t, pnlOf(d, t))} · ${coach(names, t.source)}`),
-    ...others.map((p) => `${arrow(p.side)} <b>${esc(shortOf(p.coin))}</b> ${fmtMoney(p.pnl)} · by hand`),
+    ...others.map(handLine),
   ];
   const known = d.positions ?? [];
   const risk = open.reduce((s, t) => s + stopRisk(t, positionOf(d, t)?.qty), 0);
   const waiting = restingOf(d).length;
   return joined([
-    [...head(d), ...age(readAt, now)],
+    [...head(d), ...ageOf(readAt, now)],
     lines.length ? lines : ["Nothing open."],
     [
-      ...(lines.length ? [`Open ${fmtMoney(known.reduce((s, p) => s + p.pnl, 0))} · at risk ${fmtFees(risk)}`] : []),
+      ...(lines.length ? [`Open ${fmtMoney(known.reduce((s, p) => s + p.pnl, 0))} · at risk ${fmtFees(risk)}${others.length ? ", by hand not counted" : ""}`] : []),
       ...(waiting ? [`${waiting} order${waiting === 1 ? "" : "s"} waiting`] : []),
     ],
   ]);
@@ -92,8 +102,8 @@ export function ordersText(d: ProprLive, names: Names, mids: Record<string, numb
   const orders = nearestFirst(d, mids);
   const calls = d.on ? d.waiting ?? [] : [];
   return joined([
-    ["<b>Propr orders</b>", ...age(readAt, now)],
-    orders.length ? orders.map((t) => `${arrow(t.ticket.side)} <b>${esc(nameOf(t))}</b> ${px(t.ticket.entry)}${t.ticket.rungs?.length ? ` ×${t.ticket.rungs.length + 1}` : ""}${awayOf(t.ticket.entry, mids[t.ticket.coin])} · ${coach(names, t.source)}`) : ["No orders out."],
+    ["<b>Propr orders</b>", ...ageOf(readAt, now)],
+    orders.length ? orders.map((t) => `${arrow(t.ticket.side)} <b>${esc(nameOf(t))}</b> ${px(t.ticket.entry)}${t.ticket.rungs?.length ? ` ×${t.ticket.rungs.length + 1}` : ""}${awayOf(t.ticket.entry, mids[t.ticket.coin])} · ${coach(names, t.source)}`) : ["None of Edgeline's orders are out."],
     calls.length
       ? [
           "<b>Not sent yet</b>",
@@ -114,9 +124,9 @@ export function tradeText(d: Pick<ProprLive, "positions" | "scale"> | null, t: L
   const pos = positionOf(doc, t);
   // An old result is not put beside a price of now.
   const pnl = t.state !== "done" && isOld(readAt, now) ? null : pnlOf(doc, t);
-  const target = t.mine?.target ?? k.target;
+  const target = targetOf(t);
   const done = t.state === "done";
-  const levels = `Stop ${px(t.stop)}${target == null ? "" : ` · target ${px(target)}`}`;
+  const levels = `Stop ${px(stopOf(t))}${target == null ? "" : ` · target ${px(target)}`}`;
   const lines = [told ? `<b>${esc(told)}</b>` : `<b>${arrow(k.side)} ${esc(nameOf(t))} ${k.side}</b> · ${coach(names, t.source)}`];
   if (told) lines.push(`${coach(names, t.source)}${done && pnl != null && t.ticket.risk > 0 ? ` · ${r1(pnl / t.ticket.risk)}` : ""}`);
   else if (pnl != null) lines.push(`<b>${money(t, pnl)}</b>`);
@@ -131,8 +141,8 @@ export function tradeText(d: Pick<ProprLive, "positions" | "scale"> | null, t: L
   if (done && t.filledAt && t.closedAt) lines.push(`${when(t.filledAt)}, on for ${lasted(t.closedAt - t.filledAt)}`);
   else if (!done && t.filledAt) lines.push(`On for ${lasted(now - t.filledAt)}`);
   if (done && !told && t.how) lines.push(esc(endSays(t)));
-  if (t.quit && !done) lines.push("Closing");
-  if (!done) lines.push(...age(readAt, now));
+  if (t.quit && !done) lines.push(t.state === "resting" ? "Cancelling" : "Closing");
+  if (!done) lines.push(...ageOf(readAt, now));
   return lines.join("\n");
 }
 /** How it ended. Propr does not say which of the two orders did it: the result does. */
@@ -166,7 +176,7 @@ export function performanceText(d: ProprLive, names: Names, readAt: number, now:
   const mean = (list: LiveTrade[]) => tally(list).r / list.length;
   const { day, total, size } = d;
   return joined([
-    [...head(d), ...age(readAt, now)],
+    [...head(d), ...ageOf(readAt, now)],
     day == null || total == null || !(size > 0)
       ? []
       : [
