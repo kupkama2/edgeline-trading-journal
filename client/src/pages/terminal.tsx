@@ -85,7 +85,7 @@ import {
   usePlanAlerts,
   notificationsAllowed,
   useReconcile,
-  useReduce, useTradeSending,
+  useReduce, useTradesSending,
   useSendPlan,
   useTerminalBook,
   useTerminalCandles,
@@ -2122,7 +2122,7 @@ function ManagePanel({
   const cancelOrder = useCancelOrder();
   const close = useCloseTerminalTrade();
   const cancel = useCancelTerminalTrade();
-  const busy = useTradeSending(t.id);
+  const busy = useTradesSending().has(t.id);
   // The original risk, for the one-click stops: breakeven and a locked R.
   const idea = ref.idea;
   const risk0 = (idea?.stop ?? t.initialStop) != null ? Math.abs(t.entryPrice - (idea?.stop ?? t.initialStop)!) : null;
@@ -2522,6 +2522,7 @@ function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }
   const close = useCloseTerminalTrade();
   const cancel = useCancelTerminalTrade();
   const reduce = useReduce();
+  const sending = useTradesSending();
   const move = useMoveBracket();
   const adopt = useAdoptPosition();
   const act = (what: "close" | "cancel", id: number) =>
@@ -2627,7 +2628,7 @@ function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }
                         </Button>
                       )}
                       {p && (
-                        <Button size="sm" variant="ghost" className={CHIP} disabled={reduce.isPending} title="Take half off at market"
+                        <Button size="sm" variant="ghost" className={CHIP} disabled={sending.has(t.id)} title="Take half off at market"
                           onClick={() => arm.press(`half-${t.id}`, () => void reduce.mutateAsync({ tradeId: t.id, fraction: 0.5 }).then(() => toast({ title: "Took 50%" })).catch((err: any) => toast({ title: "Not taken", description: said(err).slice(0, 200), variant: "destructive" })))}
                           data-testid={`button-terminal-half-${t.id}`}>
                           {arm.armed === `half-${t.id}` ? "Sell half?" : "50%"}

@@ -5,7 +5,7 @@
 import type { GateRecord } from "@shared/gate";
 import { aliasOf, resolveHlName } from "@shared/symbol-aliases";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { replaceEqualDeep, useIsMutating, useMutation, useQuery } from "@tanstack/react-query";
+import { replaceEqualDeep, useMutation, useMutationState, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "./queryClient";
 import { invalidateTrades } from "./data";
 import { foldBars, foldWithLive, withLiveBars } from "./timeframes";
@@ -256,15 +256,15 @@ export function useSendPlan() {
 }
 
 const MANAGE = ["terminal-manage"];
-/** Something about this trade is still being sent, from whichever panel: it outlives the panel, so a market switched and back cannot send it twice. */
-export const useTradeSending = (tradeId: number): boolean =>
-  useIsMutating({
-    mutationKey: MANAGE,
-    predicate: (m) => {
-      const v = m.state.variables as number | { tradeId: number } | undefined;
-      return (typeof v === "object" ? v.tradeId : v) === tradeId;
+/** The trades something is still being sent for, from whichever panel: it outlives the panel, so a market switched and back cannot send it twice. */
+export const useTradesSending = (): Set<number> =>
+  new Set(useMutationState({
+    filters: { mutationKey: MANAGE, status: "pending" },
+    select: (m) => {
+      const v = m.state.variables as number | { tradeId: number };
+      return typeof v === "object" ? v.tradeId : v;
     },
-  }) > 0;
+  }));
 
 export function useMoveBracket() {
   return useMutation({

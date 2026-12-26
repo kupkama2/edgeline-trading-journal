@@ -5,9 +5,11 @@ import { FileSearch, ExternalLink } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { usePublicMode } from "@/lib/public-mode";
 import { apiRequest } from "@/lib/queryClient";
+import { keptDateFormat } from "@shared/kept-format";
 import type { CallAudit, Outcome, SourcePost } from "@shared/call-audit";
 
-const when = (v?: string | number) => v ? new Date(v).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "";
+const dayTime = keptDateFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+const when = (v?: string | number) => v ? dayTime(new Date(v)) : "";
 type OutcomeLevels = { entry?: number | null; entryHigh?: number; stop?: number | null; target?: number | null };
 const levels = (x: OutcomeLevels) =>
   [x.entry != null && "Entry " + x.entry + (x.entryHigh != null ? "–" + x.entryHigh : ""), x.stop != null && "SL " + x.stop, x.target != null && "TP " + x.target].filter(Boolean).join(" · ");
