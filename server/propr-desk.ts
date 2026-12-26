@@ -19,7 +19,7 @@ import { fetchAllMidsNow } from "./hyperliquid";
 import { hlMarket, HlExchangeError } from "./hl-trade";
 import { otherReader } from "./propr-other";
 import { ProprNoAnswer, ProprRefused, propr } from "./propr-api";
-import { alone, deliver, idOf, marketOf, otherOn, proprLiveOn, readLive, saveLive, stopWithout, until } from "./propr-live";
+import { alone, deliver, idOf, marketOf, otherOn, proprLiveOn, readLive, saveLive, settled, stopWithout, until } from "./propr-live";
 
 /** It cannot be done, and nothing was: said to the owner. */
 export class DeskNo extends Error {}
@@ -39,9 +39,10 @@ interface Now {
   orders: DeskPx[];
   positions: PxPosition[];
 }
-async function look(): Promise<Now> {
+/** `fresh` for whoever holds the lock and will save the record: read from the database, not from what this server kept of it. */
+async function look(fresh = false): Promise<Now> {
   if (!(await proprLiveOn())) no("There is no Propr key on the server.");
-  const doc = await readLive();
+  const doc = await readLive(fresh);
   if (!doc?.account) return no("The Propr account is not known yet. Run the test on the Propr page first.");
   const [orders, positions] = await Promise.all([propr.orders(doc.account) as Promise<DeskPx[]>, propr.positions(doc.account)]);
   return { doc, account: doc.account, orders, positions };
@@ -69,6 +70,8 @@ export async function readDesk(): Promise<Desk & { on: boolean; halted: string |
 async function ticketOf(n: Now, a: Extract<DeskAct, { do: "open" }>, id: string, ask: boolean, now = Date.now()): Promise<{ call: CoachTrade; ticket: ProprTicket; leverage: number }> {
   const { doc, account } = n;
   if (!doc.on) no(`Propr is off${doc.halted ? ` (${doc.halted})` : ""}. Press Start on its page first.`);
+  // The server being replaced may not know this trade, and would take it back.
+  if (!settled(now)) no("Edgeline has just been updated. Try again in three minutes.");
   const named = a.market.replace(/^xyz:/i, "");
   const plain = /^xyz:/i.test(a.market) ? null : a.market;
   const other = plain ? otherMarket(plain) : { coin: `xyz:${named.toUpperCase()}` };
@@ -314,7 +317,7 @@ async function carry(a: DeskAct, nonce: string, at?: number): Promise<string> {
   const ms = Number(nonce.slice(0, 13));
   // The ids of a close and of a stop are made of it.
   if (Math.abs(Date.now() - ms) > 10 * 60_000) no("That press is too old. Press again.");
-  const n = await look();
+  const n = await look(true);
   const { doc, account } = n;
   if (a.do === "open") {
     const id = handId(nonce);
