@@ -110,8 +110,6 @@ export interface ProprBook {
   lostAll?: number;
   /** The sides each coin is taken on. */
   sides: Map<string, Set<"long" | "short">>;
-  /** The account was seen to hold a long and a short of one coin apart: a trade is then only kept out by one on its own side. */
-  both?: boolean;
   /** Where another trade may join those on: "BTC long". Only ones followed here are on there, and what each holds is known. */
   joins?: Set<string>;
   /** The plans being worked, to tell a coach's plan told again from another one. */
@@ -128,7 +126,9 @@ function sideTaken(book: ProprBook, coin: string, side: "long" | "short", t: Coa
   // A coach's levels stay one order a market. The same coach with the same prices, or nearly, is his plan told again.
   const again = book.plans?.some((p) => p.coin === coin && p.side === side && p.source !== "you" && p.source === t.source && Math.abs(p.entry - plan.entry) <= Math.abs(plan.entry - plan.stop) / 4 && Math.abs(p.stop - plan.stop) <= Math.abs(plan.entry - plan.stop) / 4);
   if (on?.has(side) && (!book.joins?.has(`${coin} ${side}`) || t.id.startsWith("lv:") || again)) return `already ${side} ${coin}`;
-  return on?.size && !book.both ? `opposes the ${side === "long" ? "short" : "long"} on ${coin}` : null;
+  // Propr nets the two sides: a short sold beside a long closes the long.
+  const other = side === "long" ? "short" : "long";
+  return on?.has(other) ? `opposes the ${other} on ${coin}` : null;
 }
 
 /**
