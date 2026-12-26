@@ -117,11 +117,11 @@ describe.skipIf(!process.env.DATABASE_URL)("whose place each read takes in the v
       return { ...prices, go };
     };
 
-    it("are read beside the charts by the clock, and at once for someone who asks", async () => {
+    it("are read behind the charts by the clock, and at once for someone who asks", async () => {
       const { go, refreshCallSheetPrices, refreshSymbol } = await start();
-      expect(lanes()).toEqual(["beside"]);
+      expect(lanes()).toEqual(["ahead"]);
       // The venue's coin list, which every price waits for, was asked where the run itself waits.
-      expect(asks).toEqual([{ type: "meta", lane: "beside" }]);
+      expect(asks).toEqual([{ type: "meta", lane: "ahead" }]);
       const asked = refreshCallSheetPrices();
       expect(lanes()).toEqual(["now"]);
       go();
@@ -144,10 +144,14 @@ describe.skipIf(!process.env.DATABASE_URL)("whose place each read takes in the v
       expect(asks).toEqual([{ type: "meta", lane: "background" }]);
     });
 
-    it("stop giving way halfway to the next run, so a run is over before it", async () => {
+    it("give way less as the next run comes nearer, so a run is over before it", async () => {
       try {
         const { go, refreshCallSheetPrices } = await start(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
-        vi.advanceTimersByTime(4.9 * 60_000);
+        vi.advanceTimersByTime(2.9 * 60_000);
+        expect(lanes()).toEqual(["ahead"]);
+        vi.advanceTimersByTime(0.2 * 60_000);
+        expect(lanes()).toEqual(["beside"]);
+        vi.advanceTimersByTime(3.8 * 60_000);
         expect(lanes()).toEqual(["beside"]);
         vi.advanceTimersByTime(0.2 * 60_000);
         expect(lanes()).toEqual(["chart"]);

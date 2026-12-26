@@ -209,8 +209,9 @@ export async function checkRules(now = Date.now()): Promise<void> {
     const mid = (coin: string): number | null => (Number.isFinite(mids[coin]) ? mids[coin] : null);
 
     const fibs = new Map<number, FibState>();
+    const shared: SharedBars = new Map();
     for (const f of rules.filter((r) => r.kind === "fib")) {
-      const state = await stepOneFib(f, rules, mid(f.coin), now).catch((err) => {
+      const state = await stepOneFib(f, rules, mid(f.coin), now, shared).catch((err) => {
         console.error(`[rules] fib ${f.id}:`, said(err));
         return f.state as FibState;
       });
@@ -231,15 +232,31 @@ export async function checkRules(now = Date.now()): Promise<void> {
   }
 }
 
+/** One-minute bars asked for in this pass by the Fibs nothing hangs on, by market: two on one market share the read. */
+type SharedBars = Map<string, Promise<{ t: number; h: number; l: number }[]>>;
+/** The minute a Fib nothing hangs on last had its bars read. */
+const fibRead = new Map<number, number>();
+
 /** A Fib over the bars since its last pass: it follows, its alerts fire, and what changed is kept. */
-async function stepOneFib(f: Rule, rules: Rule[], mid: number | null, now: number): Promise<FibState> {
+async function stepOneFib(f: Rule, rules: Rule[], mid: number | null, now: number, shared: SharedBars): Promise<FibState> {
   const p = f.params as FibParams;
   const s = f.state as FibState;
   const alerts = rules.filter((r) => r.kind === "fib_alert" && (r.params as FibAlertParams).fibId === f.id);
   const pegged = rules.some((r) => r.kind === "pegged_order" && "fib" in (r.params as PeggedParams).source && (r.params as any).source.fib.fibId === f.id);
   // Neither following nor watched: nothing to read.
   if (!(s.following && p.follow) && !alerts.length && !pegged) return s;
-  const bars: { t: number; h: number; l: number }[] = await barsAfter(f.coin, s.through, now).catch(() => []);
+  let bars: { t: number; h: number; l: number }[] = [];
+  if (alerts.length || pegged) bars = await barsAfter(f.coin, s.through, now).catch(() => []);
+  else if (mid == null || fibRead.get(f.id) !== Math.floor(now / 60_000)) {
+    // Only its line on the chart moves: the price now moves it on every pass, and the bars, for a wick between two
+    // passes, are read once a minute, when one has closed. Each read is a fiftieth of the venue's minute, which the
+    // charts wait for.
+    const key = `${f.coin} ${Math.max(s.through, now - DAY)}`;
+    if (!shared.has(key)) shared.set(key, barsAfter(f.coin, s.through, now));
+    const got = await shared.get(key)!.catch(() => null);
+    if (got) fibRead.set(f.id, Math.floor(now / 60_000));
+    bars = [...(got ?? [])];
+  }
   if (mid != null) bars.push({ t: now, h: mid, l: mid });
   const out = stepFib(
     s,
