@@ -75,32 +75,36 @@ export function changeIntakeMeta(fn: (m: IntakeMeta) => IntakeMeta, now = new Da
   return run;
 }
 
-/** Store a post once. Returns whether it was new. The heartbeat moves either way, so a re-sent post still says the channel is alive. */
-export async function ingestPost(post: IntakePost, now = new Date()): Promise<{ id: string; stored: boolean }> {
+/** Keep an edited message's newer wording, the last ten of them. Returns whether it was news. */
+async function noteEdit(id: string, post: IntakePost, now: Date): Promise<boolean> {
+  const row = await callSheetStore.get("postEdits", id, true);
+  const edits: Revision[] = row ? JSON.parse(row.body) : [];
+  const last = edits.at(-1);
+  const at = post.editedAt!;
+  if (last && Date.parse(at) <= Date.parse(last.at)) return false;
+  edits.push({ at, text: post.text, images: post.imageUrls.length });
+  await callSheetStore.set("postEdits", id, JSON.stringify(edits.slice(-10)), now.toISOString());
+  return true;
+}
+
+/**
+ * Store a post once. Returns whether it was new. The heartbeat moves either way, so a re-sent post still says the channel is alive.
+ * `lookedBack`: an older message fetched again only to see whether it was edited.
+ */
+export async function ingestPost(post: IntakePost, now = new Date(), lookedBack = false): Promise<{ id: string; stored: boolean }> {
   const id = postDocId(post);
   await changeIntakeMeta((m) => withHeartbeat(m, post), now);
   const had = await callSheetStore.get("posts", id);
   if (had) {
     // The same message again, but fuller (Discord drew its embed or image after the text): keep the fuller copy and read it again.
     const old = parse(had.body) as unknown as StoredPost;
-    // A replacement is evidence, not a fresh trading instruction. Keep it
-    // separate so a parser finishing concurrently cannot overwrite the edit.
-    const changed = post.text !== old.text;
-    if (post.editedAt && Date.parse(post.editedAt) <= Date.parse(old.editedAt ?? old.postedAt)) return { id, stored: false };
-    if (post.editedAt || (changed && post.source !== "youtube")) {
-      const row = await callSheetStore.get("postEdits", id, true);
-      const edits: Revision[] = row ? JSON.parse(row.body) : [];
-      const last = edits.at(-1);
-      const at = post.editedAt ?? now.toISOString();
-      if (last && (Date.parse(at) <= Date.parse(last.at) || (!post.editedAt && last.text === post.text))) return { id, stored: false };
-      edits.push({ at, text: post.text, images: post.imageUrls.length });
-      await callSheetStore.set("postEdits", id, JSON.stringify(edits.slice(-10)), now.toISOString());
-      return { id, stored: true };
-    }
-    if (old.editedAt) return { id, stored: false };
+    // What the coach edited is kept beside the message, for the audit page to show.
+    const edited = post.editedAt != null && Date.parse(post.editedAt) > Date.parse(old.editedAt ?? old.postedAt) && post.text !== old.text;
+    const noted = edited && (await noteEdit(id, post, now));
+    // An edit found by looking back is evidence, not a fresh trading instruction: only a fuller copy that arrives by itself is read again.
+    if (lookedBack) return { id, stored: noted };
     const richer = post.text.length > (old.text ?? "").length + 20 || post.imageUrls.length > (old.imageUrls ?? []).length;
     if (!richer) return { id, stored: false };
-    if (await callSheetStore.get("postEdits", id)) return { id, stored: false };
     const again: StoredPost = { ...old, text: post.text, links: Array.from(new Set([...(old.links ?? []), ...post.links])), imageUrls: Array.from(new Set([...(old.imageUrls ?? []), ...post.imageUrls])), status: "new", tries: 0, permanent: false };
     await callSheetStore.set("posts", id, JSON.stringify(again), now.toISOString());
     return { id, stored: true };
@@ -295,8 +299,9 @@ async function historyFor(post: StoredPost, coach: string, ctx: ReadCtx, nowMs: 
     const r = await keptCandles(inst, "1h", nowMs).catch(() => null);
     const d = r?.doc;
     if (!d?.t?.length) continue;
-    // A delayed or replayed post must not see the rest of its candle or later prices.
-    const lastClosedStart = Date.parse(post.postedAt) / 1000 - d.tf;
+    // A delayed or replayed post must not see the rest of its candle or later prices; one read as it comes sees the price now.
+    const postedSec = Date.parse(post.postedAt) / 1000;
+    const lastClosedStart = nowMs / 1000 - postedSec > d.tf ? postedSec - d.tf : Infinity;
     const said = priceSince(d.t.map((t, i) => ({ t, h: d.h?.[i] ?? d.c[i], l: d.l?.[i] ?? d.c[i], c: d.c[i] })).filter((b) => Number.isFinite(b.c)), h.since[inst], lastClosedStart);
     if (said) prices[inst] = said;
   }
@@ -346,17 +351,21 @@ async function readOne(id: string, post: StoredPost, ctx: ReadCtx, nowMs: number
     }
     const day = new Date(Date.parse(post.postedAt)).toISOString().slice(0, 10);
     const existing = await callSheetStore.get("calls", `${day}__${coach}`);
-    const writes = writesFor(parsed, post, coach, existing ? (parse(existing.body) as ExistingCall) : null, openTradesOf(ctx.trades, coach))
+    const before = [...ctx.trades];
+    const writes = writesFor(parsed, post, coach, existing ? (parse(existing.body) as ExistingCall) : null, openTradesOf(ctx.trades, coach).sort((a, b) => Number(b.postId === id) - Number(a.postId === id)))
       // A late attachment to an earlier message cannot undo a follow-up.
       .filter(w => {
         if (w.collection !== "trades") return true;
-        const prior = ctx.trades.find(t => t.id === w.id);
-        if (!prior) return true;
-        const linked = ctx.trades.find(t => t.source === coach && t.postId === id && t.instrument === prior.instrument && t.side === prior.side);
-        if (linked && linked.id !== w.id) return false;
-        if (w.op === "set") return false;
-        return !prior.lastPostId || prior.lastPostId === id ||
-          (prior.postId !== id && !(Array.isArray(prior.sourcePosts) && prior.sourcePosts.includes(id)));
+        const prior = before.find(t => t.id === w.id);
+        const spoken = (t: Record<string, unknown>) => !!t.lastPostId && t.lastPostId !== id;
+        const of = prior ?? w.data ?? {};
+        // This post's own trades on that market and side, from an earlier reading of it.
+        const own = before.filter(t => t.source === coach && t.postId === id && t.instrument === of.instrument && t.side === of.side);
+        // One of them has moved on since: the same call in another place in the reading is not a second trade.
+        if (!prior) return !own.some(spoken);
+        if (prior.postId === id) return !spoken(prior);
+        if (own.length) return false;
+        return !spoken(prior) || !(Array.isArray(prior.sourcePosts) && prior.sourcePosts.includes(id));
       })
       .map((w) => withVideoTier(w, ctx.rules, ctx.tiers))
       .map((w) => (w.collection === "videos" && parsed.kind === "video" && shared && ctx.schedule ? { ...w, data: { ...w.data, ...(slot ? { slot: { show: slot.show, time: slot.time, confirmed: slot.confirmed !== false, override: !!slot.override } } : { noSlot: true }) } } : w));
@@ -530,7 +539,7 @@ export async function pollDiscord(): Promise<{ channels: number; posts: number }
           const p = postFromDiscord(m, c.name);
           if (!p) continue;
           const row = await callSheetStore.get("posts", postDocId(p));
-          if (row && (await ingestPost(p)).stored) posts++;
+          if (row && (await ingestPost(p, new Date(), true)).stored) posts++;
         }
       }
     } catch (err: any) {

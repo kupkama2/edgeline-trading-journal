@@ -221,7 +221,9 @@ export default function CallSheetPage() {
   const scanAge = hoursSince(feed?.lastRunAt);
   // A followed channel with nothing for two hours on a weekday: the intake has likely stopped, not the coach.
   const quiet = intake ? silentChannels(intake, ((sheet.data?.meta.channels as { channels?: ChannelMap } | undefined)?.channels ?? {}), Date.now()) : [];
-  const stale = scanAge == null ? !lastPost : scanAge > 2.5;
+  // Either reading of the coaches will do: the hourly scan, or the intake as posts arrive.
+  const ages = [scanAge, hoursSince(intake?.updatedAt)].filter((x): x is number => x != null);
+  const stale = !ages.length || Math.min(...ages) > 2.5;
   const Section = { desk: DeskSection, symbols: SymbolsSection, coaches: CoachesSection, videos: VideosSection, traders: TradersSection, pilot: PilotSection, propr: ProprSection }[tab];
 
   return (

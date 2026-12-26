@@ -5,7 +5,7 @@ import { apiRequest } from "@/lib/queryClient";
 import type { Feedback, Grade, Report, ReviewView } from "@shared/playbook-review";
 
 const path = "/api/call-sheet/playbook";
-const tone: Record<Grade,string> = { Aligned:"text-gain", Mixed:"text-amber-500", Conflict:"text-loss", Unclear:"text-muted-foreground" };
+const tone: Record<Grade,string> = { Aligned:"text-foreground", Mixed:"text-foreground", Conflict:"text-foreground", Unclear:"text-muted-foreground" };
 const button = "rounded-md border border-border px-2.5 py-1.5 text-xs hover:bg-secondary disabled:opacity-50";
 type Props = { id:string; instrument:string; kind:"trade"|"call" };
 
@@ -43,7 +43,7 @@ export function PlaybookReview(props: Props) {
       {!review.checks.length && <p>No verifiable rule could be applied.</p>}
       {review.checks.map((c,i) => <details key={i} className="border-t border-border/60 pt-2">
         <summary className="cursor-pointer leading-5">
-          <b className={c.verdict === "match" ? "text-gain" : c.verdict === "conflict" ? "text-loss" : "text-muted-foreground"}>
+          <b className={c.verdict === "unknown" ? "text-muted-foreground" : "text-foreground"}>
             {{match:"Matches",conflict:"Conflicts",unknown:"Unknown"}[c.verdict]}
           </b> · {c.explanation}
         </summary>

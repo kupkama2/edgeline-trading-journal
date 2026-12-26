@@ -346,6 +346,7 @@ export function writesFor(parsed: ParsedPost, post: IntakePost, coach: string, e
       const again = match.postId === me && (!match.lastPostId || match.lastPostId === me);
       // Else a range told again is where he meant to enter: it does not move the entry of a trade he is in or out of.
       const keep = !again && range && match.entry != null && (closed || !match.planned);
+      // Nor does a later post change how a running trade's stop works: it could rest wider than the trade was sized for.
       const sourcePosts = [...new Set([...(match.sourcePosts ?? []), match.lastPostId, me].filter((x): x is string => !!x && x !== match.postId))].slice(-12);
       out.push({ op: "update", collection: "trades", id: match.id, data: { ...(sourcePosts.length > 1 ? { sourcePosts } : {}), status: t.status, ...(keep ? {} : entry), ...rest, ...(again ? ends : {}), ...(closed ? { closedAt: post.postedAt } : {}), ...(t.note ? { note: t.note } : {}), ...(t.headline ? { headline: t.headline } : {}), lastPostId: me } });
       return;

@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { CoachSource } from "@shared/call-sheet-view";
 import type { Check } from "@shared/playbook-review";
 
-export type Lesson = { title: string; path: string; version: number; text: string };
+export type Lesson = { title: string; path: string; version: number; passages: string[] };
 type Row = { id: string; version: number; body: string };
 const norm = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const str = (v: unknown) => typeof v === "string" ? v : "";
@@ -30,35 +30,45 @@ export function lessons(rows: Row[], source: string, roster: Record<string, Coac
         .sort((a,b) => b.n - a.n || a.i - b.i).slice(0, 6);
       const rank = score([title,file.topics,file.instruments].join(" ")) * 2 + (ranked[0]?.n ?? 0)
         + (/playbook/i.test(path + title) ? 5 : file.type === "topic" ? 3 : 0);
-      found.push({ title, path, version: row.version, rank, text: ranked.sort((a,b) => a.i-b.i).map(p=>p.text).join("\n").slice(0,3600) });
+      // The best passages that fit, whole, in the order the file has them.
+      let room = 3600;
+      const kept = ranked.filter(p => (room -= p.text.length) >= 0).sort((a,b) => a.i-b.i).map(p => p.text);
+      found.push({ title, path, version: row.version, rank, passages: kept });
     } catch { /* An unreadable file supplies no evidence. */ }
   }
   return found.sort((a,b) => b.rank - a.rank || a.path.localeCompare(b.path)).slice(0, 4);
 }
 
-const answer = z.object({
-  checks: z.array(z.object({
-    document: z.number().int().nonnegative(),
-    rule: z.string().trim().min(12).max(400),
-    evidence: z.string().trim().max(400),
-    explanation: z.string().trim().min(1).max(400),
-    verdict: z.enum(["match","conflict","unknown"]),
-  })).max(5),
+const RULE_MIN = 12, FIELD_MAX = 400;
+const check = z.object({
+  document: z.number().int().nonnegative(),
+  rule: z.string().trim().min(RULE_MIN).max(FIELD_MAX),
+  evidence: z.string().trim().max(FIELD_MAX),
+  explanation: z.string().trim().min(1).transform(s => s.slice(0, FIELD_MAX)),
+  verdict: z.enum(["match","conflict","unknown"]),
 });
 
-// Only the server assigns filenames and grades. Reject fabricated citations.
-export function verifyChecks(raw: string, setup: string, docs: Lesson[]): Check[] {
+/**
+ * Only the server assigns filenames and grades. Reject fabricated citations: a rule must stand in one passage
+ * of the file, and evidence in one thing the coach said. A check that fails is dropped, the others stay.
+ */
+export function verifyChecks(raw: string, said: string[], docs: Lesson[]): Check[] {
   const seen = new Set<string>();
   const checks: Check[] = [];
-  for (const x of answer.parse(JSON.parse(raw)).checks) {
+  const words = said.map(compact);
+  for (const one of z.object({ checks: z.array(z.unknown()) }).parse(JSON.parse(raw)).checks) {
+    const read = check.safeParse(one);
+    if (!read.success) continue;
+    const x = read.data;
     const doc = docs[x.document];
     const rule = compact(x.rule), evidence = compact(x.evidence);
-    if (!doc || !compact(doc.text).includes(rule) || seen.has(norm(rule))) continue;
-    if (evidence && !compact(setup).includes(evidence)) continue;
-    if (x.verdict !== "unknown" && evidence.length < 3) continue;
+    if (!doc || !doc.passages.some(p => p.includes(rule)) || seen.has(norm(rule))) continue;
+    if (evidence && !words.some(w => w.includes(evidence))) continue;
+    if (x.verdict !== "unknown" && evidence.length < 5) continue;
     seen.add(norm(rule));
     checks.push({ source: doc.title, path: doc.path, version: doc.version, rule, evidence,
       explanation: x.explanation, verdict: x.verdict });
+    if (checks.length === 5) break;
   }
   return checks;
 }

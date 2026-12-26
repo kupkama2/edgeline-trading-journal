@@ -6,6 +6,7 @@ import { callDocId } from "@shared/call-sheet";
 import type { CallDoc, CoachSource, CoachTrade } from "@shared/call-sheet-view";
 import { PILOT_WAIT_MS, type PilotDoc } from "@shared/pilot";
 import { grade, results, type Feedback, type Review, type ReviewView } from "@shared/playbook-review";
+import { isInferred } from "@shared/call-sheet-trades";
 import { callSheetStore as store } from "./storage";
 import { lessons, verifyChecks, type Lesson } from "./playbook-evidence";
 
@@ -24,6 +25,8 @@ async function read<T>(collection: string, id: string): Promise<T | undefined> {
 }
 const automatic = async () => (await read<{on:boolean}>("playbookSettings","reviews"))?.on === true;
 const usage = async () => (await store.get("playbookUsage",day()))?.version ?? 0;
+
+const strings = (v: unknown): string[] => typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v).flatMap(strings) : [];
 
 // Deliberately omit outcomes, account data, personal changes and live positions.
 async function context(ref: Ref) {
@@ -45,8 +48,12 @@ async function context(ref: Ref) {
   const post = typeof postId === "string" && /^(discord|youtube)__/.test(postId) ? await read<{text?:string}>("posts",postId) : undefined;
   const setup = Object.entries(input).filter(([,v])=>v != null).map(([k,v])=>k+" "+(typeof v === "string" ? v : JSON.stringify(v))).join("\n").slice(0,3000)
     + (post?.text ? "\nOriginal post\n"+post.text.slice(0,3000) : "");
+  // What can be quoted as his: words, not our field names, and no level that was worked out for him.
+  const { inferred: _, instrument: __, side: ___, ...given } = input as Record<string, unknown>;
+  if (trade) for (const k of ["entry","stop","target"] as const) if (isInferred(trade,k)) delete given[k];
+  const said = [...strings(given), post?.text?.slice(0,3000) ?? ""].filter(Boolean);
   const key = reviewKey(kind,id,instrument,source,item?.postId ?? item?.at);
-  return { ref, key, source, instrument, trade, setup, fingerprint:hash(setup) };
+  return { ref, key, source, instrument, trade, setup, said, fingerprint:hash(setup) };
 }
 type Context = NonNullable<Awaited<ReturnType<typeof context>>>;
 
@@ -55,22 +62,23 @@ Compare the specific call against up to five distinct, relevant explicit coach r
 For each check use the zero-based document index and an exact contiguous quote from that file as rule. Give a short factual explanation.
 Quote the setup verbatim as evidence. Prefer the original post, never treat an inferred level as explicitly given.
 A match needs direct evidence. A conflict requires an explicit contradiction. Use unknown and empty evidence when context is missing.
+A rule is 12 to 400 characters from one passage. Evidence is 5 to 400 characters of the coach's own words, never a field name. Keep an explanation under 300 characters.
 Do not infer chart structure from numeric prices. If nothing applies return an empty checks array. Never use later outcomes.`;
 const schema = { type:"object", additionalProperties:false, required:["checks"], properties:{checks:{type:"array",items:{
   type:"object", additionalProperties:false, required:["document","rule","evidence","verdict","explanation"],
   properties:{ document:{type:"integer"}, rule:{type:"string"}, evidence:{type:"string"}, explanation:{type:"string"},
     verdict:{type:"string",enum:["match","conflict","unknown"]} },
 }}}};
-async function compare(setup: string, docs: Lesson[], name: string) {
+async function compare(setup: string, said: string[], docs: Lesson[], name: string) {
   const client = new Anthropic({maxRetries:0, timeout:45000});
   const response = await client.messages.create({
-    model:name, max_tokens:1800, system,
-    messages:[{role:"user",content:JSON.stringify({setup,documents:docs.map(({text,title},document)=>({document,title,text}))})}],
-    output_config:{format:{type:"json_schema",schema}},
+    model:name, max_tokens:6000, system,
+    messages:[{role:"user",content:JSON.stringify({setup,documents:docs.map(({passages,title},document)=>({document,title,passages}))})}],
+    output_config:{effort:"low",format:{type:"json_schema",schema}},
   });
   const reply = response.content.find(c=>c.type === "text");
   if (!reply || response.stop_reason !== "end_turn") throw new Error("Incomplete comparison");
-  return verifyChecks(reply.text,setup,docs);
+  return verifyChecks(reply.text,said,docs);
 }
 
 type Library = { files: Awaited<ReturnType<typeof store.list>>; roster:Record<string,CoachSource> };
@@ -78,6 +86,7 @@ async function library(): Promise<Library> {
   const sources = await read<{sources:Record<string,CoachSource>}>("meta","sources");
   return { files:await store.list("brain"), roster:sources?.sources ?? {} };
 }
+const NO_FILES = "No verified coach files. Check the coach name or coaches folder in Trading Brain.";
 const running = new Map<string,Promise<ReviewView>>();
 async function evaluate(c: Context, auto: boolean, batch?: Library): Promise<ReviewView> {
   const base = {coach:c.source,model:model()};
@@ -86,10 +95,10 @@ async function evaluate(c: Context, auto: boolean, batch?: Library): Promise<Rev
   if (!ready()) return {...base,reason:"Reviews need an Anthropic key, enabled parsing and a positive daily limit."};
   const { files, roster } = batch ?? await library();
   const docs = lessons(files,c.source,roster,c.setup);
-  if (!docs.length) return {...base,reason:"No verified coach files. Check the coach name or coaches folder in Trading Brain."};
+  if (!docs.length) return {...base,reason:NO_FILES};
   if (auto && !(await automatic())) return base;
   if (!(await store.reserveReview(day(),limit()))) return {...base,reason:"Daily review limit reached. Resets at midnight UTC."};
-  const checks = await compare(c.setup,docs,base.model);
+  const checks = await compare(c.setup,c.said,docs,base.model);
   // A changed setup during the request is no longer the one just reviewed.
   const current = await context(c.ref);
   if (!current || current.key !== c.key || current.fingerprint !== c.fingerprint) {
@@ -156,17 +165,23 @@ export function registerPlaybook(app: Express) {
 
 // Read-only with respect to the trading systems. No wakeups or order dependencies.
 let busy = false, last = 0;
+const EVERY = 5*60000, HOUR = 3600000;
+// A trade that failed waits an hour, three times at most; a coach without files is looked up again after an hour.
 const retryAfter = new Map<string,number>();
+const failures = new Map<string,number>();
+const noFiles = new Map<string,number>();
+let pausedUntil = 0;
 export async function playbookTick(now = Date.now()) {
-  if (busy || !ready() || now-last < 60000) return;
+  if (busy || !ready() || now-last < EVERY || now < pausedUntil) return;
   busy = true;
   last = now;
   try {
     if (!(await automatic()) || await usage() >= limit()) return;
-    for (const [id,at] of retryAfter) if (at <= now) retryAfter.delete(id);
+    for (const wait of [retryAfter,noFiles]) for (const [id,at] of wait) if (at <= now) wait.delete(id);
     const known = new Set((await store.ids("playbookReviews")).map(d=>d.id));
     const trades = (await store.list("trades")).map(d=>({...JSON.parse(d.body),id:d.id} as CoachTrade))
       .filter(t=>t.status === "planned" && t.instrument && t.source && !known.has(reviewKey("trade",t.id,t.instrument,t.source)))
+      .filter(t => !retryAfter.has(t.id) && !noFiles.has(t.source) && (failures.get(t.id) ?? 0) < 3)
       .filter(t => {
         const at = Date.parse(String(t.postedAt ?? t.openedAt ?? t.date));
         return at <= now && now-at < PILOT_WAIT_MS && !(Date.parse(String(t.expiresAt)) <= now);
@@ -175,19 +190,22 @@ export async function playbookTick(now = Date.now()) {
     if (!trades.length) return;
     const batch = await library();
     if (!batch.files.length) return;
-    const missing = new Set<string>();
     let count = 0;
     for (const t of trades) {
-      if (missing.has(t.source) || retryAfter.has(t.id)) continue;
+      if (noFiles.has(t.source)) continue;
       const c = await context({kind:"trade",id:t.id,instrument:t.instrument});
       if (c?.trade?.status !== "planned") continue;
-      const result = await once(c,true,batch).catch(() => {
-        retryAfter.set(t.id,now+3600000);
-        console.error("[playbook] Automatic review failed. Retry deferred for one hour.");
+      const result = await once(c,true,batch).catch((err) => {
+        retryAfter.set(t.id,now+HOUR);
+        failures.set(t.id,(failures.get(t.id) ?? 0)+1);
+        // The key or the bill, not the trade: every other one would fail too, each using up the day's limit.
+        const refused = [400,401,402,403].includes(err?.status);
+        if (refused) pausedUntil = now+6*HOUR;
+        console.error(`[playbook] Automatic review failed. ${refused ? "All paused for six hours." : "Retry deferred for one hour."}`);
         return null;
       });
       if (!result) break;
-      if (!result.review) missing.add(c.source);
+      if (result.reason === NO_FILES) noFiles.set(c.source,now+HOUR);
       if (result.review && ++count >= 3) break;
       if (await usage() >= limit() || !(await automatic())) break;
     }

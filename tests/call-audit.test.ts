@@ -24,16 +24,19 @@ const route = async (query:object) => {
   await callAudit({query} as never,res as never);
   return res;
 };
-it("isolates price edits, ignores repeats and stale copies, and preserves the original message",async()=>{
+it("keeps an edit found by looking back beside the message, ignores repeats and stale copies, and leaves the message as it was",async()=>{
   await ingestPost(post);
   const old = db.get("posts/discord__2");
   const change = {...post,text:"SL 98 TP 130",editedAt:"2026-02-01T10:02:00Z"};
-  expect((await ingestPost(change)).stored).toBe(true);
-  expect((await ingestPost(change)).stored).toBe(false);
-  expect((await ingestPost({...change,editedAt:"2026-02-01T10:01:00Z"})).stored).toBe(false);
+  const back = (p: IntakePost) => ingestPost(p,new Date(),true);
+  expect((await back(change)).stored).toBe(true);
+  expect((await back(change)).stored).toBe(false);
+  expect((await back({...change,editedAt:"2026-02-01T10:01:00Z"})).stored).toBe(false);
   expect(db.get("posts/discord__2")).toBe(old);
   expect(JSON.parse(db.get("postEdits/discord__2")!)).toHaveLength(1);
-  expect((await ingestPost({...post,text:"SL 96"})).stored).toBe(true);
+  // The other reader's copy, worded a little differently: neither an edit nor news.
+  expect((await ingestPost({...post,text:"SL 96"})).stored).toBe(false);
+  expect(JSON.parse(db.get("postEdits/discord__2")!)).toHaveLength(1);
   expect(db.get("posts/discord__2")).toBe(old);
 });
 it("detects an edit behind the Discord cursor without importing unrelated older posts",async()=>{

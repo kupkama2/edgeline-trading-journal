@@ -30,11 +30,11 @@ it("restricts excerpts to exact coach metadata or a matching folder and rejects 
   expect(lessons([file("one")],"other",roster,setup)).toHaveLength(0);
 });
 it("requires both sides of the comparison and never counts duplicate rules as independent",()=>{
-  const verified=verifyChecks(answer,setup,docs);
+  const verified=verifyChecks(answer,[setup],docs);
   expect(grade(verified)).toBe("Aligned");
   expect(grade([{...verified[0],verdict:"conflict"},verified[1]])).toBe("Mixed");
   expect(grade([{...verified[0],verdict:"conflict"}])).toBe("Conflict");
-  const checks=verifyChecks(JSON.stringify({checks:[check,check,{...check,rule:"A made up rule with no citation"},{...check,rule:second,evidence:"invented"}]}),setup,docs);
+  const checks=verifyChecks(JSON.stringify({checks:[check,check,{...check,rule:"A made up rule with no citation"},{...check,rule:second,evidence:"invented"}]}),[setup],docs);
   expect(checks).toHaveLength(1);
   expect(grade(checks)).toBe("Unclear");
   expect(grade([])).toBe("Unclear");
@@ -59,11 +59,43 @@ it("only runs automatically after opt-in and never submits account or outcome fi
   expect(ask).not.toHaveBeenCalled();
   db.set("playbookSettings/reviews",JSON.stringify({on:true}));
   ask.mockResolvedValue({stop_reason:"end_turn",content:[{type:"text",text:answer}]});
-  await playbookTick(now+61000);
-  await playbookTick(now+122000);
+  await playbookTick(now+301000);
+  await playbookTick(now+602000);
   expect(ask).toHaveBeenCalledTimes(1);
   expect(JSON.stringify(ask.mock.calls)).not.toMatch(/777777|888888/);
   expect(db.get("trades/test")).toBe(trade);
   const review=[...db].find(([k])=>k.startsWith("playbookReviews/"))!;
   expect(JSON.parse(review[1])).toMatchObject({tradeId:"test",grade:"Aligned",planned:true,automatic:true});
+});
+
+it("keeps the good checks when one breaks a limit, and takes no rule stitched from two passages nor a field name as evidence",()=>{
+  const apart=lessons([{id:"l",version:1,body:JSON.stringify({coach:"one",text:rule+"\n\n"+second})}],"one",roster,setup);
+  const read=(...checks:object[])=>verifyChecks(JSON.stringify({checks}),[setup],apart);
+  expect(read({...check,explanation:"x".repeat(900)},{...check,rule:"Be patient"},{...check,rule:second,evidence:"Stop below the low"})).toHaveLength(2);
+  expect(read({...check,rule:rule+" "+second})).toHaveLength(0);
+  expect(read({...check,evidence:"note"},{...check,rule:second,evidence:"entry 100"})).toHaveLength(0);
+});
+it("gives a failing trade three tries, looks a coach without files up once an hour, and stops for all when the key is refused",async()=>{
+  vi.stubEnv("ANTHROPIC_API_KEY","fake");
+  vi.stubEnv("CALL_SHEET_PARSE","on");
+  const list=vi.spyOn((await import("../server/storage")).callSheetStore,"list");
+  const brainReads=()=>list.mock.calls.filter(([c])=>c==="brain").length;
+  let now=Date.now()+10*3600000;
+  const add=(id:string,source:string)=>db.set("trades/"+id,JSON.stringify({source,instrument:"ABC",entry:100,stop:95,side:"long",status:"planned",note:setup,openedAt:new Date(now-300000).toISOString()}));
+  db.set("playbookSettings/reviews",JSON.stringify({on:true}));
+  db.set("brain/lesson",file("one").body);
+  add("nofiles","stranger");
+  for(let i=0;i<10;i++) await playbookTick(now+=301000);
+  expect(brainReads()).toBe(1);
+  expect(ask).not.toHaveBeenCalled();
+  db.delete("trades/nofiles");
+  add("bad","one");
+  ask.mockRejectedValue(Object.assign(new Error("overloaded"),{status:529}));
+  for(let i=0;i<6;i++) await playbookTick(now+=3700000);
+  expect(ask).toHaveBeenCalledTimes(3);
+  add("next","one");
+  add("after","one");
+  ask.mockRejectedValue(Object.assign(new Error("no credit"),{status:400}));
+  for(let i=0;i<5;i++) await playbookTick(now+=3700000);
+  expect(ask).toHaveBeenCalledTimes(4);
 });

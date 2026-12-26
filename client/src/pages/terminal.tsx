@@ -241,6 +241,7 @@ function TerminalScreen({ view }: { view: View }) {
   const allowed = session.data?.terminal === true;
   const status = useTerminalStatus(allowed);
   const [, bookRoute] = useRoute("/terminal/:symbol/:account/:side");
+  const [, navigate] = useLocation();
   const [account, setAccount] = useState<string | null>(() => view.current?.account || bookRoute?.account || null);
   const accounts = status.data?.accounts ?? [];
   useEffect(() => {
@@ -314,7 +315,7 @@ function TerminalScreen({ view }: { view: View }) {
         </Card>
       )}
       {account && !acct && !status.isLoading && (
-        <p role="alert" className="p-3 text-sm text-amber-500">This account is unavailable. <a href="#/terminal" className="underline">Open Terminal</a></p>
+        <p role="alert" className="p-3 text-sm text-amber-500">This account is unavailable. <button type="button" className="underline" onClick={() => { setAccount(accounts[0]?.name ?? null); navigate("/terminal"); }}>Open Terminal</button></p>
       )}
       {acct && acct.hedgeMode === false && <HedgeModeBar account={acct.name} />}
 
@@ -375,7 +376,8 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   /** No trading account: the chart alone, on Hyperliquid's markets. */
   const chartOnly = !account;
   // Drawn again: back on the chart that was up.
-  const [was] = useState(() => (view.current?.account === account ? view.current : null));
+  // Another account keeps the market and timeframe too; only the ticket starts empty.
+  const [was] = useState(() => (view.current && !view.current.account === !account ? view.current : null));
   const [, fromBook] = useRoute("/terminal/:symbol/:account/:side");
   const [symbol, setSymbol] = useState(was?.symbol ?? fromBook?.symbol ?? (chartOnly ? "BTC" : "BTCUSDT"));
   const focusLayout = useLayout().version === "v5";
@@ -488,7 +490,10 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   const journalAll = useAllTrades().data;
   // Market tabs remember only the viewing context. Never restore order inputs or confirmations.
   useEffect(() => {
-    if (focusLayout && charted) setMarkets((prev) => visitMarket(prev, {symbol: charted, interval, feed}));
+    if (!focusLayout || !charted) return;
+    // Settled on, not passed through while a symbol is typed.
+    const t = setTimeout(() => setMarkets((prev) => visitMarket(prev, {symbol: charted, interval, feed})), 1_500);
+    return () => clearTimeout(t);
   }, [charted, interval, feed, focusLayout]);
   useEffect(() => {
     if (!focusLayout) return;
@@ -1826,7 +1831,8 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
               <b>{account} · {env === "live" ? "Live" : "Testnet"}</b> Hide panel ×
             </button>
           )}
-          {live && (!compact || panelOpen) && <ManagePanel action={action} setAction={setAction} key={live.t.id} live={live} book={book.data} rule={rule} last={last} account={account} onNewOrder={() => setTicketToo((v) => !v)} ticketOpen={ticketToo} />}
+          {/* Hidden, never taken away: it knows what is still being sent, so the same order cannot go twice. */}
+          {live && <ManagePanel action={action} setAction={setAction} key={live.t.id} live={live} book={book.data} rule={rule} last={last} account={account} onNewOrder={() => setTicketToo((v) => !v)} ticketOpen={ticketToo} />}
           {(!live || ticketToo) && (
             <div className="bg-card" data-testid="card-terminal-ticket">
               {/* margin mode · leverage · available */}
