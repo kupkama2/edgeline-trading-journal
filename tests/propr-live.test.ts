@@ -1059,6 +1059,26 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await m.proprLiveTick(now() + 200_000);
     expect((await doc()).trades.find((t) => t.id === "nv")).toBeUndefined();
   });
+  it("takes back an order of its own that no trade follows, and leaves alone anyone else's and a position's", async () => {
+    await begin();
+    await put(fresh({ id: "st", entry: 100, stop: 95, target: 115 }));
+    await put(fresh({ id: "sp", instrument: "BTC", entry: 100, stop: 95 }));
+    await tick();
+    expect(fake.on.filter((o) => o.base === "ABC")).toHaveLength(3);
+    // The record of both is lost, and both calls are held so that nothing is sent anew. One has filled meanwhile.
+    fake.fill(fake.entries.find((o) => o.base === "BTC"));
+    const d = await doc();
+    await store.set("meta", "proprLive", JSON.stringify({ ...d, trades: [], decisions: [] }), iso(Date.now()));
+    await put(fresh({ id: "st", entry: 100, stop: 95, target: 115, own: { hold: true } } as never));
+    await put(fresh({ id: "sp", instrument: "BTC", entry: 100, stop: 95, own: { hold: true } } as never));
+    // Somebody else's order on a coin of its own.
+    fake.orders.push({ ...fake.orders[0], orderId: "X1", intentId: "01HZZZZZZZZZZZZZZZZZZZZZZZ", base: "SOL", status: "open" });
+    await tick();
+    expect(fake.on.filter((o) => o.base === "ABC")).toEqual([]);
+    expect(fake.on.filter((o) => o.base === "SOL")).toHaveLength(1);
+    // The position keeps its stop.
+    expect(fake.on.filter((o) => o.base === "BTC" && o.type === "stop_market")).toHaveLength(1);
+  });
   it("ends a breakout whose orders keep going unfilled", async () => {
     await begin();
     mids.ABC = "98";

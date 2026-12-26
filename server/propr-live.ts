@@ -21,7 +21,7 @@ import { ownOf, postedAtSec } from "@shared/call-sheet-trades";
 import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
-import { BAND_BARS, CLOSE_FROM, CLOSE_MS, closesTf, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
+import { BAND_BARS, CLOSE_FROM, CLOSE_MS, closesTf, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
 import { LIVE_LIMITS, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, num, outOrder, results, stopOrder, targetOrder, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder } from "@shared/propr-live";
 import { callConfidence, pilotPlan, wasFilled, type PilotDoc } from "@shared/pilot";
 import { callSheetStore } from "./storage";
@@ -548,6 +548,26 @@ async function pass(now: number): Promise<void> {
       // One trade's trouble must not leave the others unwatched.
       console.error(`[propr-live] ${t.ticket.coin}: ${said(err)}`);
     }
+  }
+
+  // An order of ours that no trade follows (its record was lost between two servers at a deploy, say) is taken back:
+  // left there it would fill with nobody watching, and it keeps its coin taken. Ours is told by its id, which is
+  // made of the account, a call and the moment it was decided; anyone else's order is never touched, and neither
+  // is anything on a coin with a position, whose stop it may be.
+  try {
+    const followed = new Set(running().map((t) => t.ticket.coin));
+    const strays = (calls.size ? await listed.all().catch(() => [] as PxOrder[]) : []).filter((o) => isLive(o) && !followed.has(o.base) && !followed.has(o.asset ?? "") && !positions.some((p) => p.base === o.base && num(p.quantity) > 0));
+    const PARTS = ["entry", "stop", "target", "group"].flatMap((p) => [p, `${p}2`, `${p}3`, `${p}4`]);
+    for (const o of strays) {
+      const ms = ulidMs(o.intentId);
+      if (ms == null || now - ms > PROPR_LIMITS.staleWaitMs) continue;
+      const ours = Array.from(calls.keys()).some((id) => PARTS.some((part) => idOf(account, ms, id, part) === o.intentId));
+      if (!ours) continue;
+      await propr.cancel(account, o.orderId);
+      if (/limit/i.test(o.type) && !/take/i.test(o.type)) tell(`took back an order on ${o.base} that no trade here followed`);
+    }
+  } catch (err) {
+    console.error(`[propr-live] strays: ${said(err)}`);
   }
 
   const today = new Date(now).toISOString().slice(0, 10);
