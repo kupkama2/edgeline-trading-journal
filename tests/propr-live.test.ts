@@ -2402,6 +2402,26 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     // Never without one on the way.
     expect(fake.orders.filter((o) => o.type === "stop_market").every((o) => o.status !== "open" || o.triggerPrice === "98")).toBe(true);
   });
+  it("still tries his target after Propr refused some of his stops", async () => {
+    await begin();
+    await put(fresh({ id: "a" }));
+    await tick();
+    fake.fill(fake.entries[0]);
+    await tick();
+    await tick();
+    fake.refuse = (o) => o.type === "stop_market";
+    for (const stop of [96, 97, 98, 96, 97]) {
+      expect((await press("edit", "a", { stop })).status).toBe(200);
+      await tick();
+      await tick();
+    }
+    expect((await press("edit", "a", { target: 118 })).status).toBe(200);
+    await tick();
+    await tick();
+    expect(fake.on.filter((o) => o.type === "take_profit_limit").map((o) => o.triggerPrice)).toEqual(["118"]);
+    // The stop that was there all along still is.
+    expect(fake.on.filter((o) => o.type === "stop_market").map((o) => o.triggerPrice)).toEqual(["95"]);
+  });
   it("never leaves him without a stop when he goes back to the one before, however late Propr's list is", async () => {
     await begin();
     await put(fresh({ id: "a" }));
