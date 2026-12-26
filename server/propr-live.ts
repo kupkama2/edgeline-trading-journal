@@ -384,24 +384,28 @@ async function placed(doc: ProprLive, c: CoachTrade, mid: (coin: string) => Prom
   return { c: shiftCall(c, gap), market: await marketOf(account, other.coin, read.mid, fee), ...(gap ? { gap } : {}) };
 }
 
+/** A candle's close is taken for final this long after it ended: a read made in the same moment may have a trade less in it. */
+const FINAL_MS = 2_000;
+/** A candle that has just ended may be missing from the list for a moment: until this long after, the next pass reads it again. */
+const FRESH_MS = 20_000;
 const closes = new Map<string, { at: number; bars: number[]; ends: number[] }>();
 /**
  * The closes of a market's finished candles, oldest first, read at most once a minute, and again on the first pass
  * after one of its candles has ended: what was read up to a minute before that does not have the close a trade is out
- * on, or goes in on, and it was acted on that much later. Empty when they cannot be read: nothing is met by them.
+ * on, or goes in on, and it was acted on that much later. So does one made just after, that found the list without it. Empty when they cannot be read: nothing is met by them.
  */
 async function closesOf(coin: string, tf: CloseTf, n: number, now: number): Promise<number[]> {
   const key = `${coin} ${tf} ${n}`;
   const had = closes.get(key);
   const step = CLOSE_MS[CLOSE_FROM[tf] ?? tf];
-  if (had && now >= had.at && now - had.at < 60_000 && Math.floor(now / step) === Math.floor(had.at / step)) return had.bars;
+  if (had && now >= had.at && now - had.at < 60_000 && Math.floor(now / step) === Math.floor(had.at / step) && (now === had.at || had.at % step >= FRESH_MS)) return had.bars;
   let bars: number[] = [];
   let ends: number[] = [];
   try {
     const { coin: name } = await hlMarket(coin);
     // A timeframe the feed has no candles of is read from the ones it is made of: its close is the close of the last of them.
     const from = CLOSE_FROM[tf] ?? tf;
-    const got = (await readHlCandles(name, from as "15m" | "1h" | "4h" | "1d", now - (n + 2) * CLOSE_MS[tf], now)).candles.filter((b) => b.t + CLOSE_MS[from] <= now);
+    const got = (await readHlCandles(name, from as "15m" | "1h" | "4h" | "1d", now - (n + 2) * CLOSE_MS[tf], now)).candles.filter((b) => b.t + CLOSE_MS[from] <= now - FINAL_MS);
     const kept = from === tf ? got : got.filter((b) => closesTf(b.t + CLOSE_MS[from], tf));
     bars = kept.map((b) => b.c);
     ends = kept.map((b) => b.t + CLOSE_MS[from]);

@@ -2189,6 +2189,34 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(Number(fake.positions[0].quantity)).toBe(0);
     delete bars.ABC;
   });
+  it("reads a candle again that was not in the list yet, or not final, just after it closed", async () => {
+    await begin();
+    await put(fresh({ id: "cs", source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115, invalidation: "H4 close below 92" } as never));
+    for (let i = 0; i < 3; i++) await tick();
+    const k = (await doc()).trades[0].ticket;
+    fake.fill(fake.on.find((o) => !o.reduceOnly && Number(o.price) === k.entry)!);
+    for (let i = 0; i < 4; i++) await m.proprLiveTick(now() + 600_000 + i * 20_000);
+    const H4 = 14_400_000;
+    const end = Math.floor((now() + 5 * 3_600_000) / H4) * H4;
+    bars.ABC = [{ t: end - 3 * H4, c: 93 }, { t: end - 2 * H4, c: 93 }];
+    try {
+      // The moment it ends the list is still without it: that is not held for a minute.
+      await m.proprLiveTick(end + 300);
+      // A second later it is there, its last trade not yet in it: under his price, but not where it closes.
+      bars.ABC.push({ t: end - H4, c: 91.5 });
+      await m.proprLiveTick(end + 1_500, true);
+      expect((await doc()).trades[0].how).toBeUndefined();
+      bars.ABC[2].c = 92.5;
+      await m.proprLiveTick(end + 5_000, true);
+      expect((await doc()).trades[0].how).toBeUndefined();
+      bars.ABC[2].c = 91.5;
+      await m.proprLiveTick(end + 20_300);
+      expect((await doc()).trades[0].how).toBe("4h close below 92");
+      expect(Number(fake.positions[0].quantity)).toBe(0);
+    } finally {
+      delete bars.ABC;
+    }
+  });
   it("keeps a part that fills while an older ladder is taken back for its wider stop", async () => {
     await begin();
     await put(fresh({ id: "cs", source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115, invalidation: "H4 close below 92" } as never));
