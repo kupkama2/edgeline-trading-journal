@@ -45,9 +45,14 @@ describe.skipIf(!process.env.DATABASE_URL)("the record of real orders, when the 
   it("nor is the saved key taken for none until the next start", async () => {
     vi.resetModules();
     process.env.PROPR_API_KEY = "pk_test";
-    const { proprKey } = await import("../server/propr-api");
+    const { proprKey, saveProprKey } = await import("../server/propr-api");
     cut.on = true;
     await expect(proprKey()).rejects.toThrow("could not be read");
+    cut.on = false;
+    expect(await proprKey()).toBe("pk_test");
+    // A new one that never reached the database is not used as if it had: the next start would not have it.
+    cut.on = true;
+    await expect(saveProprKey("pk_other")).rejects.toThrow("was not saved");
     cut.on = false;
     expect(await proprKey()).toBe("pk_test");
     delete process.env.PROPR_API_KEY;

@@ -28,8 +28,9 @@ export async function proprKey(): Promise<string> {
 }
 export async function saveProprKey(key: string): Promise<void> {
   const at = new Date().toISOString();
-  await sql`INSERT INTO server_secrets (name, sealed, updated_at) VALUES ('propr', ${seal(key)}, ${at})
-    ON CONFLICT (name) DO UPDATE SET sealed = EXCLUDED.sealed, updated_at = EXCLUDED.updated_at`;
+  const [row] = await sql`INSERT INTO server_secrets (name, sealed, updated_at) VALUES ('propr', ${seal(key)}, ${at})
+    ON CONFLICT (name) DO UPDATE SET sealed = EXCLUDED.sealed, updated_at = EXCLUDED.updated_at RETURNING name`;
+  if (!row) throw new Error("the Propr key was not saved");
   saved = key;
 }
 
