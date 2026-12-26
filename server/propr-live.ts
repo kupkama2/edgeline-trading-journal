@@ -958,8 +958,12 @@ async function pass(now: number): Promise<void> {
   const tried = doc.testBoth;
   if (counts && tried?.state === "failed" && tried.coin && tried.ms && now - tried.ms < TEST_LATE_MS && !running().some((t) => t.ticket.coin === tried.coin)) {
     const its = new Set(["a", "b", "c"].map((n) => idOf(account, tried.ms!, TEST_BOTH_ID, `${n} entry`)));
-    const late = (await listed.all().catch(() => [] as PxOrder[])).filter((o) => its.has(o.intentId));
-    if (late.some(isLive) || (late.some((o) => num(o.cumulativeQuantity) > 0) && positions.some((p) => p.base === tried.coin))) await clear(account, tried.coin, 2);
+    // Those alone, and the position they are: anything else on the coin is the owner's.
+    for (const o of (await listed.all().catch(() => [] as PxOrder[])).filter((x) => its.has(x.intentId))) {
+      const p = positions.find((x) => x.positionId === o.positionId && x.base === tried.coin);
+      const work = p ? propr.send(account, [outOrder(account, p.base, orderSide(o), p.positionId, num(p.quantity), true, idOf(account, now, p.positionId, "late"))]) : isLive(o) ? propr.cancel(account, o.orderId) : null;
+      await work?.catch((err) => console.error(`[propr-live] late test order: ${said(err)}`));
+    }
   }
 
   // Taken back only because price left: the call still stands, and goes out again when price is near.

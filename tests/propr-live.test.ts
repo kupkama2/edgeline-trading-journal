@@ -895,8 +895,29 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     const late = { ...order(), orderId: "L1", intentId: m.idOf("acc", t.ms!, "test both", "a entry"), base: t.coin!, price: "101" };
     fake.orders.push(late);
     fake.fill(late);
+    // And one the owner has opened there himself since stays.
+    fake.positions.push(pos({ positionId: "H", base: t.coin!, positionSide: "short" }));
     await tick();
-    expect(fake.positions.every((p) => p.quantity === "0")).toBe(true);
+    expect(fake.positions.filter((p) => p.quantity !== "0").map((p) => p.positionId)).toEqual(["H"]);
+  });
+  it("knows a trade's stop and target by what they do, whatever else Propr says of them", async () => {
+    await begin();
+    for (const [id, side, entry, stop, target] of [["t1", "long", 100, 95, 115], ["t2", "short", 102, 107, 90]] as const) {
+      fake.orders = [];
+      fake.positions = [];
+      await put(fresh({ id, side, entry, stop, target }));
+      await tick();
+      const e = fake.entries[0];
+      // As if Propr had made them itself, and with the wrong word on whether they only take off.
+      for (const o of fake.orders.filter((x) => x !== e)) Object.assign(o, { intentId: `px-${o.orderId}`, reduceOnly: false, positionSide: o.side === "buy" ? "long" : "short" });
+      fake.fill(e);
+      for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 2000 + i * 200_000);
+      expect(fake.on.map((o) => o.type).sort()).toEqual(["stop_market", "take_profit_limit"]);
+      await put(fresh({ id, side, entry, stop, target, status: "win" }));
+      for (let i = 0; i < 6; i++) await tick();
+      expect((await doc()).trades.find((t) => t.id === id)!.state).toBe("done");
+      expect(fake.on).toEqual([]);
+    }
   });
   it("does not take the word of that test for another account", async () => {
     await begin();

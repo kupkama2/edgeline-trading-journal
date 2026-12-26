@@ -321,7 +321,8 @@ export const isLive = (o: Pick<PxOrder, "status">): boolean => LIVE_ORDER.includ
  * the position side Propr lists: it gives the stop and target of a short as "long" (seen on 26 Dec 2026).
  */
 export const orderSide = (o: Pick<PxOrder, "side" | "type" | "triggerPrice" | "reduceOnly">): "long" | "short" => {
-  const exit = o.reduceOnly ?? (num(o.triggerPrice) > 0 || /stop|take/i.test(o.type));
+  // A `reduceOnly` listed as false is not believed over a trigger: whether Propr lists it right for these is not known.
+  const exit = o.reduceOnly === true || num(o.triggerPrice) > 0 || /stop|take/i.test(o.type);
   return exit === (o.side === "sell") ? "long" : "short";
 };
 const DONE = ["win", "loss", "be", "closed"];
