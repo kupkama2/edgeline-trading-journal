@@ -8,24 +8,7 @@ export function Logo({ className = "" }: { className?: string }) {
       role="img"
       className={className}
     >
-      <rect
-        x="1"
-        y="1"
-        width="30"
-        height="30"
-        rx="8"
-        stroke="currentColor"
-        strokeOpacity="0.25"
-        strokeWidth="1.5"
-      />
-      <path
-        d="M6 23 L13 14 L18 19 L26 8"
-        stroke="currentColor"
-        strokeWidth="2.4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <circle cx="26" cy="8" r="2.6" fill="currentColor" />
+      <path fill="currentColor" d="M8 3h24l-5 7H3zM5 13h20l-5 6H0zM5 22h21l-5 7H0z" />
     </svg>
   );
 }

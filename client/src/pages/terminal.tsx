@@ -1234,30 +1234,36 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
             </div>
           )}
           {/* ticker strip */}
-          <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 overflow-hidden bg-card px-3 py-1.5" data-testid="bar-terminal-ticker">
-            <Input
-              ref={symbolInput}
-              aria-label="Market symbol"
-              list="terminal-symbols"
-              value={symbol}
-              onChange={(e) => setSymbol(e.target.value.toUpperCase().trim())}
-              className="h-7 w-28 border-0 bg-transparent px-0 font-sans text-base font-semibold uppercase tracking-tight shadow-none focus-visible:ring-0"
-              spellCheck={false}
-              data-testid="input-terminal-symbol"
-            />
-            <button type="button" onClick={() => setSwitching(true)} className="-ml-2 text-muted-foreground transition-colors hover:text-foreground" title="Switch chart (Tab)" data-testid="button-quick-switch">
-              <ArrowLeftRight className="h-3.5 w-3.5" />
-            </button>
-            {(charted ?? symbol) && (
-              <button type="button" onClick={() => pinNow(charted ?? symbol)} aria-pressed={onList} className={`-ml-2 transition-colors hover:text-foreground ${onList ? "text-foreground" : "text-muted-foreground"}`} title={onList ? "Take off the list" : "Add to the list"} data-testid="button-pin-market">
-                {onList ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
+          <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 bg-card px-3 py-2" data-testid="bar-terminal-ticker">
+            <div className="flex min-w-0 items-center gap-4">
+              <Input
+                ref={symbolInput}
+                aria-label="Market symbol"
+                list="terminal-symbols"
+                value={symbol}
+                onChange={(e) => setSymbol(e.target.value.toUpperCase().trim())}
+                className="h-7 w-28 border-0 bg-transparent px-0 font-sans text-base font-semibold uppercase tracking-tight shadow-none focus-visible:ring-0"
+                spellCheck={false}
+                data-testid="input-terminal-symbol"
+              />
+              <button type="button" onClick={() => setSwitching(true)} className="-ml-2 text-muted-foreground transition-colors hover:text-foreground" title="Switch chart (Tab)" data-testid="button-quick-switch">
+                <ArrowLeftRight className="h-3.5 w-3.5" />
               </button>
-            )}
-            {symbolOptions}
+              {(charted ?? symbol) && (
+                <button type="button" onClick={() => pinNow(charted ?? symbol)} aria-pressed={onList} className={`-ml-2 transition-colors hover:text-foreground ${onList ? "text-foreground" : "text-muted-foreground"}`} title={onList ? "Take off the list" : "Add to the list"} data-testid="button-pin-market">
+                  {onList ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
+                </button>
+              )}
+              {symbolOptions}
+            </div>
             {last != null && (
-              <span className={`flex items-center gap-1.5 font-mono text-lg font-semibold tabular-nums ${tk?.changePct != null ? (up ? UP : DOWN) : ""}`} data-testid="text-terminal-last">
-                {num(last)}
-                <span className={`inline-block h-1.5 w-1.5 rounded-full ${tapeLive ? "animate-pulse bg-gain" : "bg-muted-foreground/40"}`} aria-label={tapeLive ? "live" : "polling"} />
+              <span className="flex flex-col leading-tight" data-testid="text-terminal-last">
+                <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  Last · {candlesQ.isPlaceholderData ? "Updating" : sheetSymbol ? "Delayed" : tapeLive ? "Live" : "Polling"}
+                </span>
+                <span className="font-mono text-lg font-semibold tabular-nums">
+                  {num(last)}
+                </span>
               </span>
             )}
             {tk && (
@@ -1267,7 +1273,9 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                 {focusLayout ? (
                   <Popover>
                     <PopoverTrigger asChild>
-                      <button type="button" className="rounded-md border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground">24h range</button>
+                      <button type="button" className="rounded-md border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground" aria-label="24h range and volume">
+                        24h range<span className="hidden sm:inline"> &amp; volume</span>
+                      </button>
                     </PopoverTrigger>
                     <PopoverContent className="flex w-auto flex-wrap gap-5 p-3" align="start">
                       <Tick k="High" v={tk.high != null ? num(tk.high) : "—"} />
@@ -1282,7 +1290,10 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                 <Tick k={`24h vol (${quote})`} v={tk.quoteVolume != null ? fmtAmount(tk.quoteVolume, 0) : "—"} />
                   </>
                 )}
-                <Tick k="Funding / countdown" v={`${tk.fundingRate != null ? `${(tk.fundingRate * 100).toFixed(4)}%` : "—"}${fundingIn != null ? ` / ${hhmmss(fundingIn)}` : ""}`} tone={tk.fundingRate != null ? (tk.fundingRate >= 0 ? UP : DOWN) : ""} />
+                <span className="flex items-center gap-4">
+                  <Tick k="Funding rate" v={tk.fundingRate != null ? `${(tk.fundingRate * 100).toFixed(4)}%` : "—"} />
+                  {fundingIn != null && <Tick k="Next funding in" v={hhmmss(fundingIn)} />}
+                </span>
               </>
             )}
             {hlSymbol && <span className="text-[12px] text-muted-foreground" data-testid="text-terminal-chart-only">{chartOnly ? "Hyperliquid" : "Hyperliquid · chart only"}</span>}
@@ -1759,14 +1770,14 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
           {(!live || ticketToo) && (
             <div className="bg-card" data-testid="card-terminal-ticket">
               {/* margin mode · leverage · available */}
-              <div className="flex items-center gap-2 border-b border-border/40 px-3 py-2">
+              <div className="flex flex-wrap items-center gap-2 border-b border-border/40 px-3 py-2">
                 <span className="rounded bg-secondary px-2 py-0.5 text-[12px] font-medium">Hedge</span>
                 <label className="flex items-center rounded bg-secondary px-2 py-0.5 text-[12px] font-medium">
                   <input value={leverage} onChange={(e) => setLeverage(e.target.value.replace(/[^\d.]/g, ""))} inputMode="decimal" className="w-6 bg-transparent text-right font-mono outline-none" data-testid="input-terminal-leverage" />
                   <span>×</span>
                 </label>
-                <span className={`ml-auto font-mono text-[12px] text-muted-foreground ${focusLayout ? "xl:hidden" : ""}`}>
-                  Avbl <span className="text-foreground">{free != null ? fmtAmount(free, 2) : "—"}</span> {quote}
+                <span className="ml-auto font-mono text-xs tabular-nums text-muted-foreground">
+                  Available <span className="text-foreground">{free != null ? fmtAmount(free, 2) : "—"}</span> {quote}
                 </span>
               </div>
               <div className="space-y-3 p-3">
@@ -1842,10 +1853,10 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                 )}
 
                 {sized && problems.length === 0 ? (
-                  <div className="grid grid-cols-2 gap-x-4 gap-y-0.5 font-mono text-[12px] text-muted-foreground" data-testid="text-terminal-sized">
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 rounded-lg border border-border bg-background/50 p-3 text-xs tabular-nums text-muted-foreground" data-testid="text-terminal-sized">
                     <span>Size</span><span className="text-right text-foreground">{sized.qty} {rule?.baseAsset}</span>
-                    <span>Notional</span><span className="text-right text-foreground">{fmtAmount(sized.notional, 2)}</span>
-                    <span>Risk</span><span className={`text-right ${DOWN}`}>{fmtAmount(sized.riskDollars, 2)}</span>
+                    <span>Notional ({quote})</span><span className="text-right text-foreground">{fmtAmount(sized.notional, 2)}</span>
+                    <span>Risk ({quote})</span><span className={`text-right font-semibold ${DOWN}`}>{fmtAmount(sized.riskDollars, 2)}</span>
                     {plan && rewardToRisk(plan.entryPrice, plan.stop, plan.targets[0]) != null && (
                       <>
                         <span>To target</span><span className={`text-right ${UP}`}>{rewardToRisk(plan.entryPrice, plan.stop, plan.targets[0])!.toFixed(2)}R</span>
@@ -2074,8 +2085,9 @@ function ManagePanel({
             <span>· {ref.leverage}×</span>
           </span>
         </div>
-        <div className="mt-2 flex items-end justify-between gap-3">
+        <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
           <div>
+            <div className="mb-1 text-xs text-muted-foreground">{resting ? "Resting order" : "Unrealized P&L"}</div>
             {pos && !resting ? (
               <div className={`font-mono text-2xl font-semibold leading-none tabular-nums ${tone(pos.unrealized)}`} data-testid="text-manage-upnl">
                 {fmtMoney(pos.unrealized)}
@@ -2089,17 +2101,21 @@ function ManagePanel({
             </div>
           </div>
           {pos && !resting && (
-            <div className="grid grid-cols-3 gap-x-3 text-right font-mono text-[12px] tabular-nums" data-testid="text-manage-position">
+            <div className="grid w-full grid-cols-3 gap-2 border-t border-border/60 pt-2 text-sm tabular-nums" data-testid="text-manage-position">
               <div><div className="text-[11px] uppercase tracking-wider text-muted-foreground">mark</div>{num(pos.markPrice)}</div>
-              <div><div className="text-[11px] uppercase tracking-wider text-muted-foreground">liq</div>{pos.liquidationPrice != null ? num(pos.liquidationPrice) : "—"}</div>
-              <div><div className="text-[11px] uppercase tracking-wider text-muted-foreground">on for</div>{heldFor ?? "—"}</div>
+              <div><div className="text-[11px] uppercase tracking-wider text-muted-foreground">Liq. price</div>{pos.liquidationPrice != null ? num(pos.liquidationPrice) : "—"}</div>
+              <div><div className="text-[11px] uppercase tracking-wider text-muted-foreground">Duration</div>{heldFor ?? "—"}</div>
             </div>
           )}
         </div>
-        <p className="mt-2 font-mono text-[11px] text-muted-foreground/80">
-          idea · {num(ref.idea?.entry ?? t.entryPrice)} · stop {(ref.idea?.stop ?? t.initialStop) != null ? num((ref.idea?.stop ?? t.initialStop)!) : "—"} · target{" "}
-          {(ref.idea?.targets[0] ?? t.initialTarget) != null ? num((ref.idea?.targets[0] ?? t.initialTarget)!) : "—"}
-        </p>
+        <div className="mt-3 rounded-lg bg-background/60 p-2.5">
+          <p className="mb-1.5 text-xs font-medium text-muted-foreground">Original plan</p>
+          <dl className="grid grid-cols-3 gap-2 text-xs tabular-nums">
+            <div><dt className="text-muted-foreground">Entry</dt><dd>{num(ref.idea?.entry ?? t.entryPrice)}</dd></div>
+            <div><dt className="text-muted-foreground">Stop</dt><dd>{(ref.idea?.stop ?? t.initialStop) != null ? num((ref.idea?.stop ?? t.initialStop)!) : "—"}</dd></div>
+            <div><dt className="text-muted-foreground">Target 1</dt><dd>{(ref.idea?.targets[0] ?? t.initialTarget) != null ? num((ref.idea?.targets[0] ?? t.initialTarget)!) : "—"}</dd></div>
+          </dl>
+        </div>
         {!resting && <PlanWatchLine t={t} ref_={ref} mark={pos?.markPrice ?? last} />}
       </div>
 
@@ -2333,9 +2349,9 @@ const DOWN = "text-loss";
 
 function Tick({ k, v, tone = "" }: { k: string; v: string; tone?: string }) {
   return (
-    <span className="flex flex-col leading-tight">
-      <span className="text-[11px] text-muted-foreground">{k}</span>
-      <span className={`font-mono text-[12px] tabular-nums ${tone}`}>{v}</span>
+    <span className="flex flex-col gap-0.5 whitespace-nowrap leading-tight">
+      <span className="text-xs text-muted-foreground">{k}</span>
+      <span className={`font-mono text-[13px] font-medium tabular-nums ${tone}`}>{v}</span>
     </span>
   );
 }
@@ -2372,16 +2388,16 @@ function BottomPanel({ account, mine, book, selectedId, onSelect }: { account: s
   ];
   return (
     <div className="min-w-0 overflow-hidden bg-card" data-testid="card-terminal-book">
-      <div className="flex items-center gap-5 border-b border-border/40 px-3 text-[12px] font-medium">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border/40 px-3 text-[12px] font-medium">
         {tabs.map((x) => (
           <button key={x.id} type="button" onClick={() => setTab(x.id)} aria-pressed={tab === x.id} className={`-mb-px border-b-2 py-2 transition-colors ${tab === x.id ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`} data-testid={`tab-terminal-${x.id}`}>
             {x.label}
             {x.n > 0 && <span className="ml-1 text-muted-foreground">({x.n})</span>}
           </button>
         ))}
-        <span className="ml-auto text-[11px] text-muted-foreground">{account}</span>
+        <span className="ml-auto max-w-full break-all text-[11px] text-muted-foreground">{account}</span>
       </div>
-      <div className="overflow-x-auto">
+      <div className="terminal-book-scroll overflow-auto" role="region" aria-label={tabs.find((item) => item.id === tab)?.label} tabIndex={0}>
         {tab === "positions" && <PositionsTable account={account} mine={mine} book={book} selectedId={selectedId} onSelect={onSelect} unmanaged={unmanaged} />}
         {tab === "orders" && <OrdersTable account={account} mine={mine} orders={orders} />}
         {tab === "log" && (
@@ -2423,16 +2439,16 @@ function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }
   const posFor = (symbol: string, side: "LONG" | "SHORT") => positions.find((p) => p.symbol === symbol && p.positionSide === side);
   if (mine.length === 0 && unmanaged.length === 0) return <p className="px-3 py-6 text-center text-[12px] text-muted-foreground">No open positions.</p>;
   return (
-    <table className="w-full min-w-[560px] border-collapse">
+    <table className="terminal-positions w-full min-w-[560px] border-collapse">
       <thead>
         <tr className="border-b border-border/30">
           <th className={TH}>Symbol</th>
           <th className={TH}>Size</th>
           <th className={TH}>Entry / Mark</th>
           <th className={TH}>Margin / Liq.</th>
-          <th className={TH}>PNL (ROI %) / R</th>
-          <th className={TH}>TP / SL</th>
-          <th className={`${TH} text-right`}></th>
+          <th className={TH}>P&L (ROI) / R</th>
+          <th className={TH}>Protection</th>
+          <th className={`${TH} text-right`}>Actions</th>
         </tr>
       </thead>
       <tbody className="divide-y divide-border/30">
@@ -2453,7 +2469,8 @@ function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }
           return (
             <tr
               key={t.id}
-              className={`cursor-pointer transition-colors ${selected ? "bg-secondary/40" : "hover:bg-secondary/20"}`}
+              aria-current={selected ? "true" : undefined}
+              className={`cursor-pointer transition-colors ${selected ? "bg-primary/10" : "hover:bg-secondary/40"}`}
               onClick={() => onSelect({ t, ref })}
               role="button"
               tabIndex={0}
@@ -2465,7 +2482,7 @@ function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }
             >
               <td className={TD}>
                 <div className="flex items-center gap-2">
-                  <span className="font-sans text-[12px] font-semibold">{ref.symbol}</span>
+                  <span className="font-sans text-[12px] font-semibold"><SymbolIcon symbol={ref.symbol} size={14} />{ref.symbol}</span>
                   <span className={`rounded px-1 py-px text-[11px] font-semibold ${long ? "bg-gain/15 text-gain" : "bg-loss/15 text-loss"}`}>{long ? "Long" : "Short"} {ref.leverage}x</span>
                   {t.status === "pending" && <span className="rounded bg-secondary px-1 py-px text-[11px] uppercase tracking-wider text-muted-foreground">resting</span>}
                 </div>
@@ -2495,9 +2512,9 @@ function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }
                 )}
               </td>
               <td className={`${TD} leading-tight`}>
-                <div className={UP}>{br.targets.length ? br.targets.map((o) => num(o.stopPrice!)).join(" / ") : "—"}</div>
+                <div className={UP}><span className="text-muted-foreground">TP </span>{br.targets.length ? br.targets.map((o) => num(o.stopPrice!)).join(" / ") : "—"}</div>
                 <div className={stopPx == null ? `${DOWN} font-semibold` : DOWN}>
-                  {stopPx != null ? num(stopPx) : "no stop"}
+                  <span className="text-muted-foreground">SL </span>{stopPx != null ? num(stopPx) : "no stop"}
                   {waiting && <span className="ml-1 text-[11px] text-muted-foreground">on fill</span>}
                 </div>
               </td>
