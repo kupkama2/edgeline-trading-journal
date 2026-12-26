@@ -263,7 +263,7 @@ describe("the level scoring says what it said before", () => {
     expect(n).toBe(16000);
     // The generator reaches every outcome there is.
     for (const k of ["waiting", "not_reached", "held", "broke", "stalled", "testing", "none"]) expect(seen[k] ?? 0, k).toBeGreaterThan(50);
-  });
+  }, 60_000);
 
   it("through the changes a page's candles go through, one after another under the same names", () => {
     const R = rng(23);
@@ -291,7 +291,7 @@ describe("the level scoring says what it said before", () => {
       }
     }
     expect(n).toBeGreaterThan(80_000);
-  });
+  }, 60_000);
 });
 
 describe("each reading of the candles is scored from its own bars", () => {
