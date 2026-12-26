@@ -414,7 +414,12 @@ const strayTries = new Map<string, number>();
 /** How old an order must be before it counts as one nobody follows. */
 const STRAY_AGE_MS = 3 * 60_000;
 /** When this server began (ms). For its first minutes the one it replaces may still be making passes. */
-const BEGAN = Date.now();
+let began = Date.now();
+export const setBegan = (ms: number): void => void (began = ms);
+/** No new trade is sent this soon after the start; what is on is followed as ever. */
+const SETTLE_MS = 3 * 60_000;
+/** The lost ladder waits longer: it is sent again only once. */
+const LOST_MS = 6 * 60_000;
 /**
  * Trades whose resting order the server being replaced at a deploy took back by mistake (26 Dec 2026), by the call
  * and the moment it was sent: sent again, once, when that server is surely gone.
@@ -620,7 +625,7 @@ async function pass(now: number): Promise<void> {
   }
   // Taken back only because price left: the call still stands, and goes out again when price is near.
   const back = new Set(doc.trades.filter((t) => t.state === "done" && AGAIN.includes(t.how ?? "") && !t.filledAt && !t.quit).map((t) => t.id));
-  if (now - BEGAN > STRAY_AGE_MS) for (const t of doc.trades) if (t.state === "done" && t.how === "cancelled" && !t.filledAt && LOST[t.id] === t.at) back.add(t.id);
+  if (now - began > LOST_MS) for (const t of doc.trades) if (t.state === "done" && t.how === "cancelled" && !t.filledAt && LOST[t.id] === t.at) back.add(t.id);
   if (back.size) {
     for (const t of doc.trades) if (back.has(t.id) && t.how === "did not fill") (doc.unfilled ??= {})[t.id] = (doc.unfilled[t.id] ?? 0) + 1;
     doc.trades = doc.trades.filter((t) => !back.has(t.id));
@@ -642,7 +647,8 @@ async function pass(now: number): Promise<void> {
     if (at < SEEDED_BEFORE && c && c.status === "planned" && triggerOf(c)?.close && !doc.trades.some((t) => t.id === id && t.state !== "resting")) delete doc.triggered![id];
   }
 
-  if (!off) {
+  // Not while the server this one replaces may still act on a record without it: it would take the order back.
+  if (!off && now - began > SETTLE_MS) {
     const seen = new Set(doc.decisions.map((d) => d.id));
     const fresh = Array.from(calls.values())
       .map((c) => ({ c, posted: saidSec(c) }))
