@@ -61,6 +61,8 @@ export interface ProprTicket {
   size: number;
   /** Dollars lost at the stop, fees in and out included. */
   risk: number;
+  /** The part of the usual risk its coach is set to that this one was sized at (1 left out). */
+  share?: number;
   /** The coach was already in: taken at the price then, not at his entry. */
   market?: true;
   /**
@@ -106,8 +108,21 @@ export interface ProprBook {
   /** Of today's result and of the one in all, the loss (zero or negative) that `openRisk` does not hold already: what is closed, and what nobody follows. */
   lost?: number;
   lostAll?: number;
-  /** The side each coin is taken on. */
-  sides: Map<string, "long" | "short">;
+  /** The sides each coin is taken on. */
+  sides: Map<string, Set<"long" | "short">>;
+  /** The account was seen to hold a long and a short of one coin apart: a trade is then only kept out by one on its own side. */
+  both?: boolean;
+}
+export const takeSide = (book: Pick<ProprBook, "sides">, coin: string, side: "long" | "short"): void => {
+  const on = book.sides.get(coin);
+  if (on) on.add(side);
+  else book.sides.set(coin, new Set([side]));
+};
+/** What is on or rests on the coin that keeps a trade out, or null. */
+function sideTaken(book: ProprBook, coin: string, side: "long" | "short"): string | null {
+  const on = book.sides.get(coin);
+  if (on?.has(side)) return `already ${side} ${coin}`;
+  return on?.size && !book.both ? `opposes the ${side === "long" ? "short" : "long"} on ${coin}` : null;
 }
 
 /**
@@ -131,7 +146,7 @@ export function proprBook(doc: ProprDoc, positions: PilotPos[], nowMs: number): 
     const still = p && per > 0 ? Math.max(0, ((p.side === "long" ? 1 : -1) * (p.entry - p.stop)) / per) * p.left : 1;
     book.openRisk += t.risk * still;
     book.margin += ((t.size * t.entry) / proprLeverage(t.coin)) * (p?.left ?? 1);
-    book.sides.set(t.coin, t.side);
+    takeSide(book, t.coin, t.side);
   }
   return book;
 }
@@ -459,28 +474,29 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
     if (away / entry > 0.8 / (m.leverage ?? 1)) return no("the stop is past where Propr closes it");
   }
 
-  const other = book.sides.get(m.coin);
-  if (other) return no(other === plan.side ? `already ${other} ${m.coin}` : `opposes the ${other} on ${m.coin}`);
+  const taken = sideTaken(book, m.coin, plan.side);
+  if (taken) return no(taken);
   if (book.day <= -PROPR_LIMITS.dayLoss * size) return no("the day's loss limit is reached");
 
   // Half when a price was worked out, or the condition it waits for was: the scan lists what it inferred.
   const inferred = workedOut(t);
-  const sized = (rate: number, of = share) => {
+  const sized = (rate: number, of: number) => {
     // The owner's own word on this call's size, within what the limits below still allow.
     const risk = size * rate * (inferred ? 0.5 : 1) * times(scale, of);
     return sizeHlPlan({ asset: 0, szDecimals: m.szDecimals, long, entry, stop: plan.stop, target: plan.target, risk: (risk * away) / (away + entry * 2 * fee) });
   };
   const roomy = (notional: number) => book.margin + notional / (m.leverage ?? proprLeverage(m.coin)) <= PROPR_LIMITS.margin * size;
   const rate = !m.other || clearCall(t) ? PROPR_LIMITS.risk : OTHER.risk;
-  let z = sized(rate);
+  let of = share;
+  let z = sized(rate, of);
   // A coach set above the usual size, and no margin for that: the usual size, as he had before, not none.
-  if (share > 1 && !z.problems.length && !roomy(z.notional)) z = sized(rate, 1);
+  if (share > 1 && !z.problems.length && !roomy(z.notional)) z = sized(rate, (of = 1));
   // A near stop on a market with little leverage can need more margin than there is: the small size then, not none.
-  if (m.other && clearCall(t) && !z.problems.length && !roomy(z.notional)) z = sized(OTHER.risk);
+  if (m.other && clearCall(t) && !z.problems.length && !roomy(z.notional)) z = sized(OTHER.risk, of);
   if (z.problems.length) return no(z.problems[0]);
   const loss = z.loss + z.notional * 2 * fee;
   if (!roomy(z.notional)) return no("needs too much margin");
-  return { ticket: { coin: m.coin, side: plan.side, entry: z.entry, stop: z.stop, target: z.target, size: z.size, risk: Math.round(loss * 100) / 100, ...(now ? { market: true as const } : {}) }, why: null };
+  return { ticket: { coin: m.coin, side: plan.side, entry: z.entry, stop: z.stop, target: z.target, size: z.size, risk: Math.round(loss * 100) / 100, ...(of === 1 ? {} : { share: of }), ...(now ? { market: true as const } : {}) }, why: null };
 }
 
 /**
@@ -500,8 +516,8 @@ function laddered(t: CoachTrade, plan: { side: "long" | "short"; entry: number; 
   const start = inside ? m.mid : near;
   const first = inside ? m.mid * (1 + dir * PROPR_LIMITS.cross) : near;
 
-  const other = book.sides.get(m.coin);
-  if (other) return no(other === plan.side ? `already ${other} ${m.coin}` : `opposes the ${other} on ${m.coin}`);
+  const taken = sideTaken(book, m.coin, plan.side);
+  if (taken) return no(taken);
   if (book.day <= -PROPR_LIMITS.dayLoss * size) return no("the day's loss limit is reached");
 
   // The zone is his own: the one price written down for it is not what is traded, so it does not halve the size.
@@ -525,7 +541,7 @@ function laddered(t: CoachTrade, plan: { side: "long" | "short"; entry: number; 
   const loss = every.reduce((x, r) => x + r.size * (Math.abs(r.entry - z.stop) + r.entry * 2 * PROPR_FEE), 0);
   const notional = every.reduce((x, r) => x + r.size * r.entry, 0);
   if (book.margin + notional / (m.leverage ?? proprLeverage(m.coin)) > PROPR_LIMITS.margin * size) return share > 1 ? laddered(t, plan, zone, m, size, book, scale, 1) : no("needs too much margin");
-  return { ticket: { coin: m.coin, side: plan.side, entry: z.entry, stop: z.stop, target: z.target, size: z.size, risk: Math.round(loss * 100) / 100, ...(inside ? { market: true as const } : {}), rungs }, why: null };
+  return { ticket: { coin: m.coin, side: plan.side, entry: z.entry, stop: z.stop, target: z.target, size: z.size, risk: Math.round(loss * 100) / 100, ...(share === 1 ? {} : { share }), ...(inside ? { market: true as const } : {}), rungs }, why: null };
 }
 
 /* -------------------------------- the orders ------------------------------- */

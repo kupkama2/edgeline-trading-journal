@@ -109,7 +109,7 @@ function CoachSizes({ id, paper }: { id: string; paper: number }) {
         <CoachSize
           id="propr-size"
           name="Propr risk"
-          title="Real orders, per trade. Half when part of the setup was worked out, an eighth on small trades beside crypto. Counts from the next order: those already out or on keep their size. No room for a larger size that day: the usual one."
+          title="Real orders, per trade. Half when part of the setup was worked out, an eighth on small trades beside crypto. Counts from the next call: orders already out keep their size. No room for a larger size that day: the usual one."
           now={Math.round(usual * coachShare(live.coach, id, live.size) * 100) / 100}
           min={usual * COACH_MIN}
           max={usual * COACH_MAX}

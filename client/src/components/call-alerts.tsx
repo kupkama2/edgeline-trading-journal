@@ -92,7 +92,8 @@ function tell(fresh: CallAlert[], toast: ReturnType<typeof useToast>["toast"]) {
 }
 
 function Watcher() {
-  const sheet = useCallSheet();
+  // Each symbol's last bar is all an alert looks at: every page used to download every candle for it.
+  const sheet = useCallSheet("last");
   const { toast } = useToast();
   // The first click or key wakes the sound, so it can ring later in a tab left alone.
   useEffect(() => primeChimeOnTouch(), []);

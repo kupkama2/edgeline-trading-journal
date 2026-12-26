@@ -892,7 +892,7 @@ export const CHAT_TOOLS = [
       "How each coach does and what his trades risk: his record on the paper pilot (finished, won, R, dollars), his risk per trade there, and his risk per trade on Propr (real orders). " +
       "Read it for any question about which coach does well or what size he trades at. With coach and paper it sets his paper risk, at once: only when he asks for it, and say in one line what you saved. " +
       "His Propr risk is not set here: use propr_act with do coach, which he presses. When he names a size and does not say which of the two, set the paper one and say that the Propr one stands. " +
-      "A new paper size counts for trades not filled yet, a new Propr size for the next orders: one already out keeps its size (propr_act, scale, changes that one). Compare coaches in R, as their sizes differ.",
+      "A new paper size counts for trades not filled yet, a new Propr size for the next calls: an order already out keeps its size (propr_act, scale, changes that one). Compare coaches in R, as their sizes differ.",
     schema: z.object({ coach: z.string().min(1).max(200).optional(), paper: z.number().positive().optional() }),
     input_schema: obj({ coach: { type: "string", description: "His id or name. Left out: every coach." }, paper: { type: "number", description: "Dollars per trade on paper, 10 to 1000." } }, []),
     run: async (userId, input) => {
