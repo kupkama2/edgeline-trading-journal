@@ -1,5 +1,5 @@
 import { SymbolIcon } from "@/components/symbol-icon";
-import { useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowDown, ArrowUp, Pin } from "lucide-react";
 import { CAPTURE_BAND, TIMEFRAMES, type ScreenerRow, type Timeframe } from "@shared/screener";
 import { cvdFor } from "@shared/flow";
@@ -7,6 +7,7 @@ import { sectorOf } from "@shared/sectors";
 import { tickerOf, type FollowedMark } from "@shared/position-moves";
 import { ACCEL_ARROW, fmtPct, fmtUsd, fmtX, heat } from "@/lib/screener";
 import { useClickOrDouble } from "@/components/screener/chart";
+import { rowWindow, widestRows, WINDOW_OVER, type RowWindow } from "@/lib/screener-window";
 
 export type Filter = "all" | "candidates" | "fast" | "weakest" | "diverging";
 
@@ -142,6 +143,44 @@ export function ScreenerTable({
     return sorted;
   }, [rows, tf, filter, sort, q, sector]);
 
+  /*
+   * Only the rows on screen are drawn, and a margin each side: with all 530
+   * a sort, a filter or a key in the search laid out twenty thousand elements.
+   * Until the page is measured it is the first rows, which is what is on screen.
+   */
+  const bodyRef = useRef<HTMLTableSectionElement>(null);
+  const [win, setWin] = useState<RowWindow>({ from: 0, to: WINDOW_OVER });
+  const count = shown.length;
+  useEffect(() => {
+    if (count <= WINDOW_OVER) return;
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      const body = bodyRef.current;
+      if (!body) return;
+      // One row's height off a drawn row: the first is the spacer once scrolled.
+      const rowH = body.querySelector<HTMLElement>("tr[data-row]")?.offsetHeight || 28;
+      const next = rowWindow(count, rowH, body.getBoundingClientRect().top, window.innerHeight);
+      setWin((was) => (was.from === next.from && was.to === next.to && was.rowH === rowH ? was : { ...next, rowH }));
+    };
+    const soon = () => (frame ||= requestAnimationFrame(measure));
+    measure();
+    // Captured: whichever element scrolls the page, and the table's own sideways scroll costs nothing.
+    window.addEventListener("scroll", soon, { capture: true, passive: true });
+    window.addEventListener("resize", soon);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", soon, { capture: true });
+      window.removeEventListener("resize", soon);
+    };
+  }, [count, shown]);
+  const windowed = count > WINDOW_OVER;
+  const to = windowed ? Math.min(count, Math.max(win.to, 1)) : count;
+  const from = windowed ? Math.min(win.from, Math.max(0, to - 1)) : 0;
+  const rowH = win.rowH ?? 28;
+  // Drawn out of sight: the rows with the widest cell of each column, so the columns do not move as the table scrolls.
+  const sizers = useMemo(() => (windowed ? widestRows(shown, (r) => cellWidths(r, tf, followed), NAMES_KEPT).map((i) => shown[i]) : []), [windowed, shown, tf, followed]);
+
   if (shown.length === 0) {
     // In the table but filtered out is a different answer from not in the table.
     const elsewhere = q && filter !== "all" ? rows.filter((r) => r.coin.toLowerCase().includes(q)).length : 0;
@@ -199,8 +238,16 @@ export function ScreenerTable({
             <th className="px-1 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Flags</th>
           </tr>
         </thead>
-        <tbody>
-          {shown.map((r) => {
+        <tbody ref={bodyRef}>
+          {from > 0 && (
+            <tr aria-hidden>
+              <td colSpan={COLUMNS} className="p-0" style={{ height: from * rowH }} />
+            </tr>
+          )}
+          {[...shown.slice(from, to), ...sizers].map((r, i) => {
+            // A sizer is the same row, collapsed: it gives the columns its width and nothing else.
+            const sizer = i >= to - from;
+            const tid = (id: string) => (sizer ? undefined : id);
             const m = r.tf[tf];
             const f = r.flags[tf];
             const cvd = cvdFor(r.flow, r.spot, tf);
@@ -208,29 +255,35 @@ export function ScreenerTable({
             const rose = st?.rating != null && st.ratingWas != null ? st.rating - st.ratingWas : null;
             const alpha = r.price?.[tf]?.alpha ?? null;
             const on = charted.has(r.coin);
-            return (
+            const drawn = (
               <tr
-                key={r.coin}
+                key={sizer ? `sizer:${r.coin}` : r.coin}
                 className={`cursor-pointer border-t border-border/40 transition-colors hover:bg-secondary/40 focus-visible:bg-secondary/40 focus-visible:outline-none ${f.candidate ? "bg-gain/5" : ""}`}
-                onClick={() => onOpen(r.coin)}
-                // A row is opened by keyboard too: Enter on it, as on a button.
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && e.target === e.currentTarget) onOpen(r.coin);
-                }}
-                aria-label={`Open ${r.coin}`}
-                data-testid={`screener-row-${r.coin}`}
+                {...(sizer
+                  ? { "aria-hidden": true, inert: "", style: { visibility: "collapse" as const } }
+                  : {
+                      "data-row": "",
+                      onClick: () => onOpen(r.coin),
+                      // A row is opened by keyboard too: Enter on it, as on a button.
+                      tabIndex: 0,
+                      onKeyDown: (e: React.KeyboardEvent) => {
+                        if (e.key === "Enter" && e.target === e.currentTarget) onOpen(r.coin);
+                      },
+                      "aria-label": `Open ${r.coin}`,
+                      "data-testid": `screener-row-${r.coin}`,
+                    })}
               >
                 {/* The whole cell is the dot's target, and a near miss does not open the coin. */}
                 <td className={`sticky left-0 z-10 p-0 align-middle ${f.candidate ? CANDIDATE_CELL : "bg-card"}`} onClick={(e) => e.stopPropagation()}>
                   <button
                     type="button"
                     className="group/dot flex h-7 w-5 items-center justify-center"
+                    tabIndex={sizer ? -1 : undefined}
                     onClick={() => onToggleChart(r.coin)}
                     title={on ? "Take off the chart" : "Put on the chart"}
                     aria-label={on ? `Take ${r.coin} off the chart` : `Put ${r.coin} on the chart`}
                     aria-pressed={on}
-                    data-testid={`screener-chart-${r.coin}`}
+                    data-testid={tid(`screener-chart-${r.coin}`)}
                   >
                     <span className={`h-3 w-3 rounded-full border transition-colors ${on ? "border-sky-400 bg-sky-400" : "border-border group-hover/dot:border-sky-400"}`} />
                   </button>
@@ -242,15 +295,16 @@ export function ScreenerTable({
                   <button
                     type="button"
                     className={`touch-manipulation rounded px-0.5 hover:text-sky-400 ${on ? "text-sky-400" : ""}`}
+                    tabIndex={sizer ? -1 : undefined}
                     title={on ? "Click to take it off the chart; double-click to keep only it" : "Click to put it on the chart; double-click to keep only it"}
                     {...clicks(r.coin, () => onToggleChart(r.coin), () => onSolo(r.coin))}
-                    data-testid={`screener-name-${r.coin}`}
+                    data-testid={tid(`screener-name-${r.coin}`)}
                   >
                     <SymbolIcon symbol={r.coin} size={14} />
                     {r.coin}
                   </button>
                   {r.pinned && (
-                    <span className="ml-0.5 inline-flex text-muted-foreground" title="Pinned from the search: read whatever its volume. Unpin in the settings." data-testid={`screener-pinned-${r.coin}`}>
+                    <span className="ml-0.5 inline-flex text-muted-foreground" title="Pinned from the search: read whatever its volume. Unpin in the settings." data-testid={tid(`screener-pinned-${r.coin}`)}>
                       <Pin className="h-2.5 w-2.5" />
                     </span>
                   )}
@@ -268,7 +322,7 @@ export function ScreenerTable({
                             ? `${who} holds ${m.name} (${m.symbol}), unchanged lately.${share} Matched on the ticker: check it is the same asset.`
                             : `${who} ${m.state === "closed" ? "closed" : up ? (m.fresh ? "opened" : "is adding to") : "is cutting"} ${m.name} (${m.symbol}). ${m.how}. Last change ${m.lastDate}.${m.state === "closed" ? "" : share} Matched on the ticker: check it is the same asset.`
                         }
-                        data-testid={`screener-followed-${r.coin}-${m.portfolio}`}
+                        data-testid={tid(`screener-followed-${r.coin}-${m.portfolio}`)}
                       >
                         {m.portfolio === "sigil" ? "Sigil" : "Astekz"}
                         {held ? "" : up ? " ▲" : " ▼"}
@@ -276,7 +330,7 @@ export function ScreenerTable({
                     );
                   })}
                   {r.error && (
-                    <span className="ml-1 inline-flex items-center gap-0.5 rounded border border-amber-500/50 px-1 text-[11px] font-medium uppercase text-amber-500" title={r.error} data-testid={`screener-error-${r.coin}`}>
+                    <span className="ml-1 inline-flex items-center gap-0.5 rounded border border-amber-500/50 px-1 text-[11px] font-medium uppercase text-amber-500" title={r.error} data-testid={tid(`screener-error-${r.coin}`)}>
                       <AlertTriangle className="h-2.5 w-2.5" /> err
                     </span>
                   )}
@@ -299,7 +353,7 @@ export function ScreenerTable({
                 <td
                   className={`whitespace-nowrap px-1 py-1 text-right font-mono ${st?.rating == null ? "text-muted-foreground" : st.rating >= 80 ? "text-gain" : st.rating <= 20 ? "text-loss" : ""}`}
                   title={st?.rating != null ? `RS rating ${st.rating} of 99${st.ratingWas != null ? `, ${st.ratingWas} a week ago` : ""}` : "No rating: too few bars"}
-                  data-testid={`screener-rating-${r.coin}`}
+                  data-testid={tid(`screener-rating-${r.coin}`)}
                 >
                   {st?.rating ?? "—"}
                   {rose != null && Math.abs(rose) >= 10 && <span className={`ml-0.5 text-[11px] ${rose > 0 ? "text-gain" : "text-loss"}`}>{rose > 0 ? "▲" : "▼"}{Math.abs(rose)}</span>}
@@ -315,7 +369,7 @@ export function ScreenerTable({
                 </td>
                 <td className={`whitespace-nowrap px-1 py-1 text-right font-mono ${m.rvol != null && m.rvol >= rvolMin ? "text-gain" : ""}`}>{fmtX(m.rvol)}</td>
                 <td className={`whitespace-nowrap px-1 py-1 text-right font-mono ${r.fundingAnnual != null && r.fundingAnnual > 0.3 ? "text-amber-500" : ""}`}>{fmtPct(r.fundingAnnual, 0)}</td>
-                <td className="whitespace-nowrap px-1 py-1 text-right" title={signalTitle(r, tf)} data-testid={`screener-score-${r.coin}`}>
+                <td className="whitespace-nowrap px-1 py-1 text-right" title={signalTitle(r, tf)} data-testid={tid(`screener-score-${r.coin}`)}>
                   <SignalDots s={r.signals?.[tf]} />
                 </td>
                 <td className={`whitespace-nowrap px-1 py-1 text-right font-mono ${rsiTone(r.price?.[tf]?.rsi)}`}>{r.price?.[tf]?.rsi != null ? r.price[tf].rsi!.toFixed(0) : "—"}</td>
@@ -326,7 +380,7 @@ export function ScreenerTable({
                       ? `Binance ${cvd.source === "perp" ? "perp" : "spot"} ${cvd.symbol}: net taker buying ${fmtPct(cvd.value)} of volume over ${cvd.window}${r.spot && r.flow ? `; spot 24h ${fmtPct(r.spot.cvd24h)}, perp 24h ${fmtPct(r.flow.cvd24h)}` : ""}`
                       : (flowNote ?? "No Binance spot pair or perp for this coin")
                   }
-                  data-testid={`screener-cvd-${r.coin}`}
+                  data-testid={tid(`screener-cvd-${r.coin}`)}
                 >
                   {fmtPct(cvd?.value)}
                   {cvd && <span className="ml-0.5 text-[11px] text-muted-foreground">{cvd.source === "perp" ? "p" : "s"}</span>}
@@ -338,7 +392,7 @@ export function ScreenerTable({
                 <td className="hidden whitespace-nowrap px-1 py-1 text-right font-mono sm:table-cell">{fmtUsd(r.volume24h)}</td>
                 <td className="whitespace-nowrap px-1 py-1">
                   <span className="inline-flex gap-1">
-                    {f.candidate && <Flag tone="emerald" testId={`screener-candidate-${r.coin}`} title="Candidate: top 10% and accelerating, with volume, not leverage-driven">Cand</Flag>}
+                    {f.candidate && <Flag tone="emerald" testId={tid(`screener-candidate-${r.coin}`)} title="Candidate: top 10% and accelerating, with volume, not leverage-driven">Cand</Flag>}
                     {f.movingFast && !f.candidate && <Flag tone="sky" title="Moving fast: top 10% by RS and accelerating">Fast</Flag>}
                     {f.volumeConfirmed && <Flag tone="muted" title="Volume-confirmed">Vol</Flag>}
                     {r.leverageDriven && <Flag tone="amber" title="Leverage-driven: top-decile funding with open interest jumping">Lev</Flag>}
@@ -349,11 +403,60 @@ export function ScreenerTable({
                 </td>
               </tr>
             );
+            // What is below the screen stands as one empty row, ahead of the sizers.
+            return i === to - from && to < count ? (
+              <Fragment key="below">
+                <tr aria-hidden>
+                  <td colSpan={COLUMNS} className="p-0" style={{ height: (count - to) * rowH }} />
+                </tr>
+                {drawn}
+              </Fragment>
+            ) : (
+              drawn
+            );
           })}
         </tbody>
       </table>
     </div>
   );
+}
+
+/** The table's columns: the dot, the coin, the timeframes and the twelve after them. */
+const COLUMNS = 2 + TIMEFRAMES.length + 11;
+
+/** A name's width in the page's own font, in letters: W and M are wide, I, 1 and the colon narrow. */
+const nameWidth = (name: string) => name.length + 0.4 * (name.match(/[WM@]/gi)?.length ?? 0) - 0.5 * (name.match(/[Iil1:.j]/g)?.length ?? 0);
+/** The name is not in the table's fixed-width font: its four widest by this count are kept, not one. */
+const NAMES_KEPT = [4];
+
+/**
+ * How wide each of a row's cells is, in characters and near enough: which
+ * row's cell is the widest of its column is all that is read from it.
+ */
+function cellWidths(r: ScreenerRow, tf: Timeframe, followed?: Map<string, FollowedMark[]>): number[] {
+  const f = r.flags[tf];
+  const st = r.strength;
+  const cvd = cvdFor(r.flow, r.spot, tf);
+  const rose = st?.rating != null && st.ratingWas != null ? st.rating - st.ratingWas : null;
+  const marks = followed?.get(tickerOf(r.coin)) ?? [];
+  const div = r.signals?.[tf]?.divergence;
+  // Each flag is its word and the badge around it.
+  const flags = [f.candidate ? 6 : f.movingFast ? 6 : 0, f.volumeConfirmed ? 5 : 0, r.leverageDriven ? 5 : 0, f.weakest ? 6 : 0, div ? 6 : 0];
+  return [
+    nameWidth(r.coin) + (r.pinned ? 2 : 0) + marks.reduce((n, m) => n + (m.portfolio === "sigil" ? 7 : 8) + (m.state === "held" ? 0 : 2), 0) + (r.error ? 6 : 0),
+    ...TIMEFRAMES.map((t) => fmtPct(r.tf[t].rs).length + (t === tf ? (r.tf[t].accel ? 2 : 0) + (r.tf[t].breakout ? 2 : 0) : 0)),
+    String(st?.rating ?? "—").length + (rose != null && Math.abs(rose) >= 10 ? 2 + String(Math.abs(rose)).length : 0),
+    fmtPct(r.price?.[tf]?.alpha ?? null).length,
+    st?.capture == null ? 1 : 1 + Math.abs(st.capture).toFixed(2).length,
+    fmtX(r.tf[tf].rvol).length,
+    fmtPct(r.fundingAnnual, 0).length,
+    r.signals?.[tf] ? 8 : 1,
+    r.price?.[tf]?.rsi != null ? r.price[tf].rsi!.toFixed(0).length : 1,
+    fmtPct(cvd?.value).length + (cvd ? 2 : 0),
+    fmtPct(r.positioning?.oi1d ?? r.oiChange).length + (r.positioning?.read ? 3 : 0),
+    fmtUsd(r.volume24h).length,
+    flags.reduce((a, b) => a + b, 0),
+  ];
 }
 
 export const OI_READ = {
