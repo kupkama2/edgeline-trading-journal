@@ -83,6 +83,7 @@ const walked = new Map<string, { rows: number; page: number }>();
 /** Until when lists are read a page after the other again (ms), and how long that was last time: Propr asked for fewer requests while pages were read side by side. */
 let apart = { until: 0, ms: 0 };
 const APART_MS = 10 * 60_000;
+const APART_MOST_MS = 24 * 3_600_000;
 /** `fn` over `xs`, `n` at a time, the answers in the order of `xs`. The first failure is the whole's. */
 async function sideBySide<A, B>(xs: A[], n: number, fn: (x: A) => Promise<B>): Promise<B[]> {
   const out = new Array<B>(xs.length);
@@ -111,8 +112,9 @@ async function sideBySide<A, B>(xs: A[], n: number, fn: (x: A) => Promise<B>): P
  * them: a pass waits for the slowest of them, not for one after the other, and a long-lived account's list is as many
  * pages as it has hundreds of orders. They are the same requests. The list ends as it always did, on a page from where
  * the rows read so far end that brings nothing new: when it has grown since, it is read on from there, a page after the
- * other. Pages that do not join up (the server cut them shorter than last time, the list shrank) are not used: the list
- * is read from its start, as it was before.
+ * other. Each page begins on the last row of the one before, and has to show the same row there: an order that came in
+ * between two answers moves the rows along, and one of them would be in neither. Pages that do not join up (that, or the
+ * server cut them shorter than last time, or the list shrank) are not used: the list is read from its start, as it was before.
  */
 async function all<T>(path: string, params: Record<string, string>, idOf: (x: T) => string): Promise<T[]> {
   const got = new Map<string, T>();
@@ -131,33 +133,36 @@ async function all<T>(path: string, params: Record<string, string>, idOf: (x: T)
   let asked = 0;
   let longest = 0;
   const had = walked.get(key);
-  if (had && Date.now() >= apart.until) {
+  if (had && had.page > 1 && Date.now() >= apart.until) {
     const offsets: number[] = [];
-    for (let at = 0; at < had.rows && offsets.length < 399; at += had.page) offsets.push(at);
-    offsets.push(had.rows);
+    for (let at = 0; at < had.rows - 1 && offsets.length < 399; at += had.page - 1) offsets.push(at);
+    offsets.push(had.rows - 1);
     let pages: T[][];
     try {
       pages = await sideBySide(offsets, SIDE_BY_SIDE, page);
     } catch (err) {
       walked.delete(key);
       // Told to slow down: a page after the other for a while, longer each time it happens.
-      if (err instanceof ProprNoAnswer && err.slow) {
-        const ms = Math.min(Math.max(APART_MS, apart.ms * 2), 24 * 3_600_000);
+      // The lists of one pass are read together, and told so together: that is once. After a day without it, it starts over.
+      if (err instanceof ProprNoAnswer && err.slow && Date.now() >= apart.until) {
+        const ms = Date.now() - apart.until > APART_MOST_MS ? APART_MS : Math.min(Math.max(APART_MS, apart.ms * 2), APART_MOST_MS);
         apart = { until: Date.now() + ms, ms };
       }
       throw err;
     }
-    // Each page reaches the one after it: no row between two of them was left unread.
-    if (pages.every((p, i) => i === pages.length - 1 || p.length >= offsets[i + 1] - offsets[i])) {
-      let last = 0;
+    // Each page reaches the one after it, and the row they share is the same one: none was left unread between them.
+    const joins = (p: T[], i: number) => {
+      if (i === pages.length - 1) return true;
+      const shared = p[offsets[i + 1] - offsets[i]];
+      return shared !== undefined && pages[i + 1].length > 0 && idOf(shared) === idOf(pages[i + 1][0]);
+    };
+    if (pages.every(joins)) {
       for (const p of pages) {
-        const before = got.size;
         for (const x of p) got.set(idOf(x), x);
-        last = got.size - before;
         longest = Math.max(longest, p.length);
       }
-      // The page from where the rows end brought nothing new: the list is as long as it was.
-      if (!last && got.size === had.rows) return done(longest);
+      // The page on its last row brought that row and nothing after it: the list is as long as it was.
+      if (pages[pages.length - 1].length === 1 && got.size === had.rows) return done(longest);
       asked = pages.length;
     }
   }
