@@ -7,7 +7,7 @@ import { scopedKey } from "@/lib/scoped-storage";
 import { candlesQuery, drawn, type Candle } from "@/lib/terminal";
 import { baseOf, foldBars, tfMs } from "@/lib/timeframes";
 import { num } from "@/components/trade-shared";
-import { distanceToDeep, evidence, reviewResult, freshBar, guidesFromChart, reactions, type Reaction } from "@shared/drawing-continuations";
+import { distanceToDeep, evidence, reviewResult, scanFresh, guidesFromChart, reactions, type Reaction } from "@shared/drawing-continuations";
 
 const date = (t:number) => new Date(t).toLocaleString(undefined,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
 const row = "flex w-full items-center gap-2 rounded px-2 py-2 text-left hover:bg-secondary focus-visible:bg-secondary";
@@ -51,7 +51,7 @@ export const ContinuationScan = memo(function ContinuationScan({markets,interval
     const raw:Candle[] = q.data?.candles ?? [];
     const bars = base===interval ? raw : foldBars(raw,ms);
     const last = bars.at(-1);
-    if (!last || q.isError || q.isPlaceholderData || !freshBar(last.t,ms,Date.now())) { missing++; return []; }
+    if (!last || q.isError || q.isPlaceholderData || !scanFresh(last.t,ms,Date.now())) { missing++; return []; }
     const guides = guidesFromChart(m.json,bars,interval,ms);
     const seen = new Set<string>();
     return reactions(bars,guides).flatMap(r=>{
@@ -80,7 +80,7 @@ export const ContinuationScan = memo(function ContinuationScan({markets,interval
       <span>{page.length ? (start+1)+"–"+(start+page.length)+" of " : ""}{candidates.length} with drawings{missing ? " · "+missing+" unavailable" : ""}</span>
       {candidates.length>8 && <button type="button" disabled={start+8>=candidates.length} className="disabled:opacity-40" onClick={()=>setOffset(start+8)}>Next</button>}
     </div>
-    <p className="px-2 text-[11px] text-muted-foreground">Current watchlist · latest untapped .786 per side · nearby drawings first · refreshes every 30s while open</p>
+    <p className="px-2 text-[11px] text-muted-foreground">Current watchlist · latest untapped .786 per side · nearby drawings first · prices can lag a candle</p>
   </div>;
 });
 
@@ -114,12 +114,15 @@ export function ContinuationHistory({market,interval,matches}:{market:string; in
   },[key]);
   const [failed,setFailed] = useState(false);
   const [filter,setFilter] = useState("All");
+  const unclear = new Set<string>();
   const results = matches.flatMap(({leg,side,guide,t}):Review[]=>{
+    const id = JSON.stringify([side,t]);
     const result = reviewResult(leg);
-    if (!result) return [];
-    return [{id:JSON.stringify([side,t]),at:t,side,source:guide.name,price:leg.levels[0].price,result}];
+    if (!result) { unclear.add(id); return []; }
+    return [{id,at:t,side,source:guide.name,price:leg.levels[0].price,result}];
   });
-  const all = new Map(kept.map(r=>[r.id,r]));
+  // A saved result that later candles made unclear is dropped, or says so when it was marked.
+  const all = new Map(kept.flatMap(r=>!unclear.has(r.id) ? [[r.id,r] as const] : r.grade ? [[r.id,{...r,result:"Unclear"}] as const] : []));
   for (const r of results) all.set(r.id,{...r,grade:all.get(r.id)?.grade});
   const rows = [...all.values()].sort((a,b)=>b.at-a.at).slice(0,100);
   const json = JSON.stringify(rows);

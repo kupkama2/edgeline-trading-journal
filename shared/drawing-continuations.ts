@@ -47,13 +47,15 @@ export function guidesFromChart(json:string, bars:Candle[], interval:string, ms:
     const [a,b] = d.points, {id,style} = d;
     if (!valid(a)) continue;
     const t = a.time*1000;
-    if (t > last) continue;
+    // A horizontal line runs both ways, so one drawn right of the last candle still counts.
+    if (t >= last+ms && d.kind !== "horizontal-line") continue;
     if (d.kind === "horizontal-line" || d.kind === "horizontal-ray") {
       guides.push({id,name:"Line",since:t,price:a.price});
     } else if (d.kind === "anchored-vwap") {
       if (style?.vwapSource && style.vwapSource !== "hlc3") continue;
-      const since = snap(t);
-      if (since == null || !complete(since,last)) continue;
+      // The chart sums from the first candle opening at or after the anchor.
+      const since = bars.find(b=>b.t>=t)?.t;
+      if (since == null || since-t >= ms || !complete(since,last)) continue;
       const points = anchoredMean(bars,since);
       const price = points.at(-1)?.v;
       if (price != null) guides.push({id,name:"AVWAP",since,price,curve:new Map(points.map(p=>[p.t,p.v]))});
@@ -126,6 +128,9 @@ export function distanceToDeep(leg:Leg, side:Direction, last:number) {
   const gap = (side==="long" ? last-level.price : level.price-last)/level.price;
   return gap>0 && Number.isFinite(gap) ? gap : null;
 }
+
+// The scan's candles may be the read before this one: one candle behind is still usable there.
+export const scanFresh = (t:number, ms:number, now:number) => freshBar(t,ms,now) || freshBar(t,ms,now-ms);
 
 export function freshBar(t:number, ms:number, now:number) {
   return ms>0 && t<=now && now<t+ms;

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe,expect,it } from "vitest";
-import { approach, canNotify, distanceToDeep, evidence, guidesFromChart, reactions, reviewResult } from "../shared/drawing-continuations";
+import { approach, canNotify, distanceToDeep, evidence, guidesFromChart, reactions, reviewResult, scanFresh } from "../shared/drawing-continuations";
 import { firstPullback } from "../shared/retracement-assist";
 
 const ms = 60_000;
@@ -28,16 +28,21 @@ describe("chart drawings as independent evidence",()=>{
   it("does not revive hidden, unsupported, future or broken shapes",()=>{
     expect(read(null,{}, {...line,hidden:true},{...line,visibility:{minutes:{on:false}}},
       {...fib,style:{fibLevelsBasedOnLogScale:true}}, {...vwap,style:{vwapSource:"open"}},
-      {...line,points:[point(8,101)]}, {...profile,style:{vp:{rows:24}}})).toEqual([]);
+      {...line,kind:"horizontal-ray",points:[point(8,101)]}, {...profile,style:{vp:{rows:24}}})).toEqual([]);
     expect(guidesFromChart("broken",bars,"1m",ms)).toEqual([]);
   });
   it("resolves seconds inside a candle and computes AVWAP at each close without looking ahead",()=>{
-    const [g] = read(vwap);
+    const inside = read(vwap)[0];
+    // As drawn: an anchor inside a candle starts at the next one.
+    expect(inside.since).toBe(2*ms);
+    expect(inside.curve!.has(ms)).toBe(false);
+    const onGrid = {...vwap,points:[point(1,102)]};
+    const [g] = read(onGrid);
     expect(g.since).toBe(ms);
     expect(g.curve!.get(ms)).toBeCloseTo((101+103+103)/3);
     expect(g.curve!.get(ms)).not.toBe(g.price);
     expect(reactions(bars,[g]).some(r=>r.t===2*ms && r.side==="long")).toBe(true);
-    expect(guidesFromChart(JSON.stringify([vwap,profile]),bars.slice(1),"1m",ms)).toEqual([]);
+    expect(guidesFromChart(JSON.stringify([onGrid,profile]),bars.slice(1),"1m",ms)).toEqual([]);
     expect(guidesFromChart(JSON.stringify([vwap,profile]),bars.filter(b=>b.t!==2*ms),"1m",ms)).toEqual([]);
   });
   it("uses a separate profile range, never invents volume or sees its own formation as a reaction",()=>{
@@ -47,6 +52,10 @@ describe("chart drawings as independent evidence",()=>{
     expect(reactions(bars,guides).every(r=>r.t>3*ms)).toBe(true);
     expect(guidesFromChart(JSON.stringify([vwap,profile]),bars.map(b=>({...b,v:undefined})),"1m",ms)).toEqual([]);
   });
+  it("keeps a horizontal line drawn right of the last candle",()=>{
+    expect(evidence(read({...line,points:[point(8,102.2)]}),leg,102.14).map(g=>g.name)).toEqual(["Line"]);
+    expect(read({...line,kind:"horizontal-ray",points:[point(5.5,102.2)]})).toHaveLength(1);
+  });
   it("requires a closed rejection and deduplicates drawings touching the same wick",()=>{
     const guides = read(line,{...line,id:"copy"});
     expect(reactions(bars.slice(0,2),guides)).toEqual([]);
@@ -54,6 +63,7 @@ describe("chart drawings as independent evidence",()=>{
     const short = [bar(1,98,100,99),bar(2,99,101,100),bar(3,96,98,97)];
     expect(reactions(short,guides)).toMatchObject([{side:"short",t:2*ms}]);
     expect(reactions([bars[0],short[1],short[2]],guides)).toEqual([]);
+    expect(reactions([short[0],bars[1],bars[2]],guides)).toEqual([]);
   });
 });
 
@@ -77,6 +87,9 @@ describe("first pullback review and opt-in alert",()=>{
     expect(canNotify(bars,leg,ms,tick+ms,tick+ms)).toBe(false);
     expect(canNotify(bars.filter(b=>b.t!==3*ms),leg,ms,tick,tick)).toBe(false);
   });
+  it("lets the scan read one candle behind, never two",()=>{
+    expect([5.5,6.5,7].map(n=>scanFresh(5*ms,ms,n*ms))).toEqual([true,true,false]);
+  });
   it("separates a .66-only run from a pending or ambiguous pullback",()=>{
     expect(reviewResult(leg)).toBe(".66 tested");
     expect(reviewResult(firstPullback([...bars,bar(6,104,111)],1,"long")!)).toBe(".66 only");
@@ -91,4 +104,9 @@ it("keeps Setup and the watchlist available on both chart entry points",()=>{
       expect(source,page).toContain(feature);
     }
   }
+});
+
+it("treats the scan's address as the Terminal in the shell and the chat",()=>{
+  expect(readFileSync("client/src/components/v3/shell-v3.tsx","utf8")).toContain('location === "/continuations"');
+  expect(readFileSync("client/src/components/chat-panel.tsx","utf8").match(/terminal\|continuations/g)).toHaveLength(2);
 });

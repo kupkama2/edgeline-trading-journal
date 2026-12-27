@@ -132,8 +132,14 @@ export function useRetracementAssist(market:string, interval:string, recent:Cand
   const eligible = chart.feed!=="sheet" && !!view?.levels.length && view.levels[0].touch==null
     && (!active?.drawing || guides.some(g=>g.id===active.drawing));
   useEffect(()=>{
-    if (armed && !eligible) setAlert(undefined);
-  },[armed,eligible]);
+    if (!armed || eligible) return;
+    setAlert(undefined);
+    // Price can jump straight through the level: say so rather than switch off silently.
+    if (active && view?.levels[0]?.touch!=null && !notified.current.has(armKey)) {
+      notified.current.add(armKey);
+      toast({title:chart.symbol+" · "+active.side+" · .786 reached",description:interval});
+    }
+  },[armed,eligible,active,view,armKey,chart.symbol,interval,toast]);
   useEffect(()=>{
     const last = bars.at(-1), now = Date.now();
     if (!armed || !eligible || !active || !view?.leg || !last || !canNotify(bars,view.leg,ms,chart.tick,now)
