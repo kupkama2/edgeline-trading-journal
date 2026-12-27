@@ -35,3 +35,9 @@ it("stays on the bar and at zero past either end", () => {
   const lefts = (total: number) => Array.from(renderToStaticMarkup(createElement(ChallengeRange, { size: 10_000, total, day: 0 })).matchAll(/left:([-\d.]+)%/g), (m) => Number(m[1]));
   for (const x of [...lefts(-900), ...lefts(5000)]) expect(x >= 0 && x <= 100).toBe(true);
 });
+
+it("draws the daily drawdown, the start and the account in their places between fail and pass", () => {
+  const html = renderToStaticMarkup(createElement(ChallengeRange, { size: 10_000, total: 100, day: 40 }));
+  const marks = Array.from(html.matchAll(/<span class="absolute[^"]*"[^>]*style="left:([\d.]+)%"/g), (m) => Number(m[1]));
+  expect(marks.map((v) => Math.round(v * 100) / 100)).toEqual([22.39, 37.5, 43.75]);
+});
