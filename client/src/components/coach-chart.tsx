@@ -1,3 +1,4 @@
+import { coachInterval } from "@shared/coach-interval";
 import { distantTarget, openingInterval } from "@/lib/position-frame";
 import { positionFeed } from "@/lib/position-bars";
 /**
@@ -75,13 +76,13 @@ function useChartSetup(charted: string | null, tf: Tf, feed: Feed, on = true) {
   };
 }
 
-const TfBar = ({ tf, setTf, children }: { tf: Tf; setTf: (x: Tf) => void; children?: ReactNode }) => (
+const TfBar = ({ tf, setTf, children, original }: { original?: Tf; tf: Tf; setTf: (x: Tf) => void; children?: ReactNode }) => (
   <div className="flex items-center gap-0.5 px-1.5 pt-1">
     {children}
     <span className="ml-auto flex items-center gap-0.5">
       {TFS.map((x) => (
-        <button key={x} type="button" onClick={() => setTf(x)} aria-pressed={tf === x} className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${tf === x ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"}`}>
-          {x === "1d" ? "1D" : x}
+        <button key={x} title={original===x ? "Coach’s chart interval" : undefined} type="button" onClick={() => setTf(x)} aria-pressed={tf === x} className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${tf === x ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"}`}>
+          {x === "1d" ? "1D" : x}{x===original && <span className="text-amber-500" aria-label="Coach’s interval"> ·</span>}
         </button>
       ))}
     </span>
@@ -237,7 +238,8 @@ export default function CoachChart({
   onHoverLine?: (line: number | null) => void;
 }) {
   const sym = instrument.toUpperCase();
-  const [tf, setTf] = useState<Tf>("15m");
+  const original = coachInterval(post?.calls[0]?.items?.find(i=>i.instrument===instrument)?.chartTimeframe);
+  const [tf, setTf] = useState<Tf>(()=>original ?? "15m");
   const { charted, feed, candles, held, loading } = useSheetBars(sym, tf);
   const last = candles.length ? candles[candles.length - 1].c : null;
   const levels = useCoachLevels(charted, last, feed, coach, post);
@@ -300,7 +302,7 @@ export default function CoachChart({
   };
   return (
     <div className="min-w-0 rounded-md border border-border" data-testid={`coach-chart-${sym}`}>
-      <TfBar tf={tf} setTf={setTf}>
+      <TfBar tf={tf} setTf={setTf} original={original}>
         {!post && (trading.length > 0 || anyBox) && trading.length < unboxed.length && (
           <button
             type="button"
@@ -380,6 +382,7 @@ const ID: Partial<Record<LevelField, string>> = { initialStop: "stop", initialTa
 export function TradeTerminalChart({
   symbol,
   personal = true,
+  chartTimeframe,
   focus = false,
   binancePair = false,
   levels,
@@ -396,6 +399,7 @@ export function TradeTerminalChart({
 }: {
   symbol: string;
   personal?: boolean;
+  chartTimeframe?: Tf;
   /** Open on the entry and stop of a running or waiting trade, a target beyond 2R behind a button (Home). Without it the whole trade is in view. */
   focus?: boolean;
   binancePair?: boolean;
@@ -416,7 +420,9 @@ export function TradeTerminalChart({
   const fromMs = from != null ? from * 1000 : null;
   const active = focus && position && position.to == null ? position : null;
   const [full, setFull] = useState(false);
+  const original = chartTimeframe;
   const [tf, setTf] = useState<Tf>(() => {
+    if (original) return original;
     if (active) return openingInterval(active.ahead ? null : fromMs, active);
     const days = fromMs == null ? 0 : (Date.now() - fromMs) / 86_400_000;
     return days < 5 ? "15m" : days < 20 ? "1h" : days < 80 ? "4h" : "1d";
@@ -490,7 +496,7 @@ export function TradeTerminalChart({
   if (!loading && candles.length === 0 && fallback) return <>{fallback}</>;
   return (
     <div className="min-w-0 rounded-md border border-border" data-testid={testId}>
-      <TfBar tf={tf} setTf={setTf}>
+      <TfBar tf={tf} setTf={setTf} original={original}>
         {extra}
         {fitTarget && active?.target != null && (
           <button type="button" aria-pressed={full} onClick={() => setFull(v => !v)}

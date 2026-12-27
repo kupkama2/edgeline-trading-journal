@@ -37,6 +37,8 @@ export function report(rows: Row[], now: number): IntakeReport {
   return {
     posts: today.length, words: today.reduce((n,p) => n + (p.text.match(/\S+/g)?.length ?? 0), 0),
     measured: measured.length, tokens: usage.reduce((n,u) => n + u.input + u.output,0), cost: estimate(usage),
+    published: percentiles(today.filter(p => ["parsed","archived"].includes(p.status) && (p.result?.writes ?? 0) > 0 &&
+      (p.result?.kind === "trade" || p.result?.kind === "call")).map(p => Date.parse(p.finishedAt ?? "") - time(p))),
     delivery: percentiles(today.map(p => Date.parse(p.receivedAt) - time(p))),
     completion: percentiles(today.filter(p => p.status === "noise" || p.status === "parsed").map(p => Date.parse(p.finishedAt ?? "") - Date.parse(p.queuedAt ?? p.receivedAt))),
     week: { saved: rows.length, edited: rows.filter(r => r.post.reworded || r.post.editedAt).length, eligible: candidates.length },
@@ -69,19 +71,75 @@ export async function compare(row: Row, rows: Row[], files: Awaited<ReturnType<t
 }
 
 let busy = false;
-let budget = {day:"",used:0};
-function remaining(now:number) {
-  if (!process.env.ANTHROPIC_API_KEY || process.env.CALL_SHEET_PARSE === "off") return 0;
-  const day = new Date(now).toISOString().slice(0,10);
-  if (budget.day !== day) budget = {day,used:0};
-  return 100-budget.used;
+const day = (ms: number) => new Date(ms).toISOString().slice(0,10);
+function remaining(_now: number) {
+  return process.env.ANTHROPIC_API_KEY && process.env.CALL_SHEET_PARSE !== "off" ? 100 : 0;
+}
+
+// An explicit start time excludes pre-existing history from background billing.
+function shadowStart() {
+  const value = process.env.CALL_SHEET_SHADOW_FROM ?? "";
+  return process.env.CALL_SHEET_DIRECT_OPUS !== "on" && /^\d{4}-\d\d-\d\dT.*Z$/.test(value)
+    ? Date.parse(value) : NaN;
+}
+
+export function shadowCandidate(p: StoredPost, now: number) {
+  const received = Date.parse(p.receivedAt);
+  return received >= shadowStart() && received <= now && now-received < DAY && !p.queuedAt &&
+    p.model !== model && eligible(p) && !evidence(p).missing;
+}
+
+async function history(now: number) {
+  const previous = await store.comparisonHistory(day(now - 7*DAY));
+  const available = Math.max(0, remaining(now) - previous.filter(x => x.day === day(now)).length);
+  return { previous, available, claimed: new Set(previous.map(x => x.post_id)) };
+}
+
+async function once(row: Row, rows: Row[], origin: "manual" | "shadow", now: number) {
+  const roster = JSON.parse((await store.get("meta","sources"))?.body ?? "{}").sources ?? {};
+  const files = await store.list("brain");
+  if (!await store.reserveComparison(row.id,day(now),origin)) return null;
+  try {
+    const result = await compare(row, rows, files, roster);
+    await store.finishComparison(row.id, JSON.stringify(result));
+    return result;
+  } catch {
+    await store.finishComparison(row.id,null);
+    throw new Error("Comparison unavailable");
+  }
+}
+
+// One request per minute at most, independent of the live intake loop.
+// No signal, trade, grade or settings writes. Never retry an uncertain call.
+export async function shadowTick(now = Date.now()) {
+  if (busy || !remaining(now) || !(shadowStart() <= now)) return;
+  busy = true;
+  try {
+    const {available, claimed} = await history(now);
+    if (!available) return;
+    const rows = await recent(now);
+    const row = rows.find(r => !claimed.has(r.id) && shadowCandidate(r.post,now));
+    if (row) await once(row,rows,"shadow",now);
+  } finally { busy = false; }
 }
 
 // Registered after the owner guard. Only stored eligible IDs, never client prompts.
 export function registerIntakeReport(app: Express) {
+  setInterval(() => void shadowTick().catch(() => console.error("[shadow] comparison unavailable")),60_000).unref();
   app.get("/api/call-sheet/intake-report", async (_req,res) => {
     const now = Date.now();
-    res.set("Cache-Control","no-store").json(report(await recent(now),now));
+    const [rows, {previous, available, claimed}] = await Promise.all([recent(now),history(now)]);
+    const data = report(rows, now);
+    data.available = available;
+    data.candidates = rows.filter(r => !claimed.has(r.id) && eligible(r.post) && !evidence(r.post).missing)
+      .slice(0,100).map(r => r.id);
+    data.previous = previous.filter(x => x.result).slice(0,100).map(x => JSON.parse(x.result!));
+    const shadow = previous.filter(x => x.origin === "shadow");
+    data.shadow = {enabled: shadowStart() <= now && !!remaining(now),
+      done: shadow.filter(x=>x.status==="done").length,
+      failed: shadow.filter(x=>x.status==="failed").length,
+      pending: shadow.filter(x=>x.status==="reserved").length};
+    res.set("Cache-Control","no-store").json(data);
   });
   app.post("/api/call-sheet/intake-replay", async (req,res) => {
     res.set("Cache-Control","no-store");
@@ -89,13 +147,16 @@ export function registerIntakeReport(app: Express) {
     if (busy || !remaining(Date.now())) return res.status(429).json({message:"Replay busy or unavailable"});
     busy = true;
     try {
-      const rows = await recent(Date.now());
+      const now = Date.now();
+      const rows = await recent(now);
       const row = rows.find(r => r.id === req.body.id && eligible(r.post));
       if (!row || evidence(row.post).missing) return res.sendStatus(404);
-      const roster = JSON.parse((await store.get("meta","sources"))?.body ?? "{}").sources ?? {};
-      const files = await store.list("brain");
-      budget.used++;
-      res.json(await compare(row, rows, files, roster));
+      const result = await once(row,rows,"manual",now);
+      if (!result) {
+        const {available} = await history(now);
+        return res.status(available ? 409 : 429).json({message:"Already requested or daily limit reached"});
+      }
+      res.json(result);
     } catch {
       res.status(502).json({ message:"Replay failed. Check model availability or expired image links." });
     } finally { busy = false; }

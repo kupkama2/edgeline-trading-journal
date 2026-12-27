@@ -288,7 +288,7 @@ function InstrumentCard({ ctx, inst, id, day, isNew, trades, go, terminalChart }
         </div>
       ) : cd ? (
         <div className="flex min-w-0 flex-col gap-2">
-          <CallChart symbol={k} candles={cd} levels={drawn.levels} marks={drawn.marks} height={380} drawings={drawings} slot={`coach-${k}`} note={`${coachName(ctx, id)}'s levels only.`} testId={`call-chart-coach-${k}`} />
+          <CallChart chartTimeframe={inst.item?.chartTimeframe} symbol={k} candles={cd} levels={drawn.levels} marks={drawn.marks} height={380} drawings={drawings} slot={`coach-${k}`} note={`${coachName(ctx, id)}'s levels only.`} testId={`call-chart-coach-${k}`} />
           {priced.length > 0 && (
             <details className="text-xs">
               <summary className="cursor-pointer text-muted-foreground hover:text-foreground">{priced.length} levels as a list</summary>

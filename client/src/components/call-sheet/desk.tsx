@@ -83,7 +83,7 @@ function SignalCard({ ctx, t, isNew, open, onToggle }: { ctx: CallCtx; t: CoachT
       {!focus && (
         <>
           <LeadLine t={t} className="text-[13px] font-medium" />
-          <CallChart symbol={k} candles={ctx.candles[k]} levels={lines} marks={postedMark(t) ? [postedMark(t) as ChartMark] : undefined} height={200} from={tradeStart(t) / 1000} slot="signal" note="" testId={`call-chart-signal-${t.id}`} extra={<CopyForTv ctx={ctx} symbol={k} levels={[]} trades={[t]} title={coachName(ctx, t.source)} />} />
+          <CallChart chartTimeframe={t.chartTimeframe} symbol={k} candles={ctx.candles[k]} levels={lines} marks={postedMark(t) ? [postedMark(t) as ChartMark] : undefined} height={200} from={tradeStart(t) / 1000} slot="signal" note="" testId={`call-chart-signal-${t.id}`} extra={<CopyForTv ctx={ctx} symbol={k} levels={[]} trades={[t]} title={coachName(ctx, t.source)} />} />
         </>
       )}
     </article>
@@ -197,7 +197,7 @@ function Daily({ ctx, day, ids, go }: { ctx: CallCtx; day: string; ids: string[]
                 <Plan context={p.it.context} plan={p.it.plan} lead={p.it.lead} />
             <AuditButton call id={p.call.id} instrument={p.it.instrument} />
               </div>
-              <CallChart symbol={k} candles={ctx.candles[k]} levels={drawn.levels} marks={drawn.marks} height={420} slot="daily" note={`${coachName(ctx, p.src)}'s levels only.`} testId={`call-chart-daily-${k}`} />
+              <CallChart key={p.call.id+k} chartTimeframe={p.it.chartTimeframe} symbol={k} candles={ctx.candles[k]} levels={drawn.levels} marks={drawn.marks} height={420} slot="daily" note={`${coachName(ctx, p.src)}'s levels only.`} testId={`call-chart-daily-${k}`} />
               <div className="flex flex-col gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <button type="button" className={CHIP} onClick={() => go("symbols", k)}>

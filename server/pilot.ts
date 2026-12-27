@@ -1,3 +1,4 @@
+import { delayedSignal } from "@shared/intake-delay";
 /**
  * The pilot's clock: every few minutes it reads the coach trades and the five-minute bars of the markets it has
  * something on, moves each paper position on (shared/pilot.ts decides how), and saves the account as the Call
@@ -94,7 +95,7 @@ export async function pilotLevels(from: number): Promise<PilotLevel[]> {
       if (!Number.isFinite(at) || at < from) continue;
       for (const l of it.levels ?? []) {
         if (typeof l.price !== "number" || !(l.price > 0)) continue;
-        const level: PilotLevel = { source: call.source, instrument: it.instrument, price: l.price, priceHigh: typeof l.priceHigh === "number" ? l.priceHigh : null, date: call.date, at, box: levelSort(l) === "box" };
+        const level: PilotLevel = { ...(delayedSignal(l) ? { delayed:true } : {}), source: call.source, instrument: it.instrument, price: l.price, priceHigh: typeof l.priceHigh === "number" ? l.priceHigh : null, date: call.date, at, box: levelSort(l) === "box" };
         const key = levelPosId("limit", level);
         if (seen.has(key)) continue;
         seen.add(key);
@@ -177,6 +178,7 @@ export async function runPilot(now = Date.now()): Promise<{ moved: number; faile
       const id = levelPosId(s, l);
       const pos = have.get(id) ?? null;
       worked.add(id);
+      if (!pos && l.delayed) continue;
       read[id] = doc.levels?.[id] ?? pos?.seenAt ?? (again ? Math.max(l.at + READ_LATE_S, doc.from) : Math.max(l.at, Math.floor(now / 1000)));
       if (pos ? pos.state === "done" : !again && l.at < recent) continue;
       const m = await prices(l.instrument, false);

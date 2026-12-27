@@ -1,3 +1,4 @@
+import { tradeInterval } from "@shared/coach-interval";
 import { AuditButton } from "./audit";
 import { tradeReading } from "@shared/trade-reading";
 import { SetupReading } from "./trade-reading";
@@ -523,6 +524,16 @@ if (typeof window !== "undefined") window.addEventListener("hashchange", () => h
 
 /** A trade opens over the page it was clicked on; a click outside it, or Escape, goes back there. */
 function TradeSheet({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+  // Deep links have no originating row. V5 shows normal page content
+  // with a back control, leaving modal behavior to the older layouts.
+  if (useLayout().version === "v5") return <section className="min-w-0">
+    <button type="button" onClick={onClose} className={miniButton}>← Back</button>
+    {children}
+  </section>;
+  return <LegacyTradeSheet onClose={onClose}>{children}</LegacyTradeSheet>;
+}
+
+function LegacyTradeSheet({ onClose, children }: { onClose: () => void; children: ReactNode }) {
   const downOutside = useRef(false);
   // Read through a ref: a new function from the page does not take the key listener and the scroll lock off and on.
   const closeRef = useRef(onClose);
@@ -638,6 +649,7 @@ function TradeDetail({ ctx, t, go, ours, belowChart, inline }: { inline?: boolea
   const t1 = open ? ctx.now : tradeTime(t);
   const note = typeof t.note === "string" ? t.note : "";
   const found = tradeCall(t, ctx.calls);
+  const chartTimeframe = tradeInterval(t,found?.item);
   const stLbl = TRADE_STATUS_WORD[t.status] ?? t.status;
   const mine = !!t.closedBy;
   const candles = ctx.candles[k];
@@ -795,6 +807,7 @@ function TradeDetail({ ctx, t, go, ours, belowChart, inline }: { inline?: boolea
 
   const sheetChart = k ? (
     <CallChart
+      key={t.id} chartTimeframe={chartTimeframe}
       symbol={k}
       candles={candles}
       levels={levels}
@@ -831,6 +844,7 @@ function TradeDetail({ ctx, t, go, ours, belowChart, inline }: { inline?: boolea
     <Suspense fallback={<div style={{ height: 420 }} className="rounded-md border border-dashed border-border" />}>
       {terminal ? (
         <TradeTerminalChart
+          key={t.id} chartTimeframe={chartTimeframe}
           symbol={k}
           levels={levels}
           marks={marks}

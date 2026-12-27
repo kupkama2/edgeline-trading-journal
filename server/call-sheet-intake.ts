@@ -365,7 +365,7 @@ async function readOne(id: string, version: number, post: StoredPost, ctx: ReadC
     const day = new Date(Date.parse(post.postedAt)).toISOString().slice(0, 10);
     const existing = await callSheetStore.get("calls", `${day}__${coach}`);
     const { open: running, told } = await tradesSince(id, post, parsed, ctx.trades, coach);
-    const writes = writesFor(parsed, post, coach, existing ? (parse(existing.body) as ExistingCall) : null, running, told)
+    const writes = writesFor(parsed, post, coach, existing ? (parse(existing.body) as ExistingCall) : null, running, told, Date.now())
       .map((w) => withVideoTier(w, ctx.rules, ctx.tiers))
       .map((w) => (w.collection === "videos" && parsed.kind === "video" && shared && ctx.schedule ? { ...w, data: { ...w.data, ...(slot ? { slot: { show: slot.show, time: slot.time, confirmed: slot.confirmed !== false, override: !!slot.override } } : { noSlot: true }) } } : w));
     // Written now, not at the end of the batch, so the next post of the same coach and day merges into this one.
@@ -426,7 +426,7 @@ async function fileSummary(id: string, post: StoredPost, parsed: ParsedPost, nam
   // Bias and levels in the summary are a call of the stream's coach, tagged with the summary.
   if (coach && parsed.items.length) {
     const existing = await callSheetStore.get("calls", `${day}__${coach}`);
-    const calls = writesFor({ ...parsed, trades: [], video: undefined }, post, coach, existing ? (parse(existing.body) as ExistingCall) : null).filter((w) => w.collection === "calls");
+    const calls = writesFor({ ...parsed, trades: [], video: undefined }, post, coach, existing ? (parse(existing.body) as ExistingCall) : null, [], [], Date.now()).filter((w) => w.collection === "calls");
     if (calls.length) await applyCallWrites(calls, now);
   }
   await applyCallWrites(writes, now);

@@ -63,3 +63,18 @@ it("passes a URL-only static share to Opus as an image and skips unreadable link
   await expect(compare(blocked,[],[],{})).rejects.toThrow("Missing chart");
   expect(create).toHaveBeenCalledTimes(1);
 });
+
+it("measures publication from the post, excluding noise and empty writes", async () => {
+  const {shadowCandidate} = await import("../server/intake-report");
+  const parsed = {...post,status:"parsed" as const,reading:{items:[],trades:[]},result:{kind:"call",writes:1}};
+  expect(report([row,{id:"c",post:parsed},{id:"d",post:{...parsed,finishedAt:at(0),result:{kind:"trade",writes:0}}}],now).published).toEqual([4000,4000]);
+  vi.stubEnv("CALL_SHEET_SHADOW_FROM", at(-4500));
+  try {
+    expect(shadowCandidate(post,now)).toBe(true);
+    for (const patch of [{editedAt:at(-1)},{queuedAt:at(-1)},{receivedAt:at(-5000)},{model:"claude-opus-5-5"}]) {
+      expect(shadowCandidate({...post,...patch},now)).toBe(false);
+    }
+    vi.stubEnv("CALL_SHEET_DIRECT_OPUS","on");
+    expect(shadowCandidate(post,now)).toBe(false);
+  } finally { vi.unstubAllEnvs(); }
+});

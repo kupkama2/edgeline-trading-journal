@@ -77,7 +77,7 @@ export async function levelCalls(doc: ProprLive, take: boolean, now: number, rea
     const m = otherMarket(l.instrument);
     if (!m?.cash) continue;
     const key = levelPosId("limit", l);
-    const young = take && sec - l.at < LEVEL_LIFE_S;
+    const young = take && !l.delayed && sec - l.at < LEVEL_LIFE_S;
     const ids = (["confirm", "limit"] as const).map((s) => ({ s, id: levelPosId(s, l) })).filter(({ id }) => on.has(id) || (young && !decided.has(id)));
     if (!ids.length) continue;
     const [bars, mid, gap] = [await read.bars(m.cash), await read.mid(m.coin), await read.gap(m)];

@@ -1,3 +1,4 @@
+import { delayedSignal, LATE_SIGNAL } from "@shared/intake-delay";
 /**
  * The pilot on Propr, in TEST MODE: every new coach call is judged by the account's rules (shared/propr.ts) and
  * the answer is kept, with the orders it would be, in the Call Sheet's `meta/propr`. There is no code here that
@@ -72,7 +73,7 @@ export async function runPropr(now = Date.now()): Promise<ProprDecision[]> {
     for (const { t } of fresh) {
       const over = t.status !== "planned" && t.status !== "open";
       const book = proprBook(doc, pilot?.positions ?? [], now);
-      let { ticket, why } = over ? { ticket: null, why: "over before it was seen" as string | null } : proprJudge(t, await marketOf(t.instrument, mids), doc.size, book, now);
+      let { ticket, why } = over ? { ticket: null, why: "over before it was seen" as string | null } : delayedSignal(t) ? {ticket:null, why:LATE_SIGNAL} : proprJudge(t, await marketOf(t.instrument, mids), doc.size, book, now);
       if (ticket && !dayHolds(doc.size, book, ticket.risk)) [ticket, why] = [null, "could pass the day's limit"];
       const d: ProprDecision = { id: t.id, at: new Date(now).toISOString(), source: String(t.source ?? ""), instrument: t.instrument, side: String(t.side ?? ""), ticket, why };
       doc = withDecision(doc, d);

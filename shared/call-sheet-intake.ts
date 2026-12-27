@@ -1,3 +1,4 @@
+import { chartIntervals } from "./coach-interval";
 /**
  * The Call Sheet's intake: a post from a coach's channel, as it arrives,
  * and what it becomes. Shared so the route, the pollers and the tests read
@@ -252,11 +253,11 @@ export const parsedPostSchema = z.object({
   coach: z.string().max(64).nullable().optional(),
   headline: z.string().max(300).optional(),
   items: z
-    .array(z.object({ instrument: z.string().min(1).max(16), bias: z.enum(["bullish", "bearish", "two-sided", "none"]).default("none"), lead: z.string().max(200).optional(), context: z.string().max(1_200).default(""), levels: z.array(levelOut).max(30).default([]) }))
+    .array(z.object({ chartTimeframe:z.enum(chartIntervals).optional(), instrument: z.string().min(1).max(16), bias: z.enum(["bullish", "bearish", "two-sided", "none"]).default("none"), lead: z.string().max(200).optional(), context: z.string().max(1_200).default(""), levels: z.array(levelOut).max(30).default([]) }))
     .max(12)
     .default([]),
   trades: z
-    .array(z.object({ instrument: z.string().min(1).max(16), side: z.enum(["long", "short"]), status: z.enum(["planned", "open", "win", "loss", "be", "closed"]).default("open"), entry: num.optional(), entryHigh: num.optional(), stop: num.optional(), invalidation: z.string().transform((s) => s.slice(0, 600)).optional(), target: num.optional(), r: num.optional(), headline: z.string().max(200).optional(), note: z.string().max(600).default("") }))
+    .array(z.object({ chartTimeframe:z.enum(chartIntervals).optional(), instrument: z.string().min(1).max(16), side: z.enum(["long", "short"]), status: z.enum(["planned", "open", "win", "loss", "be", "closed"]).default("open"), entry: num.optional(), entryHigh: num.optional(), stop: num.optional(), invalidation: z.string().transform((s) => s.slice(0, 600)).optional(), target: num.optional(), r: num.optional(), headline: z.string().max(200).optional(), note: z.string().max(600).default("") }))
     .max(8)
     .default([]),
   video: z.object({ title: z.string().max(300), url: z.string().max(2_000).optional() }).optional(),
@@ -369,7 +370,11 @@ function placed(parsed: ParsedPost, told: OpenTrade[], stem: string): Map<number
 }
 
 /** `told`: every trade this post spoke of when it was read before, closed ones too. */
-export function writesFor(parsed: ParsedPost, post: IntakePost, coach: string, existingCall: ExistingCall | null, openTrades: OpenTrade[] = [], told: OpenTrade[] = []): CallWrite[] {
+export function writesFor(parsed: ParsedPost, post: IntakePost, coach: string, existingCall: ExistingCall | null, openTrades: OpenTrade[] = [], told: OpenTrade[] = [], readyAt?: number): CallWrite[] {
+  // Stamp only newly published setups. Management updates never reset the
+  // original delay, and an older level carried forward keeps its own timing.
+  const timing = readyAt != null && post.source !== "youtube"
+    ? { intakeDelayMs: Math.max(0, readyAt - Date.parse(post.postedAt)) } : {};
   const day = new Date(Date.parse(post.postedAt)).toISOString().slice(0, 10);
   const link = post.links[0];
   const out: CallWrite[] = [];
@@ -381,11 +386,11 @@ export function writesFor(parsed: ParsedPost, post: IntakePost, coach: string, e
       const levels: Record<string, unknown>[] = [...(prev?.levels ?? [])];
       const keys = new Set(levels.map(levelKey));
       // Levels a written summary gives are tagged with it, so the page and the tasks can tell them from the coach's own post.
-      for (const l of it.levels) if (!keys.has(levelKey(l))) levels.push(parsed.kind === "video-summary" ? { ...l, note: l.note ?? "TZ summary", src: "summary" } : l);
+      for (const l of it.levels) if (!keys.has(levelKey(l))) levels.push({ ...l, ...timing, ...(parsed.kind === "video-summary" ? { note: l.note ?? "TZ summary", src: "summary" } : {}) });
       // What only a fuller reading gave (a plan, drawings) stays, and a post that says nothing about bias or context leaves them.
       const said = { ...it, bias: it.bias === "none" && prev?.bias ? prev.bias : it.bias, context: it.context || (prev?.context ?? ""), lead: it.lead ?? prev?.lead };
       if (said.lead == null) delete said.lead;
-      return { ...prev, ...said, instrument, levels, at: post.postedAt, postId: postDocId(post) };
+      return { ...prev, ...said, chartTimeframe: it.chartTimeframe ?? (prev?.postId === postDocId(post) ? prev.chartTimeframe : undefined), instrument, levels, at: post.postedAt, postId: postDocId(post) };
     });
     const keep = before.filter((it) => !fresh.some((f) => f.instrument === it.instrument.toUpperCase()));
     out.push({
@@ -413,6 +418,9 @@ export function writesFor(parsed: ParsedPost, post: IntakePost, coach: string, e
     const entry = entryOf(t);
     const range = entry.entryZone;
     const rest = { ...(t.stop != null ? { stop: t.stop } : {}), ...(t.target != null ? { target: t.target } : {}), ...(t.r != null ? { r: t.r } : {}) };
+    const sameChart = parsed.items.filter(it => it.instrument.toUpperCase() === instrument);
+    const chart = t.chartTimeframe ?? (sameChart.length === 1 ? sameChart[0].chartTimeframe : undefined);
+    const view = chart ? {chartTimeframe:chart} : {};
     const ends = t.invalidation ? { invalidation: t.invalidation } : {};
     const here = openTrades.filter((o) => o.instrument === instrument && o.side === t.side && !used.has(o.id) && !(places && o.later && taken.has(o.id) && o.id !== known?.id));
     const same = here.filter((o) => !o.newer);
@@ -438,7 +446,7 @@ export function writesFor(parsed: ParsedPost, post: IntakePost, coach: string, e
       const keep = !again && range && match.entry != null && (closed || !match.planned);
       // Nor does a later post change how a running trade's stop works: it could rest wider than the trade was sized for.
       const sourcePosts = [...new Set([...(match.sourcePosts ?? []), match.lastPostId, me].filter((x): x is string => !!x && x !== match.postId))].slice(-12);
-      out.push({ op: "update", collection: "trades", id: match.id, data: { ...(sourcePosts.length > 1 ? { sourcePosts } : {}), status: t.status, ...(keep ? {} : entry), ...rest, ...(again ? ends : {}), ...(closed ? { closedAt: post.postedAt } : {}), ...(t.note ? { note: t.note } : {}), ...(t.headline ? { headline: t.headline } : {}), lastPostId: me } });
+      out.push({ op: "update", collection: "trades", id: match.id, data: { ...(sourcePosts.length > 1 ? { sourcePosts } : {}), status: t.status, ...(keep ? {} : entry), ...rest, ...(again ? { ...ends, ...view } : {}), ...(closed ? { closedAt: post.postedAt } : {}), ...(t.note ? { note: t.note } : {}), ...(t.headline ? { headline: t.headline } : {}), lastPostId: me } });
       return;
     }
     // One of its trades no newer message spoke of is corrected where it stands.
@@ -459,7 +467,7 @@ export function writesFor(parsed: ParsedPost, post: IntakePost, coach: string, e
       op: "set",
       collection: "trades",
       id,
-      data: { source: coach, instrument, side: t.side, status: t.status, ...entry, ...rest, ...ends, date: day, openedAt: post.postedAt, note: t.note, ...(t.headline ? { headline: t.headline } : {}), postId: me },
+      data: { ...timing, ...view, source: coach, instrument, side: t.side, status: t.status, ...entry, ...rest, ...ends, date: day, openedAt: post.postedAt, note: t.note, ...(t.headline ? { headline: t.headline } : {}), postId: me },
     });
   });
   if (parsed.video) {

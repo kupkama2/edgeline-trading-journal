@@ -1,3 +1,4 @@
+import { coachInterval } from "@shared/coach-interval";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CANDLE_DOWN, CANDLE_UP } from "@/lib/chart-theme";
 import { CandlestickSeries, ColorType, CrosshairMode, LineSeries, LineStyle, createChart, createSeriesMarkers, type AutoscaleInfo, type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type Time, type SeriesMarker, type SeriesType, type UTCTimestamp } from "lightweight-charts";
@@ -140,6 +141,7 @@ const TONE: Record<string, string> = { held: "text-bull", broke: "text-bear", st
  * on its price; the pointer on a line reads what it is.
  */
 function CallChartNow({
+  chartTimeframe,
   symbol,
   candles,
   levels,
@@ -163,6 +165,7 @@ function CallChartNow({
   /** Seconds: start the view here rather than at the last few days. */
   from?: number | null;
   testId?: string;
+  chartTimeframe?: unknown;
   /** Charts in the same slot remember their timeframe together. */
   slot?: string;
   /** Said after the chart's own line: whose levels these are. */
@@ -178,7 +181,9 @@ function CallChartNow({
   extra?: ReactNode;
 }) {
   const { theme } = useTheme();
+  const original = coachInterval(chartTimeframe);
   const [tf, setTfState] = useState<Tf>(() => {
+    if (original) return original;
     if (!slot) return "15m";
     try {
       const kept = JSON.parse(localStorage.getItem(TF_KEY) ?? "{}")[slot];
@@ -189,7 +194,7 @@ function CallChartNow({
   });
   const setTf = (x: Tf) => {
     setTfState(x);
-    if (!slot) return;
+    if (!slot || original) return;
     try {
       localStorage.setItem(TF_KEY, JSON.stringify({ ...JSON.parse(localStorage.getItem(TF_KEY) ?? "{}"), [slot]: x }));
     } catch {
@@ -866,8 +871,8 @@ function CallChartNow({
         )}
         {extra && <span className={edit ? "mr-1" : "mr-auto"}>{extra}</span>}
         {TFS.map((x) => (
-          <button key={x} type="button" onClick={() => setTf(x)} aria-pressed={tf === x} className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${tf === x ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"}`}>
-            {x === "1d" ? "1D" : x}
+          <button key={x} title={original===x ? "Coach’s chart interval" : undefined} type="button" onClick={() => setTf(x)} aria-pressed={tf === x} className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${tf === x ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"}`}>
+            {x === "1d" ? "1D" : x}{x===original && <span className="text-amber-500" aria-label="Coach’s interval"> ·</span>}
           </button>
         ))}
         <button type="button" onClick={() => setRecenter((n) => n + 1)} title="Back to the latest candles" className="ml-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:text-foreground">

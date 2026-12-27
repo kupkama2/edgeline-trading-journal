@@ -15,6 +15,7 @@ import { PILOT_RISK_INFERRED, charge, finish, sizeAt, type PilotBar, type PilotP
 
 export type LevelStrategy = "confirm" | "limit";
 export interface PilotLevel {
+  delayed?: boolean;
   source: string;
   instrument: string;
   /** The level, or the low edge of a box. */

@@ -1,3 +1,4 @@
+import { VideoReviews, WatchSource } from "./video-timeline";
 import { readCall } from "@shared/call-sheet-read";
 import { useMemo, useState } from "react";
 import { ChevronDown, ChevronUp, ArrowUpRight } from "lucide-react";
@@ -314,6 +315,7 @@ function VideoRow({ v, ctx, call, open, onToggle, go }: { v: VideoDoc; ctx: Call
         </div>
       </div>
       {error && <p className="mt-1 text-[11px] text-loss">Couldn't save that choice. Try again.</p>}
+      {open && <WatchSource url={v.url}/> }
       {open && <VideoDetail v={v} call={call} go={go} />}
     </div>
   );
@@ -329,8 +331,9 @@ export default function VideosSection({ sheet, go }: SectionProps) {
   if (!all.length)
     return (
       <div className="space-y-4">
+        <VideoReviews/>
         <div className="py-16 text-center">
-          <h2 className="text-base font-medium">No videos yet</h2>
+          <h2 className="text-base font-medium">No coach videos in the queue</h2>
           <p className="mt-1 text-sm text-muted-foreground">Videos and stream links the coaches post show up here after the next check.</p>
         </div>
         <VideoRules ctx={ctx} rules={rules} />
@@ -360,6 +363,7 @@ export default function VideosSection({ sheet, go }: SectionProps) {
   const queue = by("queue");
   return (
     <div className="space-y-4">
+      <VideoReviews/>
       {section("new", "New", "Decide: watch it or skip it.", by("new"), "Nothing new. You're caught up.")}
       {section("queue", "My watch list", `${queue.length} to watch`, queue, "Nothing on your list.")}
       {fold("watched", "Watched", by("watched"))}

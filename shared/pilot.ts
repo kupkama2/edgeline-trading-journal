@@ -1,3 +1,4 @@
+import { delayedSignal } from "./intake-delay";
 /**
  * The pilot: a paper account that takes every coach trade on the Call Sheet and manages it the way the coach
  * does, so there is a record of what following all of them, mechanically, would have made.
@@ -212,7 +213,7 @@ export function pilotPlan(t0: CoachTrade): PilotPlan | null {
 
 /** Whether the pilot takes a trade it has not seen: one still waiting and not stale, or one the coach entered after the pilot began. */
 export function pilotTakes(t: CoachTrade, from: number, nowMs: number): boolean {
-  if (!pilotPlan(t)) return false;
+  if (delayedSignal(t) || !pilotPlan(t)) return false;
   const posted = saidAt(t);
   if (t.status === "planned") return posted == null || nowMs - posted * 1000 < PILOT_WAIT_MS;
   if (t.status === "open") return posted != null && posted >= from;

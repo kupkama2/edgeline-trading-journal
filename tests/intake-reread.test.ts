@@ -427,8 +427,8 @@ describe.skipIf(!process.env.DATABASE_URL)("a post seen again", () => {
       const stamp = () => store.stamp(["posts","trades","calls","meta","videos","brain"]);
       const before = await stamp();
       const headers = {owner:"yes","Content-Type":"application/json"};
-      const replay = (owner:boolean,confirm:boolean) => fetch(base+"replay",{
-        method:"POST",headers:owner ? headers : {},body:JSON.stringify({id,confirm}),
+      const replay = (owner:boolean,confirm:boolean, key = id) => fetch(base+"replay",{
+        method:"POST",headers:owner ? headers : {},body:JSON.stringify({id:key,confirm}),
       });
       expect((await replay(false,true)).status).toBe(404);
       expect((await replay(true,false)).status).toBe(400);
@@ -437,8 +437,16 @@ describe.skipIf(!process.env.DATABASE_URL)("a post seen again", () => {
       expect(await (await replay(true,true)).json()).toMatchObject({original:{kind:"noise"},opus:{kind:"trade"}});
       expect(await stamp()).toBe(before);
       expect(answers).toHaveLength(0);
-      // Failed attempts count toward the day's hundred too, and past it nothing reaches the model.
-      for (let i = 1; i < 100; i++) expect((await replay(true, true)).status).toBe(502);
+      expect((await replay(true,true)).status).toBe(409);
+      expect(await (await fetch(base+"report",{headers})).json()).toMatchObject({candidates:[],previous:[{id}]});
+      // Each failed attempt consumes a slot and cannot be billed again.
+      for (let i = 1; i < 100; i++) {
+        const key = "discord__missing-"+i;
+        await store.set("posts",key,JSON.stringify({...post({messageId:"missing-"+i,postedAt:now}),receivedAt:now,
+          status:"noise",coach:COACH,result:{kind:"noise",writes:0}}),now);
+        expect((await replay(true,true,key)).status).toBe(502);
+        if (i===1) expect((await replay(true,true,key)).status).toBe(409);
+      }
       answers.push([long()]);
       expect((await replay(true, true)).status).toBe(429);
       expect(answers).toHaveLength(1);

@@ -460,6 +460,17 @@ CREATE TABLE IF NOT EXISTS intake_evidence (
   body TEXT NOT NULL,
   PRIMARY KEY (post_id, event_key)
 );
+-- A reserved request survives a crash or redeploy. An uncertain outcome
+-- must never be resubmitted by either the manual or background reader.
+CREATE TABLE IF NOT EXISTS intake_comparisons (
+  post_id TEXT PRIMARY KEY,
+  day TEXT NOT NULL,
+  slot INTEGER NOT NULL CHECK (slot BETWEEN 1 AND 100),
+  origin TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'reserved',
+  result TEXT,
+  UNIQUE (day,slot)
+);
 -- The Astekz portfolio as its public page states it, read once a day; and how the last read went.
 CREATE TABLE IF NOT EXISTS astekz_snapshots (
   day TEXT PRIMARY KEY,
