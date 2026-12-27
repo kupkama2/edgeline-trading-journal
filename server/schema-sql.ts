@@ -452,6 +452,14 @@ CREATE TABLE IF NOT EXISTS call_sheet_docs (
   updated_at TEXT NOT NULL,
   PRIMARY KEY (collection, id)
 );
+-- Private intake history, outside the mutable Call Sheet and its export/sync paths.
+CREATE TABLE IF NOT EXISTS intake_evidence (
+  post_id TEXT NOT NULL,
+  event_key TEXT NOT NULL,
+  recorded_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+  body TEXT NOT NULL,
+  PRIMARY KEY (post_id, event_key)
+);
 -- The Astekz portfolio as its public page states it, read once a day; and how the last read went.
 CREATE TABLE IF NOT EXISTS astekz_snapshots (
   day TEXT PRIMARY KEY,

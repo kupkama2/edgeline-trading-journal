@@ -7,6 +7,7 @@ import { ingestPost, postFromDiscord, pollDiscord } from "../server/call-sheet-i
 const db = new Map<string,string>();
 vi.mock("../server/storage", () => ({
   callSheetStore: {
+    appendEvidence: vi.fn(),
     get: async (c:string, id:string) => db.has(c+"/"+id) ? {body:db.get(c+"/"+id)} : null,
     set: async (c:string, id:string, value:string) => db.set(c+"/"+id,value),
     addPost: async (id:string, value:string) => !db.has("posts/"+id) && !!db.set("posts/"+id,value),

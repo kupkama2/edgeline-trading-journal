@@ -13,8 +13,10 @@ import type { Revision } from "@shared/call-audit";
  * needs DISCORD_BOT_TOKEN and DISCORD_GUILD_ID, the YouTube poller needs
  * YOUTUBE_HANDLES or YOUTUBE_CHANNEL_IDS.
  */
+import { createHash, randomUUID } from "node:crypto";
+import { evidence, prioritize } from "./post-evidence";
 import express, { type Express, type Request, type Response } from "express";
-import { Permanent, readWith } from "./post-reader";
+import { directOpus, Permanent, readWith } from "./post-reader";
 import { callSheetStore } from "./storage";
 import { applyCallWrites, parse, tokenOnly } from "./call-sheet-api";
 import {
@@ -87,12 +89,42 @@ async function noteEdit(id: string, post: IntakePost, now: Date): Promise<boolea
   return true;
 }
 
+const EVIDENCE_WAIT_MS = 2000;
+let evidenceStuck = false;
+/**
+ * The history is a record only: a write that fails or hangs never holds up a post, or a stop in it, nor has it read
+ * again. One that hangs keeps its database connection, so nothing more is written until it is through.
+ */
+async function keepEvidence(id: string, key: string, body: string): Promise<void> {
+  if (evidenceStuck) return;
+  let timer: NodeJS.Timeout | undefined;
+  const write = (async () => callSheetStore.appendEvidence(id, key, body))()
+    .then(() => "kept", (err: any) => String(err?.code ?? err?.name ?? "error"));
+  const late = new Promise<string>((done) => { timer = setTimeout(done, EVIDENCE_WAIT_MS, "too slow"); });
+  const how = await Promise.race([write, late]);
+  clearTimeout(timer);
+  if (how === "too slow") {
+    evidenceStuck = true;
+    void write.then(() => { evidenceStuck = false; });
+  }
+  if (how !== "kept") console.error(`[intake] history of ${id} not kept: ${how}`);
+}
+
 /**
  * Store a post once. Returns whether it was new. The heartbeat moves either way, so a re-sent post still says the channel is alive.
  * `lookedBack`: an older message fetched again only to see whether it was edited.
  */
 export async function ingestPost(post: IntakePost, now = new Date(), lookedBack = false): Promise<{ id: string; stored: boolean }> {
   const id = postDocId(post);
+  if (post.source !== "youtube") {
+    // Capture even a short edit or a replacement image that won't requeue
+    // the live post. A retried delivery keeps its first receipt time.
+    // Discord signs its links anew every day; the same post is still one receipt.
+    const same = JSON.stringify(post).replace(/(https:\/\/(?:cdn|media)\.discordapp\.(?:com|net)\/[^"\s?\\]*)\?[^"\s\\<>()]*/g, "$1");
+    const digest = createHash("sha256").update(same).digest("hex");
+    await keepEvidence(id, "receipt:" + digest,
+      JSON.stringify({ post, receivedAt: now.toISOString(), lookedBack }));
+  }
   await changeIntakeMeta((m) => withHeartbeat(m, post), now);
   const stored: StoredPost = { ...post, status: "new", receivedAt: now.toISOString() };
   // Never written over a copy that came in since it was looked for: that one may be the archive's, already traded elsewhere.
@@ -201,13 +233,14 @@ export function parsePending(limit = 25, now = Date.now()): Promise<number> {
     if (spent.day !== today) spent = { day: today, n: 0 };
     const room = Math.min(limit, dailyMax() - spent.n);
     if (room <= 0) return 0;
-    const waiting = (await callSheetStore.postsWaiting())
+    const pending = (await callSheetStore.postsWaiting())
       .map((d) => ({ id: d.id, version: d.version, post: parse(d.body) as unknown as StoredPost }))
       .filter((x) => x.post.status === "new" || (x.post.status === "failed" && (x.post.tries ?? 1) < MAX_TRIES && !x.post.permanent && Date.parse(x.post.nextTryAt ?? "") <= now))
-      .sort((a, b) => Date.parse(a.post.postedAt) - Date.parse(b.post.postedAt))
-      .slice(0, room);
-    if (!waiting.length) return 0;
+      .sort((a, b) => Date.parse(a.post.postedAt) - Date.parse(b.post.postedAt));
+    if (!pending.length) return 0;
     const channels = (await meta<{ channels?: ChannelMap }>("channels"))?.channels ?? {};
+    const waiting = (process.env.CALL_SHEET_MANAGEMENT_FIRST === "on"
+      ? prioritize(pending, channels) : pending).slice(0, room);
     const sources = (await meta<{ sources?: Record<string, CoachName> }>("sources"))?.sources ?? {};
     const rules = (await meta<{ rules?: VideoRule[] }>("videoRules"))?.rules ?? [];
     const tiers = (await meta<{ tiers?: Record<string, string> }>("coachPrefs"))?.tiers ?? {};
@@ -231,6 +264,16 @@ export function parsePending(limit = 25, now = Date.now()): Promise<number> {
       const reads = group.map(({post}) => prepare(post, ctx, now).catch(error => ({ error })));
       for (const [i, {id, post, version}] of group.entries()) {
         const read = await reads[i];
+        // Preserve the actual interpretation even if a newer revision wins
+        // the version check. This entry is evidence, never proof of a write.
+        if (post.source !== "youtube") {
+          await keepEvidence(id, "read:" + randomUUID(), JSON.stringify({
+            version, post, finishedAt: new Date().toISOString(),
+            attempts: "attempts" in read ? read.attempts : [],
+            usage: "usage" in read ? read.usage.slice(post.usage?.length ?? 0) : [],
+            outcome: "error" in read ? "failed" : read.parsed ? "read" : "unassigned",
+          }));
+        }
         const kept = await callSheetStore.get("posts", id, true);
         if (kept?.version !== version) {
           // A fuller copy came in while this one was read: read that now, not at the next minute's tick.
@@ -282,26 +325,43 @@ async function historyFor(post: StoredPost, coach: string, ctx: ReadCtx, nowMs: 
 async function prepare(post: StoredPost, ctx: ReadCtx, nowMs: number) {
   const hint = coachForPost(post, ctx.channels, ctx.sources);
   const usage: Usage[] = [...(post.usage ?? [])];
+  const attempts: { model: string; images: string[]; parsed?: ParsedPost }[] = [];
   if (!hint && !ctx.channels[post.channelId] && Object.keys(ctx.channels).length) return { hint, usage };
   try {
     const open = hint ? openTradesOf(ctx.trades, hint) : [];
     const history = hint ? await historyFor(post, hint, ctx, nowMs).catch(() => "") : "";
+    async function attempt(model: string, images: string[], direct?: typeof directOpus) {
+      const entry: typeof attempts[number] = { model, images };
+      attempts.push(entry);
+      entry.parsed = await readWith(model, { ...post, imageUrls: images }, hint, images.length > 0,
+        open, history, usage, "", direct);
+      return entry.parsed;
+    }
+    // A separate, explicit cutover after review. Never fall back to a
+    // text-only second guess if the provider cannot load the chart.
+    if (post.source !== "youtube" && process.env.CALL_SHEET_DIRECT_OPUS === "on") {
+      const media = evidence(post);
+      if (media.missing) throw new Permanent("No readable text or supported chart");
+      const model = directOpus.model;
+      const parsed = await attempt(model, media.urls, directOpus);
+      return { hint, model, parsed, usage, attempts };
+    }
     // A post that is mostly a chart goes straight to the model that looks at images.
     const chartOnly = post.imageUrls.length > 0 && post.text.replace(/https?:\/\/\S+/g, "").trim().length < 40;
     let model = chartOnly ? ESCALATE_MODEL() : PARSE_MODEL();
-    let parsed = await readWith(model, post, hint, chartOnly, open, history, usage);
+    let parsed = await attempt(model, chartOnly ? post.imageUrls.slice(0, 4) : []);
     // A chart, or a reading the cheap model is unsure of: the stronger model looks again. If it fails, the first reading stands.
     if (!chartOnly && parsed.kind !== "noise" && (post.imageUrls.length > 0 || parsed.confidence < 0.6)) {
       try {
-        const again = await readWith(ESCALATE_MODEL(), post, hint, post.imageUrls.length > 0, open, history, usage);
+        const again = await attempt(ESCALATE_MODEL(), post.imageUrls.slice(0, 4));
         parsed = again;
         model = ESCALATE_MODEL();
       } catch (err: any) {
         console.error(`[intake] second read of ${postDocId(post)}: ${String(err?.message ?? err).slice(0, 200)}`);
       }
     }
-    return { hint, model, parsed, usage };
-  } catch (error) { return { hint, error, usage }; }
+    return { hint, model, parsed, usage, attempts };
+  } catch (error) { return { hint, error, usage, attempts }; }
 }
 
 async function readOne(id: string, version: number, post: StoredPost, ctx: ReadCtx, nowMs: number, read: Awaited<ReturnType<typeof prepare>> | {error: unknown}) {

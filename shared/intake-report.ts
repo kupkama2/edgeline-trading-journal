@@ -6,6 +6,7 @@ export interface Comparison {
   text: string;
   postedAt: string;
   original: { model: string; kind: string; reading?: StoredPost["reading"] };
+  media?: { sent: number; skipped: number; omitted: number };
   opus: ParsedPost;
   changes: string[];
   elapsed: number;
@@ -22,6 +23,7 @@ export interface IntakeReport {
   delivery: number[];
   completion: number[];
   week: { saved: number; edited: number; eligible: number };
+  missingMedia?: number;
   candidates: string[];
   available: number;
   drain: boolean;
