@@ -211,7 +211,7 @@ export function putOnScreen(symbol: string, interval: string, feed: Feed, as: "c
       void queryClient.cancelQueries({ queryKey: [at], exact: true }).then(() => queryClient.prefetchQuery({ ...drawn, queryKey: [at], queryFn: ({ signal }) => readCandles(at, signal), staleTime: 0 }));
     });
   // Now the chart itself: drawn from those bars at once, and read again as a chart is.
-  if (as === "chart" && !asking.has(url) && readBeside.delete(url)) void queryClient.prefetchQuery({ ...drawn, ...candlesQuery(symbol, interval, feed), staleTime: 0 });
+  if (as === "chart" && !asking.has(url) && readBeside.has(url)) void queryClient.prefetchQuery({ ...drawn, ...candlesQuery(symbol, interval, feed), staleTime: 0 });
   return () => {
     const n = (shown.get(url) ?? 1) - 1;
     if (n > 0) shown.set(url, n);
