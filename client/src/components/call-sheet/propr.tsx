@@ -10,12 +10,13 @@ import { useLayout } from "@/lib/layout";
 import { Suspense, lazy, memo, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { levelEdit, parseTypedNumber } from "@shared/loose-number";
-import { fmtFees, fmtMoney } from "@shared/metrics";
+import { fmtAmount, fmtFees, fmtMoney } from "@shared/metrics";
 import { useOrderMids } from "@/lib/order-mids";
 import { coachName, lastPrice } from "@shared/call-sheet-view";
 import { CONF_BANDS, callConfidence, confidenceSays } from "@shared/pilot";
 import type { ProprDecision } from "@shared/propr";
-import { PROPR_RULES, cutSeen, cutWaits, fillCost, fillTally, liveCurve, livePart, livePollMs, scaleWanted, severalOn, stopRisk, type PaperTrade, type LivePosition, type LiveTest, type LiveTrade, type ProprLive } from "@shared/propr-live";
+import { deskRisk, managedPosition, riskText, type ManagedPosition } from "@/lib/propr-position";
+import { PROPR_RULES, cutSeen, cutWaits, fillCost, fillTally, liveCurve, livePart, livePollMs, scaleWanted, severalOn, type PaperTrade, type LivePosition, type LiveTest, type LiveTrade, type ProprLive } from "@shared/propr-live";
 import { isHand, shortCoin, type Desk, type DeskAct, type DeskOrder, type DeskPosition } from "@shared/propr-desk";
 import { hlWire } from "@shared/hl-orders";
 import { PROPR_DESK, PROPR_LIVE, ProprAct, lastPress, plain, useProprSend } from "@/components/propr-act";
@@ -268,13 +269,18 @@ const confOf = (sheet: SectionProps["sheet"], t: LiveTrade) => {
  * whole sheet. What is the same in a new answer is the same object as before. New prices for the calls, or a call that
  * is saved, are a new sheet, and still draw them all.
  */
-export const TradeRow = memo(function TradeRow({ t, mid, pos, paper, scale, sheet, go }: { t: LiveTrade; mid?: number; pos?: LivePosition; paper?: PaperTrade; scale: number; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
+export const TradeRow = memo(function TradeRow({ t, mid, pos, paper, scale, sheet, go, venue, risk, management }: { venue?:DeskPosition; risk?:number|null; management?:ManagedPosition; t: LiveTrade; mid?: number; pos?: LivePosition; paper?: PaperTrade; scale: number; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
   // A row left as it was would keep its amounts on show when they are to be hidden.
-  usePublicMode();
+  const { isPublic } = usePublicMode();
   const [shown, setShown] = useState(false);
   const focus = useLayout().version === "v5";
   const [managing, setManaging] = useState(false);
-  const pnl = t.state === "open" ? pos?.pnl ?? null : t.filledAt ? t.pnl ?? 0 : null;
+  const manage = focus && !isPublic && !managing ? management : undefined;
+  const entryNow = venue?.entry ?? t.fill;
+  const shownStop = venue ? venue.stop : t.mine?.stop ?? t.stop;
+  const shownTarget = venue ? venue.target : t.mine?.target ?? (t.noTarget ? null : t.ticket.target);
+  const riskLabel = t.state === "open" ? riskText(risk ?? null) : fmtAmount(t.ticket.risk);
+  const pnl = t.state === "open" ? venue?.pnl ?? pos?.pnl ?? null : t.filledAt ? t.pnl ?? 0 : null;
   const gap = t.gap ?? 0;
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
@@ -357,11 +363,12 @@ export const TradeRow = memo(function TradeRow({ t, mid, pos, paper, scale, shee
       {focus && t.state !== "done" && (
         <div className="flex flex-wrap items-center gap-2 bg-secondary/30 px-2 py-2 text-xs">
           <span className="mr-auto flex flex-wrap items-center gap-2 text-muted-foreground">
+            <span title="Basis for R">Initial risk {fmtAmount(t.ticket.risk)}</span>
             {t.fill != null && t.fill !== requested && <span>Fill impact {rText(-(fillCost(t) ?? 0))}</span>}
             {t.quit ? "Closing…" : !managing && cutWaits(t) ? "Partial close pending" : null}
           </span>
           <button type="button" className="rounded-md border border-border bg-card px-3 py-2 font-medium hover:bg-secondary" aria-expanded={managing} onClick={() => setManaging(!managing)} data-testid={`propr-manage-${t.id}`}>
-            {managing ? "Hide controls" : t.state === "open" ? "Manage position" : "Manage order"}
+            {managing ? "Hide controls" : manage ? "More actions" : t.state === "open" ? "Manage position" : "Manage order"}
           </button>
           {err && !managing && <span role="alert" className="w-full text-loss">{err}</span>}
         </div>
@@ -412,11 +419,11 @@ export const TradeRow = memo(function TradeRow({ t, mid, pos, paper, scale, shee
       <button type="button" onClick={() => { setManaging(false); setShown((x) => !x); }} aria-expanded={shown} className={focus ? tradeButton : `flex w-full items-center gap-1.5 px-1 py-2 text-left text-xs sm:gap-3 sm:text-sm tabular-nums hover:bg-secondary/50`} data-testid={`propr-row-${t.id}`}>
         {focus ? <TradeLine symbol={t.instrument} side={t.ticket.side}
           source={<>{hand ? "You" : coachName(sheet.ctx, t.source)}<ConfMark c={conf} className="hidden sm:inline-flex" /></>}
-          range={t.state === "done" ? fmtCallTime((t.closedAt ?? t.at) / 1000) : <TradeRange entry={t.fill} order={t.state === "open" ? null : t.ticket.entry} stop={stopNow} target={targetNow} mark={pos?.mark ?? mid} short={t.ticket.side === "short"} />}
+          range={t.state === "done" ? fmtCallTime((t.closedAt ?? t.at) / 1000) : <TradeRange waiting={t.state === "resting"} entry={entryNow} order={t.state === "open" ? null : t.ticket.entry} stop={shownStop} target={shownTarget} mark={venue?.mark ?? pos?.mark ?? mid} short={t.ticket.side === "short"} />}
           amount={t.state === "resting" ? <EntryGap entry={t.ticket.entry} mark={mid} /> : <b className={tone(pnl)}>{pnl == null ? "—" : fmtMoney(pnl)}</b>}
           result={<>
             {t.state !== "resting" && pnl != null && t.ticket.risk > 0 && <b className={tone(pnl)}>{rText(pnl / t.ticket.risk)}</b>}
-            <span className="block text-xs text-muted-foreground" data-testid={`propr-risk-${t.id}`}>Risk {fmtFees(t.state === "open" ? stopRisk(t, pos?.qty) : t.ticket.risk)}</span>
+            <span className="block text-xs text-muted-foreground" data-testid={`propr-risk-${t.id}`} title={"Initial risk " + fmtAmount(t.ticket.risk)}>{risk != null && risk <= 0 ? "" : t.state === "done" ? "Initial " : "Risk "}{riskLabel}</span>
           </>}
         /> : <>
         <span className="h-4 w-0.5 shrink-0 rounded" style={{ background: coachColor(sheet.ctx, t.source) }} />
@@ -425,8 +432,8 @@ export const TradeRow = memo(function TradeRow({ t, mid, pos, paper, scale, shee
         <span className="w-12"><SideWord side={t.ticket.side} /></span>
         <ConfMark c={conf} className="w-16 max-sm:hidden" />
 
-        <span className="w-16 text-right text-muted-foreground sm:w-24" title={t.state === "done" ? "What it risked" : "At risk to the stop in force, fees included"} data-testid={`propr-risk-${t.id}`}>
-          {fmtFees(t.state === "open" ? stopRisk(t, pos?.qty) : t.ticket.risk)}
+        <span className="w-16 text-right text-muted-foreground sm:w-24" title={t.state === "done" ? "What it risked" : "Result at the exchange stop, before costs"} data-testid={`propr-risk-${t.id}`}>
+          {riskLabel}
         </span>
         <b className={`w-24 text-right ${tone(pnl)}`}>{pnl == null ? "–" : fmtMoney(pnl)}</b>
         <span className={`w-16 text-right ${tone(pnl)}`}>{pnl != null && t.ticket.risk > 0 ? rText(pnl / t.ticket.risk) : ""}</span>
@@ -435,16 +442,21 @@ export const TradeRow = memo(function TradeRow({ t, mid, pos, paper, scale, shee
       </button>
       {!focus && controls}
       {shown && <TradeExpansion symbol={t.instrument} onClose={() => {setManaging(false); setShown(false);}}>
-      {call && <TradeUnfold ctx={sheet.ctx} t={call} go={go} belowChart={focus ? controls : null} ours={t.state === "open" && t.fill != null ? { from: t.filledAt ?? t.at, entry: t.fill + gap, stop: stopNow + gap, target: targetNow == null ? null : targetNow + gap } : true} />}
+      {call && <TradeUnfold ctx={sheet.ctx} t={call} go={go} belowChart={focus ? controls : null} ours={t.state === "open" && entryNow != null ? { management:manage, riskUnit:venue && venue.qty>0 ? t.ticket.risk/venue.qty : undefined, from: t.filledAt ?? t.at, entry: entryNow + gap, stop: shownStop == null ? null : shownStop + gap, target: shownTarget == null ? null : shownTarget + gap } : true} />}
       {!call && (
         <div className="space-y-2 pb-3">
           <Suspense fallback={<div style={{ height: 420 }} className="rounded-md border border-dashed border-border" />}>
             <TradeTerminalChart
               symbol={t.instrument}
-              levels={[]}
+              focus={focus} management={manage}
+              levels={focus && t.state!=="done" ? [
+                { price:(entryNow ?? t.ticket.entry) + gap, title:"Entry", color:"#94a3b8", keep:true },
+                ...(shownStop == null ? [] : [{ price:shownStop + gap, title:"SL", color:downColor(), keep:true }]),
+                ...(shownTarget == null ? [] : [{ price:shownTarget + gap, title:"TP", color:upColor(), keep:true }]),
+              ] : []}
               height={420}
               from={from}
-              position={{ from, to: t.closedAt ? t.closedAt / 1000 : null, entry: (t.fill ?? t.ticket.entry) + gap, stop: (t.state === "done" ? t.ticket.stop : t.stop) + gap, target: t.state === "done" ? (t.ticket.target == null ? null : t.ticket.target + gap) : targetNow == null ? null : targetNow + gap }}
+              position={{ from, riskUnit:venue && venue.qty>0 ? t.ticket.risk/venue.qty : undefined, to: t.closedAt ? t.closedAt / 1000 : null, entry: (entryNow ?? t.ticket.entry) + gap, stop: t.state === "done" ? t.ticket.stop + gap : shownStop == null ? null : shownStop + gap, target: t.state === "done" ? (t.ticket.target == null ? null : t.ticket.target + gap) : shownTarget == null ? null : shownTarget + gap }}
               fallback={<p className="px-1 text-xs text-muted-foreground">No chart for this market.</p>}
               testId="propr-chart"
             />
@@ -496,7 +508,14 @@ function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }
   const done = d.trades.filter((t) => t.state === "done" && t.filledAt);
   const mine = new Set(open.map((t) => posOf(t)?.id));
   // The whole account, as Propr has it: what no trade here follows is shown beside those that are.
-  const { data: desk, error: deskErr } = useQuery<Desk>({ queryKey: PROPR_DESK, refetchInterval: 30_000 });
+  const { data: desk, error: deskErr, dataUpdatedAt: deskAt, isPaused: deskPaused } = useQuery<Desk>({ queryKey: PROPR_DESK, refetchInterval: 30_000 });
+  const exposure = (t:LiveTrade) => {
+    if (t.state !== "open" || !desk || deskErr || deskPaused || unread) return {};
+    const venue = desk.positions.find(p => p.id === t.positionId && p.coin === t.ticket.coin && p.side === t.ticket.side);
+    if (!venue || (venue.trade && venue.trade!==t.id) || t.shared || open.some(x => x !== t && x.positionId === venue.id)) return {};
+    return { venue, risk:deskRisk(venue,desk), management:managedPosition(venue,desk,d.trades,d.at,deskAt) };
+  };
+  const risks = desk && !deskErr && !deskPaused ? desk.positions.map(p => deskRisk(p,desk)) : [null];
   const [adding, setAdding] = useState(false);
   const others = (desk?.positions ?? []).filter((p) => !p.trade && !mine.has(p.id));
   // Without that read, at least what the sender saw last.
@@ -555,7 +574,7 @@ function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }
             <span className="ml-auto max-sm:hidden">Time</span>
           </div>
         ))}
-        <div>{list.map((t) => <TradeRow key={t.id} t={t} mid={t.state === "resting" ? mids[t.ticket.coin] : undefined} pos={t.state === "open" ? posOf(t) : undefined} paper={d.paper?.[t.id]} scale={scaleWanted(t, d.scale)} sheet={sheet} go={go} />)}</div>
+        <div>{list.map((t) => <TradeRow key={t.id} t={t} {...exposure(t)} mid={t.state === "resting" ? mids[t.ticket.coin] : undefined} pos={t.state === "open" ? posOf(t) : undefined} paper={d.paper?.[t.id]} scale={scaleWanted(t, d.scale)} sheet={sheet} go={go} />)}</div>
         {extra}
       </section>
     );
@@ -591,7 +610,7 @@ function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }
             <Meter what="Target" title="Passes the challenge" value={d.total} end={PROPR_RULES.target * d.size} good />
           </div>
           <div className="flex flex-wrap gap-x-6 gap-y-2 border-t border-border pt-3 text-xs tabular-nums text-muted-foreground">
-            <span title="Lost if every open stop is hit">At risk <b className="text-foreground">{fmtFees(open.reduce((s, t) => s + stopRisk(t, posOf(t)?.qty), 0))}</b></span>
+            <span title="Gross loss at all account stops before costs. Locked gains excluded.">At risk <b className="text-foreground">{risks.every(v => v != null) ? fmtAmount(risks.reduce<number>((s,v) => s + Math.max(0,v ?? 0),0)) : "—"}</b></span>
             {done.length > 0 && <span title="Winning trades of those closed">Won <b className="text-foreground">{wins}/{done.length}</b></span>}
             {fills.cost != null && <span title={`What the fills cost against the coaches' own entries, on average over ${fills.n} filled trades. Negative is a better price than his.`} data-testid="propr-fill-cost">Fills <b className="text-foreground">{rText(-fills.cost)}</b></span>}
             {fills.both > 0 && <span title={`The same ${fills.both} closed trades here and on the paper pilot`} data-testid="propr-vs-paper">Live <b className={tone(fills.live)}>{rText(fills.live)}</b> · paper <b className={tone(fills.paper)}>{rText(fills.paper)}</b></span>}

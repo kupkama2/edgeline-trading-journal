@@ -1,6 +1,8 @@
 import { tradeInterval } from "@shared/coach-interval";
 import { AuditButton } from "./audit";
 import { tradeReading } from "@shared/trade-reading";
+import { coachSetup } from "@/lib/call-progress";
+import type { ManagedPosition } from "@/lib/propr-position";
 import { SetupReading } from "./trade-reading";
 import { useLayout } from "@/lib/layout";
 import { useQuery } from "@tanstack/react-query";
@@ -570,6 +572,8 @@ function LegacyTradeSheet({ onClose, children }: { onClose: () => void; children
 
 /** Our own trade of a coach's call, in the chart's prices: where and when it got in, and its stop and target as they stand. */
 export interface OurTrade {
+  management?: ManagedPosition;
+  riskUnit?: number;
   /** ms. */
   from: number;
   entry: number;
@@ -594,6 +598,11 @@ function TradeDetail({ ctx, t, go, ours, belowChart, inline }: { inline?: boolea
   const focus = useLayout().version === "v5";
   const compact = focus && bare;
   const got = ours && ours !== true ? ours : null;
+  const [coach,setCoach] = useState(!got);
+  const [execution,setExecution] = useState(!!got);
+  const [personal,setPersonal] = useState(false);
+  const [editing,setEditing] = useState(false);
+  const original = useMemo(()=>coachSetup(t),[t]);
   const k = t.instrument || "";
   const num = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
   const P = (n: unknown) => (num(n) ? fmtCallPrice(n, k) : "not given");
@@ -632,7 +641,7 @@ function TradeDetail({ ctx, t, go, ours, belowChart, inline }: { inline?: boolea
   };
   const p = livePnl(t, ctx.candles);
   const blend = blendedR(t, p?.px ?? null);
-  const ex = tradeExcursion(t, ctx.candles, ctx.now);
+  const ex = tradeExcursion(focus ? original : t, ctx.candles, ctx.now);
   // Where price crossed the stop or the target, and when the trade was closed: on the chart, at the candle.
   const closedSec = !open && t.status !== "planned" && typeof t.closedAt === "string" && Number.isFinite(Date.parse(t.closedAt)) ? Math.floor(Date.parse(t.closedAt) / 1000) : null;
   const marks = useMemo(
@@ -719,15 +728,16 @@ function TradeDetail({ ctx, t, go, ours, belowChart, inline }: { inline?: boolea
   // The trade as a box from where it opened to where it ended: the first of its target or stop being hit, its close, or now.
   // Its entry, stop and target need no lines across. Behind it, how far price went its way: the most it could have made.
   const position = useMemo(() => {
-    if (!num(t.entry) || !dir) return null;
+    if ((!num(t.entry) || !dir) && !got) return null;
     // Our own trade of it: from our fill, at our price, to the stop and target on our book.
-    if (got) return { whole: true, from: Math.floor(got.from / 1000), to: null, entry: got.entry, stop: num(got.stop) ? got.stop : num(t.stop) ? t.stop : null, target: got.target === null ? null : num(got.target) ? got.target : num(t.target) ? t.target : null };
+    if (got) return { whole: true, from: Math.floor(got.from / 1000), to: null, entry: got.entry, stop: got.stop === null ? null : num(got.stop) ? got.stop : num(t.stop) ? t.stop : null, target: got.target === null ? null : num(got.target) ? got.target : num(t.target) ? t.target : null };
+    if (!num(t.entry)) return null;
     // Still waiting: the box it would be, ahead of price.
     if (t.status === "planned") return num(t.stop) || num(t.target) || range ? { from: Math.floor(t0 / 1000), entry: t.entry, range, stop: num(t.stop) ? t.stop : null, target: num(t.target) ? t.target : null, ahead: true } : null;
     const ends = [open ? null : Math.floor(t1 / 1000), ex?.stopHit ?? null, ex?.tgtHit ?? null].filter((x): x is number => x != null);
     return {
       from: Math.floor(t0 / 1000),
-      to: ends.length ? Math.min(...ends) : null,
+      to: focus && open ? null : ends.length ? Math.min(...ends) : null,
       entry: t.entry,
       range,
       stop: num(t.stop) ? t.stop : null,
@@ -805,22 +815,61 @@ function TradeDetail({ ctx, t, go, ours, belowChart, inline }: { inline?: boolea
     </>
   );
 
+  // Only live SL/TP lines can open a venue preview. Call-sheet corrections
+  // are available separately, and never on top of a linked position.
+  const layer = (name:string,on:boolean,set:(on:boolean)=>void,title:string) => <button type="button" aria-pressed={on}
+    onClick={()=>set(!on)} className="rounded px-2 py-1 text-[11px] text-muted-foreground hover:text-foreground aria-pressed:bg-secondary aria-pressed:text-foreground" title={title}>{name}</button>;
+  const layers = focus && <div role="group" aria-label="Chart layers" className="flex items-center gap-1">
+    {layer("Coach",coach,setCoach,"This call’s setup and drawings")}
+    {layer("Execution",execution,on=>{setExecution(on);setEditing(false);},"Fills, partials and stop changes")}
+    {!bare && execution && edit && layer("Edit sheet",editing,setEditing,"Enable dragging to save Call Sheet corrections")}
+    {terminal && layer("Mine",personal,setPersonal,"Personal drawings and indicators")}
+  </div>;
+  const chartEdit = !focus ? edit : !bare && execution && editing ? edit : undefined;
+  const chartLevels = !focus ? levels : [
+    ...(got ? [
+      {price:got.entry,title:"Entry",color:"#94a3b8",keep:true},
+      ...(got.stop == null ? [] : [{price:got.stop,title:"SL",color:downColor(),keep:true}]),
+      ...(got.target == null ? [] : [{price:got.target,title:"TP",color:upColor(),keep:true}]),
+    ] : []),
+    ...(coach ? levels.filter(l=>!["entry","entry (inferred)","coach entry","stop","new stop","target","exit"].includes(l.title) && (execution || l.title!=="initial stop")) : []),
+    ...(["entry","stop","target"] as const).flatMap(key=>{
+      const source = !got && execution ? t : original;
+      const price = source[key];
+      if ((!coach && !(execution && !got)) || !num(price) || (key==="entry" && range && !boxed) ||
+          (key!=="entry" && chartEdit) || (got && price===got[key])) return [];
+      const corrected = num(ownOf(source)[key]);
+      const inferred = isInferred(source,key) && !corrected;
+      return [{price,title:(got ? "Coach " : corrected ? "My " : "")+key+(inferred ? " (inferred)" : ""),keep:true,dashed:inferred,
+        color:got || key==="entry" ? coachColor(ctx,t.source) : key==="stop" ? downColor() : upColor()}];
+    }),
+    ...(execution ? levels.filter(l=>l.title==="exit") : []),
+  ];
+  const chartPosition = !focus ? position : got && position ? {...position,riskUnit:got.riskUnit} : !position || (!coach && !execution) ? null :
+    execution ? {...position,riskUnit:risk ?? undefined} : !num(original.entry) ? null : {
+      ...position,entry:original.entry,stop:original.stop,target:original.target,
+      riskUnit:num(original.entry) && num(s0) ? Math.abs(original.entry-s0) : undefined,best:null,tags:undefined,stops:undefined,
+    };
+  const chartMarks = !focus ? marks : !execution ? undefined : got
+    ? [{time:Math.floor(got.from/1000),color:"#94a3b8",from:dir>0 ? "below" as const : "above" as const}]
+    : marks.map(m=>({...m,text:""}));
   const sheetChart = k ? (
     <CallChart
       key={t.id} chartTimeframe={chartTimeframe}
       symbol={k}
       candles={candles}
-      levels={levels}
-      marks={marks}
+      levels={chartLevels}
+      marks={chartMarks}
       height={560}
       from={Math.floor(t0 / 1000)}
       testId="chart-coach-trade"
-      edit={edit}
+      edit={chartEdit}
       pick={{ active: picking, onPick: (time, price) => (setPicking(false), setDraft({ at: new Date(time * 1000).toISOString(), price, pct: draft?.pct ?? "" })) }}
-      position={position}
-      drawings={drawings}
+      position={chartPosition}
+      drawings={!focus || coach ? drawings : undefined}
       extra={
         <>
+          {layers}
           <CopyForTv ctx={ctx} symbol={k} levels={tvLevels} trades={[t]} title={coachName(ctx, t.source)} />
           {bare && !compact && actions}
         </>
@@ -843,20 +892,21 @@ function TradeDetail({ ctx, t, go, ours, belowChart, inline }: { inline?: boolea
   const chart = k && (
     <Suspense fallback={<div style={{ height: 420 }} className="rounded-md border border-dashed border-border" />}>
       {terminal ? (
-        <TradeTerminalChart
+        <TradeTerminalChart focus={focus} personal={!focus || personal} management={got?.management}
           key={t.id} chartTimeframe={chartTimeframe}
           symbol={k}
-          levels={levels}
-          marks={marks}
+          levels={chartLevels}
+          marks={chartMarks}
           height={bare ? 460 : 560}
-          from={Math.floor(t0 / 1000)}
+          from={Math.floor((got?.from ?? t0) / 1000)}
           testId="chart-coach-trade"
-          edit={edit}
+          edit={chartEdit}
           pick={{ active: picking, onPick: (time, price) => (setPicking(false), setDraft({ at: new Date(time * 1000).toISOString(), price, pct: draft?.pct ?? "" })) }}
-          position={position}
-          drawings={drawings}
+          position={chartPosition}
+          drawings={!focus || coach ? drawings : undefined}
           extra={
             <>
+              {layers}
               <CopyForTv ctx={ctx} symbol={k} levels={tvLevels} trades={[t]} title={coachName(ctx, t.source)} />
               {bare && !compact && actions}
             </>
@@ -884,8 +934,9 @@ function TradeDetail({ ctx, t, go, ours, belowChart, inline }: { inline?: boolea
           </div>
         )}
         {focus && chart}
+        {focus && chartEdit && <span className="text-xs text-muted-foreground">Dragging saves a Call Sheet correction. Followed calls can affect automation.</span>}
         {belowChart}
-        {focus ? <SetupReading t={t} /> : <AuditButton id={t.id} instrument={k} />}
+        {focus ? <SetupReading t={t} touches={ex} /> : <AuditButton id={t.id} instrument={k} />}
         {focus && !bare && (
           <div className="flex flex-wrap items-center justify-between gap-2">
             {navigation}
@@ -930,7 +981,7 @@ function TradeDetail({ ctx, t, go, ours, belowChart, inline }: { inline?: boolea
             />
           </div>
         )}
-        {ex?.stopHit ? (
+        {focus ? null : ex?.stopHit ? (
           <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
             Price traded through the stop at {when(ex.stopHit * 1000)}. Results come from what the trader reports, so this stays {stLbl} until you mark it.
           </p>
@@ -952,7 +1003,7 @@ function TradeDetail({ ctx, t, go, ours, belowChart, inline }: { inline?: boolea
             Reviewed {when(Date.parse(own.reviewedAt))} · {own.decision === "discard" ? "let go: off the running trades, kept in the record" : "kept: tracked"}
           </p>
         )}
-        {history.length > 1 && (
+        {!focus && history.length > 1 && (
           <p className="text-xs text-muted-foreground" data-testid="text-stop-history">
             Stop:{" "}
             {history.map((h, i) => (

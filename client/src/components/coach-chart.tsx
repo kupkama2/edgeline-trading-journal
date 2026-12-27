@@ -1,6 +1,8 @@
 import { coachInterval } from "@shared/coach-interval";
 import { tfMs } from "@/lib/timeframes";
-import { distantTarget, openingInterval } from "@/lib/position-frame";
+import { useChartManager } from "./propr-chart-manager";
+import type { ManagedPosition } from "@/lib/propr-position";
+import { openingFrame, openingInterval, type PositionFrame } from "@/lib/position-frame";
 import { positionFeed } from "@/lib/position-bars";
 /**
  * The coaches' words beside a chart, and a chart of one market with one coach's levels on it: the Terminal's
@@ -78,7 +80,7 @@ function useChartSetup(charted: string | null, tf: Tf, feed: Feed, on = true) {
 }
 
 const TfBar = ({ tf, setTf, children, original }: { original?: Tf; tf: Tf; setTf: (x: Tf) => void; children?: ReactNode }) => (
-  <div className="flex items-center gap-0.5 px-1.5 pt-1">
+  <div className="flex flex-wrap items-center gap-0.5 px-1.5 pt-1">
     {children}
     <span className="ml-auto flex items-center gap-0.5">
       {TFS.map((x) => (
@@ -382,6 +384,7 @@ const ID: Partial<Record<LevelField, string>> = { initialStop: "stop", initialTa
  */
 export function TradeTerminalChart({
   symbol,
+  management,
   personal = true,
   chartTimeframe,
   focus = false,
@@ -399,9 +402,10 @@ export function TradeTerminalChart({
   testId,
 }: {
   symbol: string;
+  management?: ManagedPosition;
   personal?: boolean;
   chartTimeframe?: Tf;
-  /** Open on the entry and stop of a running or waiting trade, a target beyond 2R behind a button (Home). Without it the whole trade is in view. */
+  /** Offer candle, risk and complete bracket framing for running and waiting trades. */
   focus?: boolean;
   binancePair?: boolean;
   levels: ChartLevel[];
@@ -420,7 +424,7 @@ export function TradeTerminalChart({
   const sym = symbol.toUpperCase();
   const fromMs = from != null ? from * 1000 : null;
   const active = focus && position && position.to == null ? position : null;
-  const [full, setFull] = useState(false);
+  const [choice, setChoice] = useState<PositionFrame>();
   const original = chartTimeframe;
   const [tf, setTf] = useState<Tf>(() => {
     // His interval, unless the trade began before its bars do (600 come back).
@@ -431,20 +435,31 @@ export function TradeTerminalChart({
   });
   const { charted, feed, candles, held, loading } = useSheetBars(sym, tf, binancePair);
   const setup = useChartSetup(charted, tf, feed, personal);
+  const manager = useChartManager(held ? undefined : management, candles);
+  const ghost = manager?.ghost;
   // A line being dragged: the box follows it before it is saved.
   const [drag, setDrag] = useState<{ id: string; price: number } | null>(null);
   const at = (id: string, saved: number | null | undefined) => (drag?.id === id ? drag.price : saved);
   // The trade's own lines: the ones always kept in view, and the reader's stop and target with a handle.
+  const atBE = focus && position != null && position.entry === position.stop && !edit &&
+    levels.some(l=>l.price===position.stop && /^(stop|sl)$/i.test(l.title));
   const lines = useMemo<Level[]>(
     () => [
-      ...levels.filter((l) => l.keep).map((l) => ({ price: l.price, label: l.title, color: l.color, dashed: !!l.dashed })),
+      ...levels.filter(l => l.keep && !(atBE && /^entry$/i.test(l.title))).map(l => {
+        const id = l.title === "SL" ? "stop" : l.title === "TP" ? "target" : null;
+        return { price:l.price, label:atBE && /^(stop|sl)$/i.test(l.title) ? "Entry · BE" : l.title, color:l.color, dashed:!!l.dashed,
+          field:manager?.drag && id ? FIELD[id] : undefined };
+      }),
+      // During a drag the chart moves the grabbed line. Leave its confirmed level behind.
+      ...(ghost && management ? [{price:ghost.moving ? management[ghost.kind]! + management.gap : ghost.price,
+        label:ghost.moving ? "Exchange" : ghost.label, color:"#94a3b8", dashed:!ghost.moving}] : []),
       ...(edit?.lines ?? []).flatMap((l) => {
         const price = at(l.id, l.price);
-        return typeof price === "number" ? [{ price, label: l.title, color: l.color, dashed: true, field: FIELD[l.id] }] : [];
+        return typeof price === "number" ? [{ price, label: l.title, color: l.color, dashed: !!l.dashed, field: FIELD[l.id] }] : [];
       }),
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [levels, edit?.lines, drag],
+    [levels, atBE, edit?.lines, drag, !!manager?.drag, ghost?.price, ghost?.moving, ghost?.label, management],
   );
   // The rest (his ladder, later targets) behind the candles, from where the trade began.
   const behind = useMemo<ContextLevel[]>(
@@ -480,9 +495,12 @@ export function TradeTerminalChart({
       }),
     [marks, candles],
   );
-  const fitTarget = !!active && distantTarget(active);
-  const frame: ChartPosition["frame"] = active ? full && fitTarget ? "full" : "risk" : undefined;
-  const box = position ? { ...position, frame, stop: at("stop", position.stop), target: at("target", position.target), stops: drag?.id === "stop" ? undefined : position.stops } : null;
+  // Latch the opening view. New ticks should never change the user's zoom.
+  const ready = !!active && !held && !!candles.length;
+  const initial = useMemo(() => ready && active ? openingFrame(candles,active) : "risk", [ready,tf,sym]);
+  const frame = active ? choice ?? initial : undefined;
+  const box = position ? { ...position, frame, riskUnit:management ? management.initial / management.qty : position.riskUnit,
+    stop: at("stop", position.stop), target: at("target", position.target), stops: drag?.id === "stop" ? undefined : position.stops } : null;
   const entry = position?.entry ?? null;
   const line = (id: string) => edit?.lines.find((l) => l.id === id);
   // A stop or target not there yet is put a little off the entry, on its own side, and dragged from there.
@@ -500,13 +518,11 @@ export function TradeTerminalChart({
     <div className="min-w-0 rounded-md border border-border" data-testid={testId}>
       <TfBar tf={tf} setTf={setTf} original={original}>
         {extra}
-        {fitTarget && active?.target != null && (
-          <button type="button" aria-pressed={full} onClick={() => setFull(v => !v)}
-            className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-secondary hover:text-foreground"
-            title={`Fit target at ${fmtCallPrice(active.target, sym)}`} data-testid="fit-position-target">
-            {full ? "Focus SL" : "Fit TP"}{!full && (active.target > active.entry ? " ↑" : " ↓")}
-          </button>
-        )}
+        {active && <div role="group" aria-label="Chart framing" className="flex rounded-md bg-secondary/40 p-0.5">
+          {(["price","risk","full"] as const).map(mode => <button key={mode} type="button" aria-pressed={frame===mode}
+            className="rounded px-2 py-1 text-[11px] text-muted-foreground hover:text-foreground aria-pressed:bg-secondary aria-pressed:text-foreground"
+            onClick={()=>setChoice(mode)}>{mode==="full" ? "Full trade" : mode==="risk" ? "Risk" : "Price"}</button>)}
+        </div>}
         {(edit?.lines ?? [])
           .filter((l) => l.removable && typeof l.price === "number")
           .map((l) => (
@@ -516,7 +532,12 @@ export function TradeTerminalChart({
           ))}
         {pick?.active && <span className="px-1.5 text-[11px] text-primary">Click the chart where it was taken</span>}
       </TfBar>
-      <div className="p-1.5">
+      <div className="p-1.5" onContextMenuCapture={manager?.drag ? e=>{
+        if (!(e.target instanceof HTMLCanvasElement)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        manager.open();
+      } : undefined}>
         {candles.length === 0 ? (
           <p className="text-center text-[12px] text-muted-foreground" style={{ lineHeight: `${height}px` }}>
             {loading ? "Loading the chart…" : `No price feed for ${sym}.`}
@@ -530,7 +551,9 @@ export function TradeTerminalChart({
               held={held}
               candles={candles}
               levels={lines}
-              onLevel={
+              onFitPosition={active ? ()=>setChoice("full") : undefined}
+              onLevelClick={manager?.drag ? field=>manager.drag?.(field) : undefined}
+              onLevel={manager?.drag ?? (
                 edit
                   ? (field, price, done) => {
                       const id = ID[field];
@@ -540,7 +563,7 @@ export function TradeTerminalChart({
                         edit.onSet(id, price);
                       } else setDrag({ id, price });
                     }
-                  : undefined
+                  : undefined)
               }
               entryActions={edit && entry != null ? { price: entry, hasTp: typeof line("target")?.price === "number" || !line("target"), hasSl: typeof line("stop")?.price === "number" || !line("stop"), onTp: () => place("target"), onSl: () => place("stop") } : null}
               loadPage={(before) => fetchTerminalPage(charted ?? sym, tf, before, feed)}
@@ -558,6 +581,7 @@ export function TradeTerminalChart({
           </Suspense>
         )}
       </div>
+      {manager?.panel}
     </div>
   );
 }
