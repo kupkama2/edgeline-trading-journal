@@ -4,7 +4,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { num } from "@/components/trade-shared";
 import { useToast } from "@/hooks/use-toast";
 import { currentList, marketsOf, useWatchlists, type ListMarket } from "@/lib/watchlists";
-import { approach, evidence, canNotify, distanceToDeep, guidesFromChart, reactions, type Guide, type Reaction } from "@shared/drawing-continuations";
+import { approach, evidence, canNotify, distanceToDeep, guidesFromChart, reachedDeep, reactions, type Guide, type Reaction } from "@shared/drawing-continuations";
 import { ContinuationHistory, ContinuationScan } from "./continuation-scan";
 import type { Candle } from "@/lib/terminal";
 import { tfMs } from "@/lib/timeframes";
@@ -135,11 +135,12 @@ export function useRetracementAssist(market:string, interval:string, recent:Cand
     if (!armed || eligible) return;
     setAlert(undefined);
     // Price can jump straight through the level: say so rather than switch off silently.
-    if (active && view?.levels[0]?.touch!=null && !notified.current.has(armKey)) {
+    const last = bars.at(-1);
+    if (active && view?.leg && last && reachedDeep(view.leg,active.side,last) && !notified.current.has(armKey)) {
       notified.current.add(armKey);
       toast({title:chart.symbol+" · "+active.side+" · .786 reached",description:interval});
     }
-  },[armed,eligible,active,view,armKey,chart.symbol,interval,toast]);
+  },[armed,eligible,active,view,bars,armKey,chart.symbol,interval,toast]);
   useEffect(()=>{
     const last = bars.at(-1), now = Date.now();
     if (!armed || !eligible || !active || !view?.leg || !last || !canNotify(bars,view.leg,ms,chart.tick,now)

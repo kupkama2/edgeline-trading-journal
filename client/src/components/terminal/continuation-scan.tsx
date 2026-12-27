@@ -7,7 +7,7 @@ import { scopedKey } from "@/lib/scoped-storage";
 import { candlesQuery, drawn, type Candle } from "@/lib/terminal";
 import { baseOf, foldBars, tfMs } from "@/lib/timeframes";
 import { num } from "@/components/trade-shared";
-import { distanceToDeep, evidence, reviewResult, scanFresh, guidesFromChart, reactions, type Reaction } from "@shared/drawing-continuations";
+import { distanceToDeep, evidence, reviewResult, scanFresh, guidesFromChart, keepClear, reactions, type Reaction } from "@shared/drawing-continuations";
 
 const date = (t:number) => new Date(t).toLocaleString(undefined,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
 const row = "flex w-full items-center gap-2 rounded px-2 py-2 text-left hover:bg-secondary focus-visible:bg-secondary";
@@ -121,15 +121,14 @@ export function ContinuationHistory({market,interval,matches}:{market:string; in
     if (!result) { unclear.add(id); return []; }
     return [{id,at:t,side,source:guide.name,price:leg.levels[0].price,result}];
   });
-  // A saved result that later candles made unclear is dropped, or says so when it was marked.
-  const all = new Map(kept.flatMap(r=>!unclear.has(r.id) ? [[r.id,r] as const] : r.grade ? [[r.id,{...r,result:"Unclear"}] as const] : []));
+  const all = new Map(keepClear(kept,unclear).map(r=>[r.id,r]));
   for (const r of results) all.set(r.id,{...r,grade:all.get(r.id)?.grade});
   const rows = [...all.values()].sort((a,b)=>b.at-a.at).slice(0,100);
   const json = JSON.stringify(rows);
 
   useEffect(()=>{
     // Preserve reviewed rows beyond the candle window. Never infer a fill from a wick.
-    if (json==="[]") return;
+    if (json==="[]" && !kept.length) return;
     try {
       if (localStorage.getItem(key)!==json) localStorage.setItem(key,json);
     } catch { setFailed(true); }

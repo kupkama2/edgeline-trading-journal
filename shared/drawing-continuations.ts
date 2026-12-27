@@ -27,7 +27,7 @@ function visible(d: Drawing, interval: string) {
   return !d.hidden && (!v || (v.on && v.from <= n && n <= v.to));
 }
 
-// The chart exports seconds, candles use milliseconds. An off-grid anchor belongs
+// The chart exports seconds, candles use milliseconds. An off-grid profile anchor belongs
 // to the candle containing it, never the first available candle after a gap.
 export function guidesFromChart(json:string, bars:Candle[], interval:string, ms:number) {
   const guides: Guide[] = [];
@@ -139,6 +139,17 @@ export function freshBar(t:number, ms:number, now:number) {
 export function approach(leg:Leg, side:Direction, last:number, hits:string[]) {
   const gap = distanceToDeep(leg,side,last);
   return hits.length>0 && gap!=null && gap<=.0025;
+}
+
+/** Price has been at .786, also when one candle ran through it and the origin, which leaves the leg without a touch. */
+export function reachedDeep(leg:Leg, side:Direction, last:Pick<Candle,"l"|"h">) {
+  const {price,touch} = leg.levels[0];
+  return touch!=null || leg.state==="invalidated" || (side==="long" ? last.l<=price : last.h>=price);
+}
+
+/** Saved rows once later candles made some unclear: those are dropped, or say so when the user had marked them. */
+export function keepClear<T extends {id:string; result:string; grade?:string}>(kept:T[], unclear:Set<string>):T[] {
+  return kept.flatMap(r=>!unclear.has(r.id) ? [r] : r.grade ? [{...r,result:"Unclear"}] : []);
 }
 
 export function reviewResult(leg:Leg) {

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe,expect,it } from "vitest";
-import { approach, canNotify, distanceToDeep, evidence, guidesFromChart, reactions, reviewResult, scanFresh } from "../shared/drawing-continuations";
+import { approach, canNotify, distanceToDeep, evidence, guidesFromChart, keepClear, reachedDeep, reactions, reviewResult, scanFresh } from "../shared/drawing-continuations";
 import { firstPullback } from "../shared/retracement-assist";
 
 const ms = 60_000;
@@ -86,6 +86,18 @@ describe("first pullback review and opt-in alert",()=>{
     expect(canNotify(bars,leg,ms,tick,tick+31_000)).toBe(false);
     expect(canNotify(bars,leg,ms,tick+ms,tick+ms)).toBe(false);
     expect(canNotify(bars.filter(b=>b.t!==3*ms),leg,ms,tick,tick)).toBe(false);
+  });
+  it("knows .786 was reached when one candle runs through it or the origin",()=>{
+    const after = (l:number,h=103) => [firstPullback([...bars,bar(6,l,h)],1,"long")!,"long",bar(6,l,h)] as const;
+    expect(reachedDeep(leg,"long",bars[4])).toBe(false);
+    expect(reachedDeep(...after(102.2))).toBe(false);
+    for (const l of [102,101,99]) expect(reachedDeep(...after(l)),String(l)).toBe(true);
+    expect(after(99)[0].state).toBe("invalidated");
+    expect(reachedDeep(...after(101,111))).toBe(true);
+  });
+  it("drops an unclear saved row and keeps one the user marked",()=>{
+    const row = {id:"a",result:".66 tested"}, marked = {...row,id:"b",grade:"Taken"}, other = {...row,id:"c"};
+    expect(keepClear([row,marked,other],new Set(["a","b"]))).toEqual([{...marked,result:"Unclear"},other]);
   });
   it("lets the scan read one candle behind, never two",()=>{
     expect([5.5,6.5,7].map(n=>scanFresh(5*ms,ms,n*ms))).toEqual([true,true,false]);
