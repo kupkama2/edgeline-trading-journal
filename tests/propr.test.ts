@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { callConfidence } from "../shared/pilot";
 import { condPatch, readCondition, reviewPatchOf, withOwn } from "../shared/call-sheet-trades";
-import { COACH_MAX, COACH_MIN, PROPR_LIMITS, coachShare, proprLeverage, closeStop, movedClose, proprHeld, proprCall, proprLater, closesTf, namedTf, trendBand, reclaimMet, reclaimOf, reclaimSays, triggerOf, proprBook, proprJudge, proprOrders, ulidOf, withDecision, type ProprBook, type ProprDecision, type ProprDoc, type ProprMarket } from "../shared/propr";
+import { endedSince, tooOld, COACH_MAX, COACH_MIN, PROPR_LIMITS, coachShare, proprLeverage, closeStop, movedClose, proprHeld, proprCall, proprLater, closesTf, namedTf, trendBand, reclaimMet, reclaimOf, reclaimSays, triggerOf, proprBook, proprJudge, proprOrders, ulidOf, withDecision, type ProprBook, type ProprDecision, type ProprDoc, type ProprMarket } from "../shared/propr";
 import type { PilotPos } from "../shared/pilot";
 import { shiftCall } from "../shared/propr-other";
 import type { CoachTrade } from "../shared/call-sheet-view";
@@ -14,6 +14,36 @@ const market: ProprMarket = { coin: "ABC", szDecimals: 2, mid: 101 };
 const empty = (): ProprBook => ({ openRisk: 0, margin: 0, day: 0, sides: new Map() });
 const judge = (t = trade(), m: ProprMarket | null = market, book = empty()) => proprJudge(t, m, 5000, book, NOW);
 
+describe("propr: a plan that waited longer than a week", () => {
+  const b = (l: number, h: number) => ({ l, h });
+  const long = { side: "long", entry: 100, stop: 95, target: 115 };
+  const short = { side: "short", entry: 100, stop: 105, target: 85 };
+  it("is over once price was at its entry and then at its stop or target", () => {
+    expect(endedSince([b(101, 103), b(99, 101), b(101, 112)], long)).toBeNull();
+    expect(endedSince([b(99, 101), b(94, 99)], long)).toBe("stop");
+    expect(endedSince([b(99, 101), b(105, 116)], long)).toBe("target");
+    expect(endedSince([b(99, 101), b(101, 106)], short)).toBe("stop");
+    expect(endedSince([b(99, 101), b(84, 99)], short)).toBe("target");
+    // Through the entry between two candles.
+    expect(endedSince([b(101, 102), b(98, 99), b(110, 116)], long)).toBe("target");
+    // The target alone, or in the candle of the entry, is not the trade over.
+    expect(endedSince([b(101, 116), b(101, 103)], long)).toBeNull();
+    expect(endedSince([b(99, 116)], long)).toBeNull();
+    expect(endedSince([b(99, 101), b(105, 130)], { ...long, target: null })).toBeNull();
+    expect(endedSince([], long)).toBeNull();
+  });
+  it("is too old at its own time, or a week after it was given or the coach got in", () => {
+    const [week, day] = [7 * 86_400_000, 86_400_000];
+    const c = (x: Partial<CoachTrade>) => trade({ expiresAt: new Date(NOW + day).toISOString(), ...x });
+    expect(tooOld(c({}), NOW - 3 * week, NOW)).toBe(false);
+    expect(tooOld(c({ expiresAt: new Date(NOW - 1).toISOString() }), NOW - day, NOW)).toBe(true);
+    expect(tooOld(c({ expiresAt: undefined }), NOW - week - 1, NOW)).toBe(true);
+    expect(tooOld(null, NOW - week - 1, NOW)).toBe(true);
+    expect(tooOld(c({ status: "open" }), NOW - week - 1, NOW)).toBe(true);
+    expect(tooOld(c({ status: "open", openedAt: new Date(NOW - day).toISOString() }), NOW - 2 * week, NOW)).toBe(false);
+    expect(tooOld(c({ status: "open", openedAt: new Date(NOW - day).toISOString(), expiresAt: undefined }), NOW - 2 * week, NOW)).toBe(true);
+  });
+});
 describe("propr: which calls it takes", () => {
   it("sizes a call to 0.4 percent, and half that when something was inferred", () => {
     expect(judge().ticket).toEqual({ coin: "ABC", side: "long", entry: 100, stop: 95, target: 115, size: 3.88, risk: 19.98 });

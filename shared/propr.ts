@@ -164,9 +164,33 @@ export function saidSec(t: CoachTrade): number | null {
 }
 /** Past the time the call was good for, where it has one. */
 export const expired = (t: CoachTrade, nowMs: number): boolean => typeof t.expiresAt === "string" && Date.parse(t.expiresAt) < nowMs;
-/** Too old to get in on: a waiting call past the time it is good for, as on the paper pilot; any other a week after it was given (`postedMs`). */
-export const tooOld = (t: CoachTrade | null, postedMs: number, nowMs: number): boolean =>
-  t?.status === "planned" && Number.isFinite(Date.parse(String(t.expiresAt ?? ""))) ? expired(t, nowMs) : nowMs - postedMs > PROPR_LIMITS.staleWaitMs;
+/**
+ * Too old to get in on: a waiting call past the time it is good for, as on the paper pilot; any other a week after it
+ * was given (`postedMs`), or after the coach got in where he let it wait longer.
+ */
+export function tooOld(t: CoachTrade | null, postedMs: number, nowMs: number): boolean {
+  const timed = !!t && Number.isFinite(Date.parse(String(t.expiresAt ?? "")));
+  if (timed && t.status === "planned") return expired(t, nowMs);
+  const from = timed ? Math.max(postedMs, Date.parse(String(t.openedAt ?? "")) || 0) : postedMs;
+  return nowMs - from > PROPR_LIMITS.staleWaitMs;
+}
+/**
+ * What ended a waiting plan before it was sent, on the candles since it was given: price at its entry, and then at its
+ * stop or target. A candle that shows entry and stop is the stop; its target counts from the candle after.
+ */
+export function endedSince(bars: { h: number; l: number }[], plan: { side: string; entry: number; stop: number; target?: number | null }): "stop" | "target" | null {
+  const long = plan.side === "long";
+  let inIt = false;
+  let was: { h: number; l: number } | null = null;
+  for (const b of bars) {
+    if (inIt && plan.target != null && (long ? b.h >= plan.target : b.l <= plan.target)) return "target";
+    // From whichever side, and between two candles as well.
+    inIt ||= Math.min(b.l, was?.l ?? b.l) <= plan.entry && Math.max(b.h, was?.h ?? b.h) >= plan.entry;
+    was = b;
+    if (long ? b.l <= plan.stop : b.h >= plan.stop) return "stop";
+  }
+  return null;
+}
 /** A waiting call whose entry price is still far away: nothing to send yet. */
 export const waitsFar = (t: CoachTrade, mid: number): boolean => t.status === "planned" && typeof t.entry === "number" && Math.abs(t.entry - mid) > PROPR_LIMITS.near * mid;
 /** The coach has moved his stop or taken some off: the trade that is left is not the one he entered. */

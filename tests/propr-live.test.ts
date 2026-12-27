@@ -38,6 +38,9 @@ describe("propr live: what a trade needs", () => {
     expect(again({}, on, [gone("r1", { status: "filled", cumulativeQuantity: "1" }), gone("r2")], pos({ quantity: "3" }))).toEqual([1]);
     expect(again({ posted: NOW - 8 * 86_400_000 })).toEqual([]);
     expect(again({}, call({ status: "open", expiresAt: iso(NOW) } as never))).toEqual([]);
+    // Older than a week, and good for longer: from when the coach got in.
+    const longer = { expiresAt: iso(NOW + 86_400_000), openedAt: iso(NOW - 86_400_000) };
+    expect(again({ posted: NOW - 8 * 86_400_000 }, call({ status: "open", ...longer }))).toEqual([0, 1]);
     expect(again({}, call({ status: "open", events: [{ at: iso(NOW), kind: "close", price: 105 }] } as never))).toEqual([]);
     for (const x of [{ how: "x" }, { quit: true }, { noMore: true }, { again: 5 }, { state: "resting" }, { cuts: [{ at: "x", pct: 50 }] }, { mine: { stop: 97 } }, { sends: [{ orders: [], sent: 1 }] }] as Partial<LiveTrade>[]) expect(again(x)).toEqual([]);
     for (const c of [null, call({ status: "win" }), call({ status: "open", side: "short", stop: 105, target: 85 }), call({ status: "open", events: [{ at: iso(NOW), kind: "tp", pct: 50, price: 105 }] } as never), call({ status: "open", events: [{ at: iso(NOW), kind: "stop", price: 97 }] } as never)]) expect(again({}, c)).toEqual([]);
@@ -948,9 +951,14 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     const week = { postedAt: iso(now() - 8 * 86_400_000) };
     const good = { ...week, expiresAt: iso(now() + 5 * 86_400_000) };
     const out = () => fake.entries.filter((o) => o.base === "ABC" && o.status === "open");
+    // Without candles it is not known whether the move is over.
     await put(fresh(good));
-    for (let i = 0; i < 3; i++) await tick();
+    await tick();
+    expect(out()).toHaveLength(0);
+    bars.ABC = [{ t: now() - 5 * 86_400_000, c: 104 }, { t: now() - 86_400_000, c: 101 }];
+    for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 70_000);
     expect(out()).toHaveLength(1);
+    expect(fake.entries.filter((o) => o.base === "ABC")).toHaveLength(1);
     // No time of its own: a week.
     await put(fresh(week));
     for (let i = 0; i < 3; i++) await tick();
@@ -963,12 +971,32 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     for (let i = 0; i < 3; i++) await tick();
     expect(out()).toHaveLength(1);
     expect((await doc()).trades.map((t) => t.state)).toEqual(["resting"]);
-    // Taken back by the owner's hand, it does not return for this.
+    // Taken back by the owner's hand, or one that filled in part first, does not return for this, its decision kept or not.
     const d = await doc();
     fake.orders = [];
-    await store.set("meta", "proprLive", JSON.stringify({ ...d, trades: d.trades.map((t) => ({ ...t, state: "done", how: "not filled in time", quit: true, closedAt: now(), sends: [] })) }), iso(Date.now()));
+    for (const x of [{ quit: true }, { filledAt: now() }])
+      for (const decisions of [d.decisions, []]) {
+        await store.set("meta", "proprLive", JSON.stringify({ ...d, decisions, trades: d.trades.map((t) => ({ ...t, state: "done", how: "not filled in time", closedAt: now(), sends: [], ...x })) }), iso(Date.now()));
+        for (let i = 0; i < 3; i++) await tick();
+        expect(out()).toHaveLength(0);
+      }
+  });
+  it("does not send a plan older than a week whose move is over, whatever the paper pilot saw", async () => {
+    await begin();
+    const old = { postedAt: iso(now() - 20 * 86_400_000), expiresAt: iso(now() + 30 * 86_400_000) };
+    const at = (d: number, c: number) => ({ t: now() - d * 86_400_000, c });
+    bars.ABC = [at(15, 104), at(10, 99), at(8, 90), at(1, 103)];
+    bars.ETH = [at(15, 104), at(10, 99), at(8, 118), at(1, 103)];
+    await put(fresh(old));
+    await put(fresh({ ...old, id: "t2", instrument: "ETH" }));
+    await put(fresh({ ...old, id: "t3", instrument: "SOL", trigger: "daily close above 120", triggerPrice: 120, triggerDir: "above" } as never));
+    await store.set("meta", "pilot", JSON.stringify({ positions: [{ id: "t3", state: "done", filledAt: 1, via: "trigger" }] }), iso(Date.now()));
     for (let i = 0; i < 3; i++) await tick();
-    expect(out()).toHaveLength(0);
+    expect(fake.entries.filter((o) => ["ABC", "ETH", "SOL"].includes(o.base) && o.status === "open")).toEqual([]);
+    const d = await doc();
+    expect(d.decisions.find((x) => x.id === "t1")).toMatchObject({ ticket: null, why: "price has been to the stop" });
+    expect(d.decisions.find((x) => x.id === "t2")).toMatchObject({ ticket: null, why: "price has been to the target" });
+    expect(d.triggered?.t3).toBeUndefined();
   });
   it("does not take the word of that test for another account", async () => {
     await begin();
