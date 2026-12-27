@@ -1120,7 +1120,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   const onBoxes = keptBoxes.filter((b) => b.open);
   const inspected = planBox ?? (onBoxes.length === 1 ? onBoxes[0] : null);
   // The disabled form seeds a market price even on delayed futures. That is neither an entry nor a trade direction.
-  const delayedChart = !!sheetSymbol && !live;
+  const delayedChart = focusLayout && !!sheetSymbol && !live;
   const inspectSide = delayedChart ? undefined : hlSymbol ? inspected?.side : live && !ticketToo ? live.t.direction : numOrNull(entry) ? side : undefined;
   const inspectEntry = delayedChart ? undefined : hlSymbol ? inspected?.entry : live && !ticketToo ? live.t.entryPrice : numOrNull(entry) ?? undefined;
   const swing = useMemo(() => !focusLayout || candlesQ.isPlaceholderData ? null :
@@ -1177,7 +1177,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
       snap?.from != null && snap.to != null ? `On screen: ${day(snap.from)} to ${day(snap.to)} UTC` : "",
       `Read on this timeframe: ${readLine(charted, interval, readTimeframe(candles))}`,
       atr ? `Daily ATR band: ${px(atr.lo)} – ${px(atr.hi)}${atr.reachedHi ? " (high reached)" : ""}${atr.reachedLo ? " (low reached)" : ""}` : "",
-      levels.length ? `Order lines:\n${levels.map((l) => `- ${l.label} ${px(l.price)}`).join("\n")}` : "No order ticket filled in.",
+      chartLines.length && !hlSymbol ? `Order lines:\n${chartLines.map((l) => `- ${l.label} ${px(l.price)}`).join("\n")}` : "No order ticket filled in.",
       near.length ? `Levels on the chart, nearest first:\n${near.map((l) => `- ${l.title || (l.box ? "box" : "level")} ${px(l.price)}${l.priceHigh != null ? `–${px(l.priceHigh)}` : ""}${l.src && !["atr", "daily", "read"].includes(l.src) ? ` (${coach.all.find((c) => c.id === l.src)?.name ?? l.src}${l.about?.inferred ? ", inferred" : l.about?.fromChart ? ", from his chart" : ""})` : ""}${l.about?.note ? `: ${l.about.note.slice(0, 160)}` : ""}`).join("\n")}` : "",
       coach.marks.length ? `Coaches' running trades:\n${coach.marks.map((m) => `- ${m.text} from ${px(m.price)}`).join("\n")}` : "",
       said.length ? `What the coaches say on this market:\n${said.join("\n")}` : "",
@@ -1924,7 +1924,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                     aiSetup={!clean && ai.show && !planBox ? aiHere : null}
                     planBox={hlSymbol ? planBox : null}
                     keptBoxes={hlSymbol ? (!clean && watchBoxes.length ? [...keptBoxes, ...watchBoxes] : keptBoxes) : undefined}
-                    onSetUp={charted ? (p) => setUpTrade({ coin: charted, ...p, from: "drawn" }) : undefined}
+                    onSetUp={charted && !delayedChart ? (p) => setUpTrade({ coin: charted, ...p, from: "drawn" }) : undefined}
                     coachDrawings={clean ? undefined : coach.drawings}
                     vwap={!clean && ind.vwap}
                     vwapFrom={look.vwapFrom}
@@ -1944,7 +1944,8 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
               )}
             </div>
             {lay.panes.slice(0, panesShown).map((p, i) => (
-              <div key={i} className="min-w-0 overflow-hidden bg-card p-1.5">
+              // A pair's chart is never the manual pane made over: what was half typed there would be saved as its market.
+              <div key={peer ? "pair" : i} className="min-w-0 overflow-hidden bg-card p-1.5">
                 <ChartPane
                   index={i + 1}
                   pane={p}

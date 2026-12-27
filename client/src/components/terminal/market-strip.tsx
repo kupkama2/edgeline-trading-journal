@@ -18,6 +18,8 @@ export function MarketStrip({ tabs, active, save, open, warm, cancel, narrow }: 
   const [menu, setMenu] = useState("");
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const ignoreClick = useRef(false);
+  // Focus back on the button would scroll the strip away from the pair just opened.
+  const picked = useRef(false);
   const [target, setTarget] = useState("");
   const selected = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -59,11 +61,11 @@ export function MarketStrip({ tabs, active, save, open, warm, cancel, narrow }: 
       <PopoverTrigger asChild>
         <button type="button" className="rounded p-1 text-muted-foreground hover:bg-secondary hover:text-foreground" aria-label="Paired views" title="Paired views"><Columns2 size={15}/></button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-60 p-1.5">
+      <PopoverContent align="start" className="w-60 p-1.5" onCloseAutoFocus={e => { if (picked.current) e.preventDefault(); picked.current = false; }}>
         {presets.map(([name, a, b, feed]) => {
           const tab = (symbol: string) => ({ symbol, interval: "15m", feed });
-          const next = namedPair(tabs, tab(a), tab(b), name);
-          return <button key={name} type="button" className={item} onClick={() => apply(next, next[next.length-2])}>
+          const next = namedPair(tabs, tab(a), tab(b), name, active);
+          return <button key={name} type="button" className={item} onClick={() => { picked.current = true; apply(next, next[next.length-2]); }}>
             {name}<span className="text-muted-foreground">{short(tab(a))} / {short(tab(b))}</span>
           </button>;
         })}

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { GripVertical, PanelRight, PanelsTopLeft } from "lucide-react";
 
 type Point = { x: number; y: number };
@@ -42,9 +42,8 @@ export function WatchlistDock({ storageKey, children }: {
   }
   const Icon = at ? PanelRight : PanelsTopLeft;
   const action = at ? "Dock watchlist" : "Float watchlist";
-  return <div ref={panel} style={at ? {left:at.x, top:at.y} : undefined}
-    className={at ? "absolute z-30 flex h-[min(360px,100%)] overflow-hidden rounded-lg border bg-card shadow-xl" : "flex shrink-0"}>
-    {children(<>
+  // The same handle until it moves: the watchlist is drawn anew when it gets another, and this renders on every tick.
+  const handle = useMemo(() => <>
       <button type="button" className="touch-none cursor-grab rounded py-1 hover:bg-secondary hover:text-foreground active:cursor-grabbing"
         aria-label="Move watchlist" title="Drag or use arrow keys to move · double click to dock"
         onDoubleClick={() => keep(null)}
@@ -75,6 +74,11 @@ export function WatchlistDock({ storageKey, children }: {
         }}><GripVertical size={13}/></button>
       <button type="button" className="rounded p-1 hover:bg-secondary hover:text-foreground" title={action} aria-label={action}
         onClick={() => keep(at ? null : clamp({x:panel.current!.offsetLeft-72,y:12}))}><Icon size={14}/></button>
-    </>)}
+    </>,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [at, storageKey]);
+  return <div ref={panel} style={at ? {left:at.x, top:at.y} : undefined}
+    className={at ? "absolute z-30 flex h-[min(360px,100%)] overflow-hidden rounded-lg border bg-card shadow-xl" : "flex shrink-0"}>
+    {children(handle)}
   </div>;
 }

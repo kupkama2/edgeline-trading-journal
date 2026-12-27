@@ -59,3 +59,10 @@ describe("paired views", () => {
     expect(validPairs([link(a,b),link(b,c),link(c,a)])).toEqual([link(a,b),b,c]);
   });
 });
+
+it("keeps the market on screen when a preset needs room for its pair", () => {
+  const full = Array.from({ length: 12 }, (_, i): MarketTab => ({ symbol: "M" + i, interval: "1h", feed: "futures" }));
+  const next = namedPair(full, { symbol: "NQ", interval: "15m", feed: "sheet" }, { symbol: "ES", interval: "15m", feed: "sheet" }, "Indices", tabId(full[0]));
+  expect(next).toHaveLength(12);
+  expect(next.map((t) => t.symbol)).toEqual(["M0", ...full.slice(3).map((t) => t.symbol), "NQ", "ES"]);
+});

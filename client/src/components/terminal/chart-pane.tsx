@@ -67,6 +67,8 @@ export function ChartPane({
   const draftRef = useRef(draft);
   draftRef.current = draft;
   useEffect(() => setDraft(pane.symbol), [pane.symbol]);
+  const leaving = useRef<number>();
+  useEffect(() => () => window.clearTimeout(leaving.current), []);
   const commit = (v = draftRef.current) => {
     const s = v.trim().toUpperCase();
     if (s && s !== pane.symbol) onChange({ ...pane, symbol: s });
@@ -97,7 +99,7 @@ export function ChartPane({
                 setDraft(v);
                 if (jump) commit(v);
               }}
-              onBlur={() => setTimeout(() => commit(), 200)}
+              onBlur={() => { leaving.current = window.setTimeout(() => commit(), 200); }}
               className="h-6 border-0 bg-transparent px-1 text-[12px] font-semibold uppercase shadow-none focus-visible:ring-0"
               testId={`terminal-pane-symbol-${index}`}
             />

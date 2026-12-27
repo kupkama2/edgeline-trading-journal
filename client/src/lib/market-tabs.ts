@@ -71,11 +71,16 @@ export function arrange(tabs: MarketTab[], from: string, to: string, zone: DropZ
   return list.flatMap(g => g.right ? [g.left, g.right] : [g.left]);
 }
 
-export function namedPair(tabs: MarketTab[], first: MarketTab, second: MarketTab, name: string) {
+export function namedPair(tabs: MarketTab[], first: MarketTab, second: MarketTab, name: string, active = "") {
   const ids = new Set([tabId(first), tabId(second)]);
-  const rest = tabs.filter(t => !ids.has(tabId(t)));
+  let rest = tabs.filter(t => !ids.has(tabId(t)));
+  // Past the cap the oldest go, never the one on screen.
+  while (rest.length > 10) {
+    const oldest = rest.find(t => tabId(t) !== active);
+    rest = rest.filter(t => t !== oldest);
+  }
   const existing = (m: MarketTab) => tabs.find(t => tabId(t) === tabId(m))?.interval ?? m.interval;
-  return validPairs([...rest.slice(-10).map(t => t.pair && ids.has(t.pair.key) ? {...t, pair: undefined} : t),
+  return validPairs([...rest.map(t => t.pair && ids.has(t.pair.key) ? {...t, pair: undefined} : t),
     {...first, interval: existing(first), pair: { key: tabId(second), name }},
     {...second, interval: existing(second), pair: undefined}]);
 }

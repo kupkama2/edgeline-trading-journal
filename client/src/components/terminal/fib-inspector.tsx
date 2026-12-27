@@ -27,6 +27,7 @@ export function FibInspector({ dm, coin }: { dm: DrawingManager; coin?: string }
         {alerts.map(r => bandName(r.params.from,r.params.to)).join(", ")}</span>}
     </button>];
   });
+  if (!rows.length) return null;
   return <div className="absolute bottom-36 left-2 z-20 max-h-[30%] max-w-[85%] overflow-auto rounded-md border bg-card/95 text-[11px] tabular-nums shadow">
     <div className="px-2 py-1 text-muted-foreground">Drawn Fibs · {rows.length}{coin && (query.isError ? " · Alerts unavailable" : query.isPending ? " · Checking alerts…" : "")}</div>
     {rows}
