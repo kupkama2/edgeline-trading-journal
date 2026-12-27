@@ -52,7 +52,9 @@ it("only runs automatically after opt-in and never submits account or outcome fi
   vi.stubEnv("CALL_SHEET_PARSE","on");
   vi.stubEnv("PLAYBOOK_DAILY_LIMIT","25");
   const now=Date.now();
-  const trade=JSON.stringify({source:"one",instrument:"ABC",entry:100,stop:95,side:"long",status:"planned",note:setup,openedAt:new Date(now-300000).toISOString(),own:{stop:777777},r:888888});
+  const trade=JSON.stringify({source:"one",instrument:"ABC",entry:100,stop:95,side:"long",status:"planned",note:setup,openedAt:new Date(now-300000).toISOString(),own:{stop:777777},r:888888,postId:"discord__1"});
+  // Kept as a record only: its words go to no model by themselves.
+  db.set("posts/discord__1",JSON.stringify({status:"archived",text:"999999"}));
   db.set("trades/test",trade);
   db.set("brain/lesson",file("one").body);
   await playbookTick(now);
@@ -62,7 +64,7 @@ it("only runs automatically after opt-in and never submits account or outcome fi
   await playbookTick(now+301000);
   await playbookTick(now+602000);
   expect(ask).toHaveBeenCalledTimes(1);
-  expect(JSON.stringify(ask.mock.calls)).not.toMatch(/777777|888888/);
+  expect(JSON.stringify(ask.mock.calls)).not.toMatch(/777777|888888|999999/);
   expect(db.get("trades/test")).toBe(trade);
   const review=[...db].find(([k])=>k.startsWith("playbookReviews/"))!;
   expect(JSON.parse(review[1])).toMatchObject({tradeId:"test",grade:"Aligned",planned:true,automatic:true});

@@ -68,3 +68,7 @@ The owner's standing rules for every screen:
 - A wait ends at the first failed check, not when every check is done.
 - Independent checks (types, tests, build) go in one command side by side. When
   several agents share the machine, only one measures speed at a time.
+
+## Chart design
+
+Show information when it becomes relevant. If the chart already communicates it clearly, don't repeat it. If the trader needs to act on it, make the action available where they're looking.
