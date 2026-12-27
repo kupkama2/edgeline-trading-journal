@@ -680,7 +680,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
         </button>
         {(!focus || u.id !== t.id) && (
           <>
-            <CallChart symbol={k} candles={ctx.candles[k]} levels={lines} marks={postedMark(t) ? [postedMark(t) as ChartMark] : undefined} height={190} from={tradeStart(t) / 1000} slot="running" note="" testId={`call-chart-running-${t.id}`} extra={<CopyForTv ctx={ctx} symbol={k} levels={[]} trades={[t]} title={coachName(ctx, t.source)} />} />
+            <CallChart chartTimeframe={t.chartTimeframe} symbol={k} candles={ctx.candles[k]} levels={lines} marks={postedMark(t) ? [postedMark(t) as ChartMark] : undefined} height={190} from={tradeStart(t) / 1000} slot="running" note="" testId={`call-chart-running-${t.id}`} extra={<CopyForTv ctx={ctx} symbol={k} levels={[]} trades={[t]} title={coachName(ctx, t.source)} />} />
             {bar(t)}
           </>
         )}

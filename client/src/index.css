@@ -650,6 +650,13 @@ html[data-scoped] body::after {
   }
   & [data-testid="screener-chart"] button { min-height: 2.25rem; }
   & [data-testid="bar-terminal-ticker"] { column-gap: .5rem; }
+  @media (hover: hover) {
+    & [data-paired=true] [data-testid="market-read"]:not(:hover):not(:focus-within) { opacity: .68; }
+    & [data-testid="market-read"] { transition: opacity 120ms ease-out; }
+  }
+  @media (min-width: 640px) and (pointer: fine) {
+    & [data-testid="terminal-sheet-tickers"] button { min-height: 1.75rem; padding-inline: .375rem; }
+  }
   & [data-testid="card-terminal-chart"] > div:first-child { gap: .25rem; }
   & [data-testid="card-terminal-chart"] > div:first-child > div:first-child {
     max-width: 100%;

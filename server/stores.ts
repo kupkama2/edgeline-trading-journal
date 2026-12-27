@@ -511,6 +511,34 @@ export const candlesChangedAfter = (since: number): string[] | null =>
 export const candleFrom = (id: string, since: number): number | null => changedSince(candleChanges.get(id) ?? [], since);
 /** The Call Sheet's documents. The owner's alone, like Sigil's: one set, no account column. */
 export const callSheetStore = {
+  async videoReviewIndex() {
+    return sql<{id:string; title:string}[]>`SELECT id,body::json->>'title' AS title
+      FROM call_sheet_docs WHERE collection='videoReviews' ORDER BY updated_at DESC`;
+  },
+  async addVideoReview(id: string, body: string) {
+    const rows = await sql`INSERT INTO call_sheet_docs (collection,id,body,updated_at)
+      VALUES ('videoReviews',${id},${body},${new Date().toISOString()})
+      ON CONFLICT (collection,id) DO NOTHING RETURNING id`;
+    return rows.length === 1;
+  },
+  async reserveComparison(id: string, day: string, origin: "shadow" | "manual") {
+    // At most one winner across processes. On a slot race the next tick
+    // can pick the next free slot. Never retry a claimed post.
+    const rows = await sql`INSERT INTO intake_comparisons (post_id,day,slot,origin)
+      SELECT ${id},${day},n,${origin} FROM generate_series(1,100) n
+      WHERE NOT EXISTS (SELECT 1 FROM intake_comparisons WHERE day=${day} AND slot=n)
+      ORDER BY n LIMIT 1 ON CONFLICT DO NOTHING RETURNING post_id`;
+    return rows.length === 1;
+  },
+  async finishComparison(id: string, result: string | null) {
+    await sql`UPDATE intake_comparisons SET status=${result == null ? "failed" : "done"}, result=${result}
+      WHERE post_id=${id} AND status='reserved'`;
+  },
+  async comparisonHistory(since: string) {
+    return sql<{post_id:string; day:string; origin:string; status:string; result:string|null}[]>`
+      SELECT post_id, day, origin, status, result FROM intake_comparisons
+      WHERE day >= ${since} ORDER BY day DESC,slot DESC`;
+  },
   async appendEvidence(id: string, key: string, body: string) {
     await sql`INSERT INTO intake_evidence (post_id,event_key,body)
       VALUES (${id},${key},${body}) ON CONFLICT (post_id,event_key) DO NOTHING`;

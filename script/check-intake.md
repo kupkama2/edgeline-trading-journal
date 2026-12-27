@@ -26,3 +26,11 @@ Use UTF-8 `events.jsonl`, one object per line, up to 64 MiB total. This example 
 Never submit a bundle to the live intake endpoint. The in-app paid comparison uses only eligible records already in its own inbox. The private evidence table starts at deployment and holds inputs and model attempts, including superseded attempts. It stores URLs, so separately preserve authorized historical image bytes before they expire. Consider storage and retention when operating this table. It has no automatic pruning.
 
 Keep `CALL_SHEET_DIRECT_OPUS` and `CALL_SHEET_MANAGEMENT_FIRST` unset during review. Either flag set to `on` independently changes live processing. Direct Opus replaces the default Discord model sequence with a single multimodal request per attempt. Normal queue retry rules still apply. Management priority changes order across explicitly mapped coaches among ready posts. Neither option changes how often an external reader collects posts.
+
+## Background comparisons
+
+Leave `CALL_SHEET_SHADOW_FROM` unset to disable. Set it to an explicit UTC start instant with a trailing Z only after authorizing paid comparisons. The reader checks once per minute for eligible original receipts from that point within the past day. It skips requeued posts and direct Opus baselines. Direct mode turns shadow off. The comparison uses reconstructed earlier context and any available coach passages. Manually verify disagreements.
+
+Owner replay and shadow share 100 durable slots per UTC day. Each post can be claimed once across restarts. A failure or interrupted request keeps its slot. Check the provider before any manual recovery. Receipts, results and post text remain private in database history without automatic expiry. The UI shows the last 100 completed comparisons in the recent window. Earlier comparisons made before this ledger existed cannot be detected automatically.
+
+The publication metric runs from post time through the recorded finish of a saved call or trade, including archive verdicts when available. It cannot measure a browser paint.

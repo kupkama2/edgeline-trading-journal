@@ -22,6 +22,9 @@ export interface IntakeReport {
   cost: number | null;
   delivery: number[];
   completion: number[];
+  published?: number[];
+  previous?: Comparison[];
+  shadow?: { enabled: boolean; done: number; failed: number; pending: number };
   week: { saved: number; edited: number; eligible: number };
   missingMedia?: number;
   candidates: string[];

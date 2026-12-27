@@ -1,3 +1,4 @@
+import { publishReview, listReviews, readReview } from "./video-review";
 import { registerIntakeReport } from "./intake-report";
 import { registerPlaybook } from "./playbook-review";
 import { brainIndex, callAudit } from "./call-audit";
@@ -179,6 +180,7 @@ function pushToken(req: Request, res: Response, next: NextFunction): void {
 
 /** The task's door, registered before the sign-in wall. The token is checked before a byte of the body is read. */
 export function registerCallSheetPush(app: Express): void {
+  app.post("/api/call-sheet/video-review", tokenOnly, express.json({limit:"2mb"}), publishReview);
   app.post("/api/call-sheet/push", pushToken, express.json({ limit: "25mb" }), async (req: Request, res: Response) => {
     const parsed = callPushSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: `Send {"writes":[{op, collection, id, data}]}: ${parsed.error.issues[0]?.path.join(".")} ${parsed.error.issues[0]?.message}`.slice(0, 300) });
@@ -522,6 +524,8 @@ export function registerCallSheetRoutes(app: Express): void {
   app.use("/api/call-sheet", adminOnly);
   registerPlaybook(app);
   registerIntakeReport(app);
+  app.get("/api/call-sheet/video-reviews",listReviews);
+  app.get("/api/call-sheet/video-reviews/:id",readReview);
   app.get("/api/call-sheet/audit", callAudit);
   app.get("/api/call-sheet/brain-index", brainIndex);
   registerPilotRoutes(app);

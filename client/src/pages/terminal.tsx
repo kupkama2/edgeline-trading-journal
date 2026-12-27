@@ -1,6 +1,11 @@
+import { StudyButton, TerminalUtilities } from "@/components/terminal/chart-controls";
+import { MarketStrip } from "@/components/terminal/market-strip";
+import { WatchlistDock } from "@/components/terminal/watchlist-dock";
+import { ChartSpline, ChartNoAxesCombined, ChartCandlestick } from "lucide-react";
 import { InspectionTools, IndicatorSlots } from "@/components/inspection-tools";
 import { inspectSwing, structureRead, type Lens } from "@shared/terminal-inspection";
 import { SavedViews } from "@/components/saved-views";
+import { useRetracementAssist } from "@/components/terminal/retracement-assist";
 import { workspace } from "@/lib/view-presets";
 import { SymbolIcon } from "@/components/symbol-icon";
 /**
@@ -22,7 +27,7 @@ import { queryClient } from "@/lib/queryClient";
 import { useChartHabits } from "@/lib/chart-habits";
 import { useTakenIn } from "@/lib/kept";
 import { SCAN_KEY, marketKey, noteLook, readRecent, readScanAdded, scanNames, toggleScanAdded, type SwitchRow } from "@/lib/chart-recent";
-import { PICK_MARKET, lastTab, readMarketTabs, visitMarket } from "@/lib/market-tabs";
+import { PICK_MARKET, groups, tabId, validPairs, lastTab, readMarketTabs, visitMarket } from "@/lib/market-tabs";
 import { QuickSwitch } from "@/components/terminal/quick-switch";
 import { type ListMarket, changeRows, currentList, listed, marketsOf, resolveMarket, toggleMarket, useWatchlists } from "@/lib/watchlists";
 import { useAllTrades } from "@/lib/data";
@@ -125,7 +130,7 @@ const PANE_BAR = 28;
 /** Index futures, charted a quarter of an hour late from the Call Sheet's source: for reading the coaches' levels, not for execution. */
 const FUTURES = ["ES", "NQ", "YM"];
 
-/** Each indicator's plain icon on the chart's bar: one click switches it, the name and what it shows on hover. */
+/** Each indicator's plain icon on the chart's bar: inspect before changing visibility. */
 const INDICATOR_ICONS: Record<string, LucideIcon> = {
   band: Waves,
   vol: BarChart3,
@@ -135,7 +140,7 @@ const INDICATOR_ICONS: Record<string, LucideIcon> = {
   vwap: Activity,
   atr: MoveVertical,
   atr20: Ruler,
-  read: Newspaper,
+  read: ChartNoAxesCombined,
   squeeze: ChevronsRightLeft,
   oi: Layers,
   cvd: AreaChart,
@@ -145,8 +150,8 @@ const INDICATOR_ICONS: Record<string, LucideIcon> = {
   tdelta: ArrowUpDown,
   lsr: Scale,
   netpos: Users,
-  ema: Spline,
-  bb: Waves,
+  ema: ChartSpline,
+  bb: ChartCandlestick,
   rsi: Gauge,
   macd: ChartColumnBig,
   stoch: Percent,
@@ -156,12 +161,12 @@ const INDICATOR_ICONS: Record<string, LucideIcon> = {
 const INDICATORS: readonly (readonly [keyof Indicators, string, string])[] = [
   ["band", "Band", "Trend band: EMA 13, 25, 32"],
   ["vol", "Volume", "Volume under the candles"],
-  ["ma", "Structure MAs", "100, 200, 300 and the 4h 200"],
+  ["ma", "Structure MAs", "Moving averages over 100, 200 and 300 bars, plus the 4h 200"],
   ["vp", "Volume profile", "Volume profile of what is on screen"],
   ["lvl", "Daily levels", "Opens and yesterday's value area"],
-  ["vwap", "VWAP", "Session VWAP, from each UTC day's open"],
-  ["atr", "ATR", "How far price normally travels today: daily ATR 14"],
-  ["atr20", "ATR 20", "The same on 20 days, today left out (offset 1): dashed"],
+  ["vwap", "VWAP", "Volume-weighted average price from the selected session open"],
+  ["atr", "ATR", "Average true range over 14 days"],
+  ["atr20", "ATR 20", "Average true range over 20 completed days, drawn dashed"],
   ["read", "Market Read", "Direction and strength per timeframe"],
   ["squeeze", "Compression", "The 100, 200 and 300 averages together and flat"],
   ["oi", "Open interest", "In a pane under the chart; its bars say who opened or closed (inferred from the aggressive side). Dotted: funding as a yearly %, coloured once 30%+ either way"],
@@ -223,6 +228,7 @@ export default function TerminalPage() {
 const NO_RULES: SymbolRules[] = [];
 const NO_NAMES: string[] = [];
 const NO_TRADES: TradeWithTags[] = [];
+const NO_TICKET_LINES: Level[] = [];
 
 /** The list of markets beside the chart, open unless folded away. */
 const LIST_KEY = "edgeline.terminal.list";
@@ -395,9 +401,14 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
     cancelWarm();
     if (m.symbol === charted && feed === m.feed) return;
     hoverTimer.current = window.setTimeout(() => {
-      if (!document.hidden) void queryClient.prefetchQuery({
-        ...candlesQuery(m.symbol,baseOf(m.interval) ?? "15m",m.feed), ...drawn, staleTime:55_000,
-      });
+      if (document.hidden) return;
+      const pair = narrow ? undefined : groups(markets).find(g => g.left === m || g.right === m);
+      const other = pair?.left === m ? pair.right : pair?.left;
+      for (const tab of other ? [m, other] : [m]) {
+        void queryClient.prefetchQuery({
+          ...candlesQuery(tab.symbol,baseOf(tab.interval) ?? "15m",tab.feed), ...drawn, staleTime:55_000,
+        });
+      }
     },120);
   }
   const [markets, setMarkets] = useState(() => focusLayout ? readMarketTabs(tabKey) : []);
@@ -472,13 +483,11 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   const phone = useMediaQuery("(max-width: 639px)");
   // More charts beside this one (TradingView's layouts), on a screen wide enough for them: kept per account.
   const narrow = useMediaQuery("(max-width: 1023px)");
-  const [lay, setLayState] = useState<LayoutState>(readLayout);
+  const [manualLayout, setLayState] = useState<LayoutState>(readLayout);
   const setLay = (next: LayoutState) => {
     setLayState(next);
     saveLayout(next);
   };
-  const panesShown = narrow ? 0 : extraPanes(lay.layout);
-  const twoRows = panesShown > 0 && (lay.layout === "2v" || lay.layout === "4");
   useEffect(() => {
     if (!phone || full) return;
     const size = () => setViewH(window.innerHeight);
@@ -513,6 +522,18 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   const sheetSymbol = !rule && !hlSymbol && FUTURES.includes(symbol) ? symbol : null;
   const feed: Feed = hlSymbol ? "hyperliquid" : sheetSymbol ? "sheet" : "binance";
   const charted = rule ? symbol : hlSymbol ?? sheetSymbol;
+  const activeKey = feed + "/" + charted;
+  const peer = useMemo(() => {
+    if (!focusLayout || !charted) return;
+    for (const {left, right} of groups(markets)) {
+      if (right && tabId(left) === activeKey) return right;
+      if (right && tabId(right) === activeKey) return left;
+    }
+  }, [focusLayout, markets, activeKey, charted]);
+  // Pairing is local to the tab. Leaving it restores the manual layout.
+  const lay: LayoutState = peer ? {layout:"2h",panes:[{symbol:peer.symbol,tf:peer.interval,link:false}]} : manualLayout;
+  const panesShown = narrow ? 0 : extraPanes(lay.layout);
+  const twoRows = panesShown > 0 && (lay.layout === "2v" || lay.layout === "4");
   const mainMarket = useMemo(() => ({ charted, feed }), [charted, feed]);
   // The chat's version of the last setup it rated on this market, drawn beside the trader's while switched on.
   const ai = useAiSetups();
@@ -647,7 +668,9 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
       setInd(Object.fromEntries(Object.keys(ind).map((k) => [k, false])) as unknown as Indicators);
     }
   };
-  const flip = (k: keyof Indicators) =>
+  const [hiddenTools, setHiddenTools] = useState<Partial<Indicators>>({});
+  const flip = (k: keyof Indicators) => {
+    if (focusLayout && ind[k]) setHiddenTools(prev => ({...prev,[k]:true}));
     setInd((was) => {
       const next = { ...was, [k]: !was[k] };
       try {
@@ -660,6 +683,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
       }
       return next;
     });
+  };
   // How far price normally travels today, from the day bars: only below the daily chart, where "today" is a stretch of bars.
   // Daily levels: opens and yesterday's value area, on UTC days, so not for the futures (their session is not a UTC day).
   const lvlOn = ind.lvl && intraday && feed !== "sheet";
@@ -720,6 +744,12 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   const [readHome, setReadHome] = useState(0);
   // What a Market Read row rests on, drawn while the mouse is on that row.
   const [track, setTrack] = useState<ReadOverlay>(NO_OVERLAY);
+  const assist = useRetracementAssist(JSON.stringify([account,feed,charted]), interval, candles,
+    !focusLayout || !charted || candlesQ.isPlaceholderData || candlesQ.isError ? "Waiting for current candles"
+      : renkoOn ? "Switch to time-based candles" : "", lens != null);
+  const assistLines = JSON.stringify(assist.view?.lines ?? []);
+  const chartCurves = useMemo(() => assist.view?.curve
+    ? [...(track.curves ?? []),assist.view.curve] : track.curves,[assist.view?.curve,track.curves]);
   // 5-minute bars: on 15m the POC of a fast day lands hundreds of dollars off (checked on BTC, 9 Dec).
   const quarterQ = useTerminalCandles(lvlOn ? charted : null, "5m", feed, 300_000);
   // The liquidation map is a switch in the screener's settings, off by default: while it is off it is neither offered nor drawn.
@@ -745,7 +775,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   const posPanes = positioning ? POS_PANES.filter((k) => positioning.panes[k]).length : 0;
   const flowPanes = (flow?.oi ? 1 : 0) + (flow?.cvd ? 1 : 0) + posPanes + PANE_STUDIES.filter((k) => ind[k]).length;
   // One row of charts, or two (stacked, or the grid of four): a row is half the height then.
-  const rowH = twoRows ? (full ? Math.max(200, (viewH - 190) / 2) : 340) : full ? Math.max(320, viewH - 150) : phone ? Math.max(300, viewH - 270) : 500;
+  const rowH = twoRows ? (full ? Math.max(200, (viewH - 190) / 2) : 340) : full ? Math.max(320, viewH - (focusLayout && !phone ? 108 : 150)) : phone ? Math.max(300, viewH - 270) : 500;
   const mainH = rowH + (clean ? 0 : 110 * flowPanes);
   const daily = useMemo(() => {
     if (!lvlOn || !days?.length || !quarterQ.data?.candles?.length) return [];
@@ -1096,12 +1126,14 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   // The trade a lens looks at: the plan or trade picked, else the only one on.
   const onBoxes = keptBoxes.filter((b) => b.open);
   const inspected = planBox ?? (onBoxes.length === 1 ? onBoxes[0] : null);
-  const inspectSide = hlSymbol ? inspected?.side : live && !ticketToo ? live.t.direction : numOrNull(entry) ? side : undefined;
-  const inspectEntry = hlSymbol ? inspected?.entry : live && !ticketToo ? live.t.entryPrice : numOrNull(entry) ?? undefined;
+  // The disabled form seeds a market price even on delayed futures. That is neither an entry nor a trade direction.
+  const delayedChart = focusLayout && !!sheetSymbol && !live;
+  const inspectSide = delayedChart ? undefined : hlSymbol ? inspected?.side : live && !ticketToo ? live.t.direction : numOrNull(entry) ? side : undefined;
+  const inspectEntry = delayedChart ? undefined : hlSymbol ? inspected?.entry : live && !ticketToo ? live.t.entryPrice : numOrNull(entry) ?? undefined;
   const swing = useMemo(() => !focusLayout || candlesQ.isPlaceholderData ? null :
     inspectSwing(candles,coach.levels,inspectSide === "short" || inspectSide === "long" ? inspectSide : undefined,inspectEntry),
     [focusLayout,candlesQ.isPlaceholderData,candles,coach.levels,inspectSide,inspectEntry]);
-  const chartLines = hlSymbol ? hlLines : levels;
+  const chartLines = delayedChart ? NO_TICKET_LINES : hlSymbol ? hlLines : levels;
   // The chart draws its levels anew whenever they change, so they change only when what is shown does, not on every
   // tick (the swing) or every step of a line being dragged (what is near it).
   const lensLines = swing && (lens === "Fib" ? swing.lines : lens === "Overlap" ? swing.zones.filter(z => z.names.length).map(z => z.shade) : null);
@@ -1116,17 +1148,17 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
       if (l.src === "watch") return [l];
       return near.has(i) || l.earlier || lens === "Fib" || lens === "Overlap" ? [{ ...l, fade: Math.min(l.fade,0.22) }] : [l];
     });
-    return lensLines ? base.concat(lensLines) : base;
+    return lensLines ? base.concat(lensLines) : assist.view ? base.concat(assist.view.lines) : base;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[nearKey,lensKey,onChartLevels,focusLayout,clean,lens]);
+  },[nearKey,lensKey,assistLines,onChartLevels,focusLayout,clean,lens]);
   const hint = useMemo(() => {
     if (candlesQ.isPlaceholderData) return null;
     if (lens === "Trend") return structureRead(candles) || "Waiting for structure";
     if (lens !== "Fib" && lens !== "Overlap") return null;
     if (!swing) return "No confirmed swing";
-    if (lens === "Fib") return swing.cue;
+    if (lens === "Fib") return "Auto · " + interval + " · " + num(swing.start.price) + " → " + num(swing.end.price) + " · " + swing.cue;
     return swing.zones.filter(z => z.names.length).map(z => z.gap.toFixed(2) + "% · " + z.names.map(coachNameOf).join(" + ")).join(" / ") || "No pocket overlap";
-  },[lens,swing,candles,candlesQ.isPlaceholderData,coach.all]);
+  },[lens,swing,candles,candlesQ.isPlaceholderData,coach.all,interval]);
 
   /*
    * The chart as the chat sees it: the market and timeframe, the read, the order lines, the coaches' levels and
@@ -1152,7 +1184,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
       snap?.from != null && snap.to != null ? `On screen: ${day(snap.from)} to ${day(snap.to)} UTC` : "",
       `Read on this timeframe: ${readLine(charted, interval, readTimeframe(candles))}`,
       atr ? `Daily ATR band: ${px(atr.lo)} – ${px(atr.hi)}${atr.reachedHi ? " (high reached)" : ""}${atr.reachedLo ? " (low reached)" : ""}` : "",
-      levels.length ? `Order lines:\n${levels.map((l) => `- ${l.label} ${px(l.price)}`).join("\n")}` : "No order ticket filled in.",
+      hlSymbol ? "" : chartLines.length ? `Order lines:\n${chartLines.map((l) => `- ${l.label} ${px(l.price)}`).join("\n")}` : "No order ticket filled in.",
       near.length ? `Levels on the chart, nearest first:\n${near.map((l) => `- ${l.title || (l.box ? "box" : "level")} ${px(l.price)}${l.priceHigh != null ? `–${px(l.priceHigh)}` : ""}${l.src && !["atr", "daily", "read"].includes(l.src) ? ` (${coach.all.find((c) => c.id === l.src)?.name ?? l.src}${l.about?.inferred ? ", inferred" : l.about?.fromChart ? ", from his chart" : ""})` : ""}${l.about?.note ? `: ${l.about.note.slice(0, 160)}` : ""}`).join("\n")}` : "",
       coach.marks.length ? `Coaches' running trades:\n${coach.marks.map((m) => `- ${m.text} from ${px(m.price)}`).join("\n")}` : "",
       said.length ? `What the coaches say on this market:\n${said.join("\n")}` : "",
@@ -1312,15 +1344,86 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   </>;
   const newsClose = useSteady(() => setPicked(null));
 
+  const watchlist = (handle?: React.ReactNode) => <Watchlist handle={handle} charted={charted} resolve={listMarket}
+    ready={!hlPending && hlNames.length > 0} onBinance={onBinance} markets={listable} onOpen={listOpenRow} onFold={listFold} />;
+  const quoteBar = (
+    <div className={focusLayout ? "flex shrink-0 items-center gap-2 border-r bg-card px-2 text-xs max-sm:flex-wrap max-sm:py-1" : "flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 bg-card px-3 py-1.5"} data-testid="bar-terminal-ticker">
+      <div className="flex min-w-0 items-center gap-4">
+        <Input
+          ref={symbolInput}
+          aria-label="Market symbol"
+          list="terminal-symbols"
+          value={symbol}
+          onChange={(e) => setSymbol(e.target.value.toUpperCase().trim())}
+          className={`h-7 border-0 bg-transparent px-0 font-semibold uppercase tracking-tight shadow-none focus-visible:ring-0 ${focusLayout ? "w-24 text-xs focus:w-32" : "w-28 text-base"}`}
+          title={symbol}
+          spellCheck={false}
+          data-testid="input-terminal-symbol"
+        />
+        <button type="button" onClick={() => setSwitching(true)} className="-ml-2 text-muted-foreground transition-colors hover:text-foreground" title="Switch chart (Tab)" data-testid="button-quick-switch">
+          <ArrowLeftRight className="h-3.5 w-3.5" />
+        </button>
+        {(charted ?? symbol) && (
+          <button type="button" onClick={() => pinNow(charted ?? symbol)} aria-pressed={onList} className={`-ml-2 transition-colors hover:text-foreground ${onList ? "text-foreground" : "text-muted-foreground"}`} title={onList ? "Take off the list" : "Add to the list"} data-testid="button-pin-market">
+            {onList ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
+          </button>
+        )}
+        {symbolOptions}
+      </div>
+      {last != null && (
+        <span className={focusLayout ? "flex items-center gap-1.5 leading-tight" : "flex flex-col leading-tight"} data-testid="text-terminal-last">
+          <span className={focusLayout && sheetSymbol ? "text-amber-500" : "text-xs text-muted-foreground"}>
+            {!focusLayout && "Last · "}{candlesQ.isPlaceholderData ? "Updating" : sheetSymbol ? (focusLayout ? "15m delayed" : "Delayed") : tapeLive ? "Live" : "Polling"}
+          </span>
+          <span className={focusLayout ? "order-first font-semibold tabular-nums" : "font-mono text-lg font-semibold tabular-nums"}>
+            {num(last)}
+          </span>
+        </span>
+      )}
+      {tk && (
+        <>
+          {!focusLayout && quoteStats}
+          {focusLayout ? (
+            <Popover>
+              <PopoverTrigger asChild>
+                <button type="button" className="rounded-md border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground" aria-label="Market details">
+                  <ChevronDown size={13}/>
+                </button>
+              </PopoverTrigger>
+              <PopoverContent className="grid w-72 grid-cols-2 gap-3 p-3" align="start">
+                {quoteStats}
+                {free != null && <div className="sm:hidden"><Tick k={`Free (${quote})`} v={num(free)} /></div>}
+                <Tick k="High" v={tk.high != null ? num(tk.high) : "—"} />
+                <Tick k="Low" v={tk.low != null ? num(tk.low) : "—"} />
+                <Tick k={`Volume (${quote})`} v={tk.quoteVolume != null ? fmtAmount(tk.quoteVolume, 0) : "—"} />
+              </PopoverContent>
+            </Popover>
+          ) : (
+            <>
+          <Tick k="24h high" v={tk.high != null ? num(tk.high) : "—"} />
+          <Tick k="24h low" v={tk.low != null ? num(tk.low) : "—"} />
+          <Tick k={`24h vol (${quote})`} v={tk.quoteVolume != null ? fmtAmount(tk.quoteVolume, 0) : "—"} />
+            </>
+          )}
+        </>
+      )}
+      {hlSymbol && <span className="text-[12px] text-muted-foreground" title="Hyperliquid" data-testid="text-terminal-chart-only">{focusLayout ? (chartOnly ? "HL" : "HL · chart only") : chartOnly ? "Hyperliquid" : "Hyperliquid · chart only"}</span>}
+      {sheetSymbol && (!focusLayout || last == null || candlesQ.isPlaceholderData) && <span className="text-[12px] text-amber-500" data-testid="text-terminal-delayed">Futures · 15 min late</span>}
+      {!rule && !charted && (rules.length > 0 || hlNames.length > 0) && <span className="text-[12px] text-amber-500">not a perpetual on this host</span>}
+    </div>
+  );
+
   return (
     <div className="overflow-hidden rounded-lg border border-border/60 bg-border/50" data-testid="desk" data-read-open={focusLayout ? readOpen : undefined}>
       {switching && <QuickSwitch current={charted ?? symbol} open={switchOpen} all={switchAll} onPick={switchTo} onClose={() => setSwitching(false)} />}
-      <div className={`grid gap-px ${chartOnly || hlSymbol || (compact && !ticketToo) ? "" : "xl:grid-cols-[minmax(0,1fr)_360px]"}`}>
+      <div className={`grid gap-px ${chartOnly || hlSymbol || delayedChart || (compact && !ticketToo) ? "" : "xl:grid-cols-[minmax(0,1fr)_360px]"}`}>
         {/* ------------------------------ left: ticker, chart, panel ------------------------------ */}
         {/* One column as wide as the page, whatever its contents would like: a long coach line or many markets used to widen it past the card, and the price scale went off the edge. */}
-        <div className={full ? `fixed inset-0 ${focusLayout && panelOpen && !compact && !chartOnly && !hlSymbol ? "lg:right-[360px]" : ""} z-50 grid auto-rows-max grid-cols-[minmax(0,1fr)] content-start gap-px overflow-y-auto overflow-x-hidden bg-background` : "grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-px overflow-hidden"} data-testid="terminal-chart-column">
+        <div className={full ? `fixed inset-0 ${focusLayout && panelOpen && !compact && !chartOnly && !hlSymbol && !delayedChart ? "lg:right-[360px]" : ""} z-50 grid auto-rows-max grid-cols-[minmax(0,1fr)] content-start gap-px overflow-y-auto overflow-x-hidden bg-background` : "grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-px overflow-hidden"} data-testid="terminal-chart-column">
           {/* The Call Sheet's markets to walk through: BTC, ES and NQ first, then the latest posted on. */}
           {(focusLayout || stripTickers.length > 0) && (
+            <div className={focusLayout ? "flex min-w-0 bg-card max-sm:flex-col" : "contents"}>
+            {focusLayout && quoteBar}
             <div className="flex min-w-0 items-center gap-1 overflow-x-auto bg-card px-3 py-1" role="group" aria-label="Pinned and Call Sheet markets" data-testid="terminal-sheet-tickers">
               {focusLayout && <div className="flex shrink-0 items-center gap-1 border-r border-border pr-1 text-xs sm:hidden">
                 <button type="button" aria-pressed={toolsOpen} onClick={() => setToolsOpen(!toolsOpen)}>Tools</button>
@@ -1342,7 +1445,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                       for (const k of Object.keys(next) as (keyof Indicators)[]) next[k] = saved.indicators[k] ?? next[k];
                       setIndStash(null);
                       setInd(next);
-                      setMarkets(saved.tabs);
+                      setMarkets(validPairs(saved.tabs));
                       setSymbol(saved.active.symbol);
                       setInterval_(saved.active.interval);
                       try {
@@ -1351,18 +1454,9 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                       } catch { /* memory only */ }
                     }}
                   />
-                  {markets.map((m) => {
-                    const active = m.symbol === charted && feed === m.feed;
-                    return (
-                      <div key={m.feed + m.symbol} className={`flex items-center rounded-md text-xs ${active ? "bg-secondary text-foreground" : "text-muted-foreground hover:bg-secondary/60"}`}>
-                        <button type="button" className="px-2 py-1.5 font-semibold" aria-pressed={active} title={m.feed + " · " + m.symbol}
-                          onPointerEnter={() => prepareTab(m)} onPointerLeave={cancelWarm}
-                          onFocus={() => prepareTab(m)} onBlur={cancelWarm}
-                          onClick={() => {cancelWarm(); switchTo({...m, why:"recent"});}}>{m.symbol} <span className="ml-1 font-normal text-muted-foreground">{m.interval}</span></button>
-                        {!active && <button type="button" aria-label={`Remove ${m.symbol} tab`} onClick={() => setMarkets((ms) => ms.filter((x) => x !== m))} className="px-1.5 py-1 hover:text-foreground">×</button>}
-                      </div>
-                    );
-                  })}
+                  <MarketStrip tabs={markets} active={activeKey} narrow={narrow} save={setMarkets}
+                    warm={prepareTab} cancel={cancelWarm}
+                    open={m => {setSymbol(m.symbol); setInterval_(m.interval);}} />
                   <button type="button" aria-label="Add market tab" title="Add market tab · Tab" onClick={() => setSwitching(true)} className="rounded px-2 text-lg text-muted-foreground hover:bg-secondary">+</button>
                 </div>
               )}
@@ -1414,71 +1508,9 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                 </PopoverContent>
               </Popover>
             </div>
-          )}
-          {/* ticker strip */}
-          <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 bg-card px-3 py-1.5" data-testid="bar-terminal-ticker">
-            <div className="flex min-w-0 items-center gap-4">
-              <Input
-                ref={symbolInput}
-                aria-label="Market symbol"
-                list="terminal-symbols"
-                value={symbol}
-                onChange={(e) => setSymbol(e.target.value.toUpperCase().trim())}
-                className="h-7 w-28 border-0 bg-transparent px-0 font-sans text-base font-semibold uppercase tracking-tight shadow-none focus-visible:ring-0"
-                spellCheck={false}
-                data-testid="input-terminal-symbol"
-              />
-              <button type="button" onClick={() => setSwitching(true)} className="-ml-2 text-muted-foreground transition-colors hover:text-foreground" title="Switch chart (Tab)" data-testid="button-quick-switch">
-                <ArrowLeftRight className="h-3.5 w-3.5" />
-              </button>
-              {(charted ?? symbol) && (
-                <button type="button" onClick={() => pinNow(charted ?? symbol)} aria-pressed={onList} className={`-ml-2 transition-colors hover:text-foreground ${onList ? "text-foreground" : "text-muted-foreground"}`} title={onList ? "Take off the list" : "Add to the list"} data-testid="button-pin-market">
-                  {onList ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
-                </button>
-              )}
-              {symbolOptions}
             </div>
-            {last != null && (
-              <span className="flex flex-col leading-tight" data-testid="text-terminal-last">
-                <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  Last · {candlesQ.isPlaceholderData ? "Updating" : sheetSymbol ? "Delayed" : tapeLive ? "Live" : "Polling"}
-                </span>
-                <span className="font-mono text-lg font-semibold tabular-nums">
-                  {num(last)}
-                </span>
-              </span>
-            )}
-            {tk && (
-              <>
-                {!focusLayout && quoteStats}
-                {focusLayout ? (
-                  <Popover>
-                    <PopoverTrigger asChild>
-                      <button type="button" className="rounded-md border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground" aria-label="Market details">
-                        <span className="sm:hidden">Details</span><span className="hidden sm:inline">Market details</span>
-                      </button>
-                    </PopoverTrigger>
-                    <PopoverContent className="grid w-72 grid-cols-2 gap-3 p-3" align="start">
-                      {quoteStats}
-                      {free != null && <div className="sm:hidden"><Tick k={`Free (${quote})`} v={num(free)} /></div>}
-                      <Tick k="High" v={tk.high != null ? num(tk.high) : "—"} />
-                      <Tick k="Low" v={tk.low != null ? num(tk.low) : "—"} />
-                      <Tick k={`Volume (${quote})`} v={tk.quoteVolume != null ? fmtAmount(tk.quoteVolume, 0) : "—"} />
-                    </PopoverContent>
-                  </Popover>
-                ) : (
-                  <>
-                <Tick k="24h high" v={tk.high != null ? num(tk.high) : "—"} />
-                <Tick k="24h low" v={tk.low != null ? num(tk.low) : "—"} />
-                <Tick k={`24h vol (${quote})`} v={tk.quoteVolume != null ? fmtAmount(tk.quoteVolume, 0) : "—"} />
-                  </>
-                )}
-              </>
-            )}
-            {hlSymbol && <span className="text-[12px] text-muted-foreground" data-testid="text-terminal-chart-only">{chartOnly ? "Hyperliquid" : "Hyperliquid · chart only"}</span>}
-            {sheetSymbol && <span className="text-[12px] text-amber-500" data-testid="text-terminal-delayed">Futures · 15 min late</span>}
-            {!rule && !charted && (rules.length > 0 || hlNames.length > 0) && <span className="text-[12px] text-amber-500">not a perpetual on this host</span>}
-          </div>
+          )}
+          {!focusLayout && quoteBar}
 
           {/* chart */}
           <div className="min-w-0 overflow-hidden bg-card" data-testid="card-terminal-chart">
@@ -1699,9 +1731,11 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                 {/* The ones on (and the default ones switched off, dimmed): an icon each, so what is hidden stays in sight. */}
                 {!narrow &&
                   shownIndicators
-                    .filter(([k]) => ind[k] || DEFAULT_INDICATORS[k])
+                    .filter(([k]) => ind[k] || DEFAULT_INDICATORS[k] || (focusLayout && (hiddenTools[k] || indStash?.[k])))
                     .map(([k, label, title]) => {
                       const Icon = INDICATOR_ICONS[k] ?? Activity;
+                      if (focusLayout) return <StudyButton key={k} testId={`terminal-ind-icon-${k}`} icon={Icon}
+                        label={label} description={title} on={ind[k]} toggle={() => flip(k)}/>;
                       return (
                         <button key={k} type="button" onClick={() => flip(k)} aria-pressed={ind[k]} title={`${label}: ${title}${ind[k] ? "" : " (hidden)"}`} className={`rounded p-1 transition-colors ${ind[k] ? "text-foreground hover:bg-secondary" : "text-muted-foreground/40 hover:text-foreground"}`} data-testid={`terminal-ind-icon-${k}`}>
                           <Icon className="h-3.5 w-3.5" />
@@ -1759,8 +1793,14 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                   )}
                 </span>
               )}
+              {focusLayout && assist.control}
               {focusLayout && <InspectionTools pin={pinnedLens} setPin={pinLens} peek={setPeek} active={lens} caution={!!swing?.zones.some(z => z.inside)} />}
-              {!narrow && <LayoutSwitch value={lay.layout} onChange={(layout) => setLay({ ...lay, layout })} className={`order-last ${full ? "" : "ml-auto"}`} />}
+              {focusLayout && <TerminalUtilities current={hlSymbol} choose={coin => {
+                const tab = markets.find(m => m.symbol === coin && m.feed === "hyperliquid");
+                setSymbol(coin);
+                if (tab) setInterval_(tab.interval);
+              }}/>}
+              {!narrow && !peer && <LayoutSwitch value={lay.layout} onChange={(layout) => setLay({ ...lay, layout })} className={`order-last ${full ? "" : "ml-auto"}`} />}
               {!phone && (
                 <button type="button" onClick={(e) => (foldList(!listOpen), e.detail && letGo())} className={`order-last flex shrink-0 items-center rounded p-1 transition-colors hover:text-foreground ${listOpen ? "text-foreground" : "text-muted-foreground"}`} title="Watchlist · Space steps through it" aria-pressed={listOpen} data-testid="terminal-list-toggle">
                   <List className="h-3.5 w-3.5" />
@@ -1776,7 +1816,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
               >
                 {full ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
               </button>
-              {focusLayout && (full || compact) && !panelOpen && !chartOnly && !hlSymbol && (
+              {focusLayout && (full || compact) && !panelOpen && !chartOnly && !hlSymbol && !delayedChart && (
                 <button type="button" aria-expanded={showTicket} onClick={() => setShowTicket(!showTicket)} className="order-last rounded-md bg-secondary px-2 py-1 text-xs font-medium">
                   {live ? "Manage" : "Order ticket"}
                 </button>
@@ -1794,15 +1834,15 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
               )}
             </div>
             <div className="relative flex min-w-0 gap-px bg-border/40">
-            <div className={panesShown ? `grid min-w-0 flex-1 gap-px bg-border/40 ${lay.layout === "2v" ? "grid-cols-[minmax(0,1fr)]" : "grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"}` : "min-w-0 flex-1"} data-testid="terminal-charts" data-tools-open={focusLayout ? toolsOpen : undefined}>
+            <div className={panesShown ? `grid min-w-0 flex-1 gap-px bg-border/40 ${lay.layout === "2v" ? "grid-cols-[minmax(0,1fr)]" : "grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"}` : "min-w-0 flex-1"} data-testid="terminal-charts" data-paired={!!peer && !narrow} data-tools-open={focusLayout ? toolsOpen : undefined}>
             <div ref={chartBox} className="relative min-w-0 overflow-hidden bg-card p-1.5">
-              {hint && <div role="status" data-testid="inspection-hint" className="pointer-events-none absolute bottom-12 left-14 z-20 max-w-[75%] rounded border bg-card/95 px-2 py-1 text-xs tabular-nums shadow-sm">{hint}</div>}
+              {hint && <div role="status" data-testid="inspection-hint" className="pointer-events-none absolute bottom-20 left-14 z-20 max-w-[75%] rounded border bg-card/95 px-2 py-1 text-xs tabular-nums shadow-sm">{hint}</div>}
               {/* Candles on their way: a new market, a new timeframe, or the first load. */}
               <LoadBar loading={candlesQ.isFetching && (candlesQ.isLoading || candlesQ.isPlaceholderData)} className="absolute inset-x-0 top-0 z-20" />
               {candles.length > 0 && (
                 <FloatingBar
                   items={fav.list}
-                  indicators={shownIndicators.map(([k, label]) => ({ key: k, label, on: ind[k] }))}
+                  indicators={shownIndicators.map(([k, label, title]) => ({ key: k, label, on: ind[k], description: focusLayout ? title : undefined }))}
                   onIndicator={(k) => flip(k as keyof Indicators)}
                   interval={interval}
                   onInterval={setInterval_}
@@ -1845,7 +1885,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                 <ErrorBoundary resetKey={`${charted}|${interval}|${look.candleStyle}`} what="The chart" note="Your drawings, orders and ticket are untouched.">
                 <Suspense fallback={<div className="h-[500px] animate-pulse rounded-md bg-secondary/30" />}>
                   <Candles
-                    keys={{ timeframes: tfs.all, onTimeframe: setInterval_, onLetter: () => {
+                    keys={{ terminalTabs: focusLayout, timeframes: tfs.all, onTimeframe: setInterval_, onLetter: () => {
                       symbolInput.current?.focus();
                       symbolInput.current?.select();
                     } }}
@@ -1863,13 +1903,14 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                       setAction(field === "initialStop" ? "stop" : field === "initialTarget" ? "target" : "entry");
                       setShowTicket(true);
                     } : undefined}
-                    onLevel={hlSymbol ? (f, price, done, id) => hlDesk.current?.onLevel(f, price, done, id) : onLevel}
+                    onLevel={delayedChart ? undefined : hlSymbol ? (f, price, done, id) => hlDesk.current?.onLevel(f, price, done, id) : onLevel}
                     onManage={hlSymbol ? (price, x, y, boxId) => void hlDesk.current?.manageAt(price, x, y, boxId) : null}
                     onBoxClick={hlSymbol ? (id) => hlDesk.current?.select(id) : null}
                     loadPage={(before) => look.candleStyle === "renko" ? Promise.resolve({ candles: [] }) : fetchTerminalPage(charted ?? symbol, baseTf, before, feed).then((r) => (tfFold ? { ...r, candles: foldBars(r.candles, tfFold) } : r))}
                     height={mainH}
-                    entryActions={entryActions}
+                    entryActions={delayedChart ? null : entryActions}
                     drawingsKey={symbol}
+                    assistPick={assist.picker}
                     context={visibleContext}
                     ifThen={saidRead?.link ? [{ ...saidRead.link, focus: true }] : undefined}
                     ifThenMarks={saidRead?.marks}
@@ -1879,8 +1920,10 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                     onContextPick={(l, at) => (l.src === "watch" ? pickWatch(l) : l.src !== "atr" && l.src !== "alert" && setPicked(l, at))}
                     band={!clean && (ind.band || lens === "Trend")}
                     bandMarkSize={look.markSize}
+                    quietTrend={focusLayout && lens !== "Trend"}
+                    inspectFib={lens === "Fib" && !candlesQ.isPlaceholderData}
                     overBand={clean ? undefined : track.band}
-                    overCurves={clean ? undefined : track.curves}
+                    overCurves={clean ? undefined : chartCurves}
                     labelAll={look.labelAll}
                     rOnly={look.rOnly}
                     squeeze={!clean && ind.squeeze}
@@ -1890,7 +1933,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                     aiSetup={!clean && ai.show && !planBox ? aiHere : null}
                     planBox={hlSymbol ? planBox : null}
                     keptBoxes={hlSymbol ? (!clean && watchBoxes.length ? [...keptBoxes, ...watchBoxes] : keptBoxes) : undefined}
-                    onSetUp={charted ? (p) => setUpTrade({ coin: charted, ...p, from: "drawn" }) : undefined}
+                    onSetUp={charted && !delayedChart ? (p) => setUpTrade({ coin: charted, ...p, from: "drawn" }) : undefined}
                     coachDrawings={clean ? undefined : coach.drawings}
                     vwap={!clean && ind.vwap}
                     vwapFrom={look.vwapFrom}
@@ -1910,11 +1953,15 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
               )}
             </div>
             {lay.panes.slice(0, panesShown).map((p, i) => (
-              <div key={i} className="min-w-0 overflow-hidden bg-card p-1.5">
+              // A pair's chart is never the manual pane made over: what was half typed there would be saved as its market.
+              <div key={peer ? "pair" : i} className="min-w-0 overflow-hidden bg-card p-1.5">
                 <ChartPane
                   index={i + 1}
                   pane={p}
-                  onChange={(next) => setLay({ ...lay, panes: lay.panes.map((x, j) => (j === i ? next : x)) })}
+                  comparison={peer}
+                  onChange={(next) => peer
+                    ? setMarkets(ms => ms.map(m => tabId(m) === tabId(peer) ? {...m,interval:next.tf} : m))
+                    : setLay({ ...lay, panes: lay.panes.map((x, j) => (j === i ? next : x)) })}
                   main={mainMarket}
                   tfs={tfs.all}
                   trades={trades}
@@ -1924,9 +1971,9 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
               </div>
             ))}
             </div>
-            {listOpen && !phone && (
-              <Watchlist charted={charted} resolve={listMarket} ready={!hlPending && hlNames.length > 0} onBinance={onBinance} markets={listable} onOpen={listOpenRow} onFold={listFold} />
-            )}
+            {listOpen && !phone && (focusLayout
+              ? <WatchlistDock storageKey={tabKey+".watchlist"}>{watchlist}</WatchlistDock>
+              : watchlist())}
             {!listOpen && !phone && (
               <FoldedWatchlist charted={charted} resolve={listMarket} ready={!hlPending && hlNames.length > 0} onBinance={onBinance} markets={listable} onOpen={listOpenRow} onUnfold={listUnfold} />
             )}
@@ -1963,7 +2010,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
             : focusLayout && full && panelOpen
               ? "fixed bottom-0 right-0 top-0 z-50 w-[min(360px,100vw)] overflow-y-auto border-l border-border bg-card shadow-2xl"
               : "overflow-hidden"
-        } ${chartOnly || hlSymbol || (focusLayout && (full || compact) && !panelOpen) ? "hidden" : "grid"}`}>
+        } ${chartOnly || hlSymbol || delayedChart || (focusLayout && (full || compact) && !panelOpen) ? "hidden" : "grid"}`}>
           {focusLayout && (full || compact) && panelOpen && (
             <button type="button" className="flex items-center justify-between bg-secondary px-3 py-2 text-xs" onClick={hidePanel}>
               <b>{account} · {env === "live" ? "Live" : "Testnet"}</b> Hide panel ×

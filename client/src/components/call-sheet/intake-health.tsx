@@ -14,7 +14,8 @@ export function IntakeHealth({ beat }: {beat?: string}) {
   const {data, isError, refetch} = useQuery<IntakeReport>({
     queryKey:["/api/call-sheet/intake-report"], enabled:shown, staleTime:30000,
   });
-  const [results,setResults] = useState<Comparison[]>([]);
+  const [session,setResults] = useState<Comparison[]>([]);
+  const results = [...session, ...(data?.previous ?? []).filter(r => !session.some(x => x.id === r.id))];
   const [votes,setVotes] = useState<Record<string,string>>({});
   const [failed,setFailed] = useState<string[]>([]);
   const [running,setRunning] = useState(false);
@@ -58,26 +59,27 @@ export function IntakeHealth({ beat }: {beat?: string}) {
             ["Posts / words", data.posts + " / " + data.words],
             ["Delivery · p50 / p95", delays(data.delivery)],
             ["Received to result · p50 / p95", delays(data.completion)],
-            ["Tokens · " + data.measured + " measured posts",data.measured ? data.tokens.toLocaleString() : "—"],
-            ["Estimated API cost",data.cost == null ? "—" : fmtAmount(data.cost)],
+            ["Post to publication · p50 / p95", delays(data.published ?? [])],
+            ["Tokens / est. cost · " + data.measured + " measured", data.measured ? data.tokens.toLocaleString()+" / "+(data.cost == null ? "—" : fmtAmount(data.cost)) : "—"],
           ].map(([label,value]) => <div key={label}><dt className="text-muted-foreground">{label}</dt><dd className="mt-1 text-sm font-medium">{value}</dd></div>)}
         </dl>
         <div className="flex flex-wrap items-center gap-3 border-t border-border pt-3">
           <strong>Opus 5.5 replay</strong>
+          {data.shadow && <span>Shadow {data.shadow.enabled ? "on" : "off"} · {data.shadow.done} read · {data.shadow.failed} failed · {data.shadow.pending} pending</span>}
           <span className="text-muted-foreground">7 days · paid API · review only</span>
           {data.week && <span className="text-muted-foreground">{data.week.saved} saved · {data.week.edited} edited · {data.week.eligible} eligible</span>}
           {!!data.candidates.length && (running ? <button className={button} onClick={() => stop.current=true}>Stop after this post</button> :
             <button type="button" className={button} disabled={!next.length} onClick={replay}>{next.length ? "Compare next " + next.length : !data.available ? "Replay unavailable or limit reached" : "Batch complete"}</button>)}
         </div>
         {!!data.missingMedia && <p role="status" className="text-muted-foreground">{data.missingMedia} skipped · chart or text missing</p>}
-        {!data.candidates.length && !data.missingMedia && <p role="status" className="text-amber-500">{data.week?.saved === 0
+        {!data.candidates.length && !data.missingMedia && !data.week?.eligible && <p role="status" className="text-amber-500">{data.week?.saved === 0
           ? "No valid Discord posts in the last 7 days. Check the reader and channel mapping. Scheduled call summaries cannot be replayed."
           : "No eligible posts. Replay requires an unedited Discord original with a saved call, trade or noise classification."}</p>}
         {failed.length > 0 && <p role="alert">{failed.length} failed · excluded from totals. Check API access and image expiry.</p>}
         {results.length > 0 && <>
           <p aria-live="polite">{results.length} compared · {results.filter(r => r.changes.length).length} with differences · {results.filter(r => r.passages).length} with coach lessons · {fmtAmount(results.reduce((n,r) => n+(r.cost ?? 0),0))} estimated</p>
           <p>Manually graded {scores.length} · Saved correct {scores.filter(v => v === "Both correct" || v === "Saved only").length} · Opus correct {scores.filter(v => v === "Both correct" || v === "Opus only").length}</p>
-          <p className="text-muted-foreground">Context is reconstructed from earlier messages. Grades last until you leave the page. A difference alone doesn’t establish an error.</p>
+          <p className="text-muted-foreground">Latest 100 readings. Context is reconstructed from earlier messages. Grades last until you leave the page. A difference alone doesn’t establish an error.</p>
           {results.map(r => <details key={r.id} className="border-t border-border pt-2">
             <summary className="cursor-pointer break-words hover:text-primary">{r.coach ?? "Unknown"} · {new Date(r.postedAt).toLocaleString()} · {r.original.kind} → {r.opus.kind} · {r.changes.join(", ") || "Fields agree"} · {ms(r.elapsed)}</summary>
             {r.media && <p className="mt-2 text-muted-foreground">

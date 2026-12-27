@@ -174,7 +174,7 @@ export default function CallSheetPage() {
   const urlTab: TabId = TABS.some((t) => t.id === params?.tab) ? (params?.tab as TabId) : "pilot";
   const urlArg = params?.arg ? decodeURIComponent(params.arg) : null;
   // A trade opens over the page it was clicked on, so that page stays underneath it.
-  const tradeUrl = urlTab === "traders" && !!urlArg?.startsWith("trade:");
+  const tradeUrl = !focus && urlTab === "traders" && !!urlArg?.startsWith("trade:");
   const tradeOpen = tradeUrl && sheet.ctx.trades.some((t) => t.id === urlArg?.slice(6));
   const under = useRef<{ tab: TabId; arg: string | null }>({ tab: "desk", arg: null });
   // A trade that is no longer on the sheet falls through to the traders page, which says so.
