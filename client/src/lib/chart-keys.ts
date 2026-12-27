@@ -103,7 +103,7 @@ export function snapPoint(candles: readonly Bar[], pt: { l: number; p: number },
 }
 
 /** The list "?" shows: the keys, then what they do. */
-export function shortcutList(symbolSearch: boolean): [string, string][] {
+export function shortcutList(symbolSearch: boolean, terminalTabs = false): [string, string][] {
   return [
     ["15 ⏎", "Timeframe (1, 5, 60, 240, 1D, W)"],
     ["Alt H", "Horizontal line"],
@@ -120,6 +120,10 @@ export function shortcutList(symbolSearch: boolean): [string, string][] {
     ["Ctrl", "Magnet"],
     ["Ctrl Z · Y", "Undo · Redo"],
     ...(symbolSearch ? ([["A–Z", "Symbol"]] as [string, string][]) : []),
+    ...(terminalTabs ? ([
+      ["Tab", "Switch chart"], ["Space / ⇧ Space", "Next / previous market"],
+      ["⇧ ← / →", "Move focused tab"], ["Grip + arrows", "Move watchlist"],
+    ] as [string, string][]) : []),
     ["?", "This list"],
   ];
 }

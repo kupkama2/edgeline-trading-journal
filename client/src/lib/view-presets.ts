@@ -5,6 +5,7 @@ import { baseOf } from "./timeframes";
 
 const symbol = z.string().min(1).max(64).regex(/^[\w.:-]+$/);
 export const marketTab = z.object({
+  pair: z.object({ key: z.string().regex(/^(binance|hyperliquid|sheet)\/[\w.:-]{1,64}$/), name: z.string().trim().max(28) }).optional(),
   symbol, feed: z.enum(["binance", "hyperliquid", "sheet"]),
   interval: z.string().max(12).refine(tf => !!baseOf(tf)),
 });
