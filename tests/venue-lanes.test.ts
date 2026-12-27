@@ -128,14 +128,16 @@ describe.skipIf(!process.env.DATABASE_URL)("whose place each read takes in the v
     it("do not keep the page's live prices waiting for the venue's coin list once there was one", async () => {
       vi.resetModules();
       const hour = 61 * 60_000;
-      const { livePrices } = await import("../server/call-sheet-prices");
+      const { livePrices, hyperliquidCoin } = await import("../server/call-sheet-prices");
       const t = Date.now();
       expect((await livePrices(["SOL", "ETH"], t)).last).toEqual({ SOL: 100, ETH: 100 });
       expect(asks).toEqual([{ type: "meta", lane: "background" }]);
       const list = holdMeta();
       try {
         universe.push({ name: "NEWCOIN" });
-        // The next one is on its way, asked once for all, and the prices come.
+        // The next one is on its way, asked once for all and behind everything, whoever came first; and the prices come.
+        expect(await hyperliquidCoin("SOL", t + hour, new (await import("../server/read-turn")).Turn("now"))).toBe("SOL");
+        expect(metaTurn?.lane).toBe("background");
         expect((await livePrices(["SOL", "ETH"], t + hour)).last).toEqual({ SOL: 100, ETH: 100 });
         expect((await livePrices(["SOL", "ETH"], t + hour + 15_000)).last).toEqual({ SOL: 100, ETH: 100 });
         expect(asks).toHaveLength(2);
