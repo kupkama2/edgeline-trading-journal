@@ -157,7 +157,7 @@ export default function JournalV3() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
-      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || !order.length) return;
+      if ((focus && e.defaultPrevented) || e.ctrlKey || e.metaKey || e.altKey || !order.length) return;
       if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable || el.closest?.('[role="dialog"],[role="menu"],[cmdk-root]'))) return;
       const k = e.key.toLowerCase();
       if (k === "j" || k === "k") {
@@ -202,7 +202,8 @@ export default function JournalV3() {
   );
   const journalActions = selectedTrade && (
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            {!focus && <h2 className="text-base font-bold">
+            {/* The row of a pair stands for both legs; the chart and these actions are one leg's. */}
+            {(!focus || selectedTrade.pairId) && <h2 className="text-base font-bold">
               {selectedTrade.symbol} <span className="font-normal text-muted-foreground">{selectedTrade.direction}</span>{" "}
               <span className="text-[11px] font-normal text-muted-foreground">
                 {selectedTrade.status === "closed" ? (isReviewed(selectedTrade) ? "reviewed" : "not reviewed yet") : "open"}

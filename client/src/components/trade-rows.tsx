@@ -68,7 +68,7 @@ export function PendingTradeRow({
     <Card className="min-w-0 p-3" data-testid={`row-pending-${t.id}`}>
       <div className={`flex items-center gap-2 ${focus ? "flex-wrap" : ""}`}>
         <Summary type={onSelect ? "button" : undefined} aria-expanded={expanded} onClick={onSelect}
-          className={onSelect ? "flex min-w-0 flex-1 basis-52 items-center gap-2 rounded text-left hover:bg-secondary/50 aria-expanded:bg-secondary/50" : "contents"}>
+          className={onSelect ? "flex min-w-0 flex-1 basis-full sm:basis-52 items-center gap-2 rounded text-left hover:bg-secondary/50 aria-expanded:bg-secondary/50" : "contents"}>
           {t.direction === "long" ? (
             <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-gain" />
           ) : (

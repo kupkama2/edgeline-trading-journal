@@ -20,9 +20,10 @@ export function TradeExpansion({ symbol, onClose, children }: {
     if (!(trigger instanceof HTMLElement)) return;
 
     // Closing a tall chart above the newly selected row can move it off screen.
-    // Leave the page alone if the row and a useful part of its chart are visible.
+    // Leave the page alone if the row and a useful part of its chart are visible, and when the owner
+    // didn't just open it: a trade that fills or closes moves to another section by itself.
     const { top, bottom } = row.getBoundingClientRect();
-    if (top < 72 || window.innerHeight - bottom < Math.min(300, window.innerHeight / 2)) {
+    if (row.contains(document.activeElement) && (top < 72 || window.innerHeight - bottom < Math.min(300, window.innerHeight / 2))) {
       row.scrollIntoView({ block: "center" });
     }
     const escape = (event: KeyboardEvent) => {
@@ -47,8 +48,8 @@ export function TradeExpansion({ symbol, onClose, children }: {
 
   if (!inline) return <>{children}</>;
   return (
-    <section ref={panel} aria-label={symbol + " trade details"} data-testid="trade-expansion"
-      className="min-w-0 border-t border-border/60 bg-background/40 p-2 sm:p-3">
+    <section ref={panel} aria-label={symbol + " trade details"} data-testid="trade-expansion" tabIndex={-1}
+      className="outline-none min-w-0 border-t border-border/60 bg-background/40 p-2 sm:p-3">
       {children}
     </section>
   );
