@@ -935,7 +935,8 @@ async function pass(now: number): Promise<void> {
     const plan = pilotPlan(c);
     const nowAs = plan ? `${plan.side} ${plan.entry} ${plan.stop}` : "";
     const wasAs = doc.planAs?.[c.id];
-    if (wasAs?.as !== nowAs) (doc.planAs ??= {})[c.id] = { as: nowAs, at: wasAs ? now : 0 };
+    // Changed at some moment since the last look, which may be long ago: Propr was off, or the server.
+    if (wasAs?.as !== nowAs) (doc.planAs ??= {})[c.id] = { as: nowAs, at: wasAs ? doc.lookedAt ?? 0 : 0 };
     const was = doc.condAs?.[c.id];
     (doc.condAs ??= {})[c.id] = as;
     if (was != null && was !== as) {
@@ -1327,7 +1328,7 @@ async function pass(now: number): Promise<void> {
         if (ticket && market && c.status === "planned" && !level && now - posted * 1000 > PROPR_LIMITS.staleWaitMs) {
           const since = Math.max(postedAtSec(his) == null ? (posted + 86_400) * 1000 : posted * 1000, step?.at ?? 0, doc.planAs?.[his.id]?.at ?? 0, Date.parse(String(ownOf(his).editedAt ?? "")) || 0);
           const bars = await barsSince(market.coin, since, now);
-          const ended = bars && endedSince(bars.filter((b) => b.t > since), pilotPlan(c)!, triggerOf(c));
+          const ended = bars && endedSince(bars.filter((b) => b.t + CLOSE_MS["15m"] > since), pilotPlan(c)!, triggerOf(c));
           // The list of candles goes back about 52 days: what came before is not known.
           if (now - since > 50 * 86_400_000) [ticket, why] = [null, "seen too late"];
           else if (!bars) [ticket, why] = [null, "no live price"];

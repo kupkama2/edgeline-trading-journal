@@ -1011,6 +1011,21 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await m.proprLiveTick(now() + 120_000);
     expect(fake.entries.filter((o) => o.base === "ABC" && o.status === "open")).toHaveLength(1);
   });
+  it("holds the candles of a pause against a plan changed in it", async () => {
+    await begin();
+    const old = { postedAt: iso(now() - 20 * 86_400_000), expiresAt: iso(now() + 30 * 86_400_000), target: 170 };
+    bars.ABC = [{ t: now() - 3 * 86_400_000, c: 104 }, { t: now() - 2 * 86_400_000, c: 99 }, { t: now() - 86_400_000, c: 94 }, { t: now() - 60_000, c: 101 }];
+    mids.ABC = "140";
+    await put(fresh({ ...old, stop: 92 }));
+    await tick();
+    // Nobody looked for four days.
+    await store.set("meta", "proprLive", JSON.stringify({ ...(await doc()), lookedAt: now() - 4 * 86_400_000 }), iso(Date.now()));
+    mids.ABC = "101";
+    await put(fresh(old));
+    await tick();
+    expect(fake.entries.filter((o) => o.base === "ABC")).toEqual([]);
+    expect((await doc()).decisions.find((x) => x.id === "t1")).toMatchObject({ ticket: null, why: "price has been to the stop" });
+  });
   it("does not send a plan older than a week whose move is over, whatever the paper pilot saw", async () => {
     await begin();
     const old = { postedAt: iso(now() - 20 * 86_400_000), expiresAt: iso(now() + 30 * 86_400_000) };
