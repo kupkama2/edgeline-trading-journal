@@ -511,6 +511,10 @@ export const candlesChangedAfter = (since: number): string[] | null =>
 export const candleFrom = (id: string, since: number): number | null => changedSince(candleChanges.get(id) ?? [], since);
 /** The Call Sheet's documents. The owner's alone, like Sigil's: one set, no account column. */
 export const callSheetStore = {
+  async appendEvidence(id: string, key: string, body: string) {
+    await sql`INSERT INTO intake_evidence (post_id,event_key,body)
+      VALUES (${id},${key},${body}) ON CONFLICT (post_id,event_key) DO NOTHING`;
+  },
   // Advisory data stays outside the page generation and all trading collections.
   async saveReviewOnce(key: string, body: string) {
     await sql`INSERT INTO call_sheet_docs (collection,id,body,updated_at)

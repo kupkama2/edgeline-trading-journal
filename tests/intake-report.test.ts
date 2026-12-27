@@ -48,3 +48,18 @@ it("distinguishes no Discord history from edited, unread and older eligible post
     {id:"new",post:{...post,status:"new",result:undefined}},
   ],now)).toMatchObject({posts:2,week:{saved:3,edited:1,eligible:1},candidates:["old"]});
 });
+
+it("passes a URL-only static share to Opus as an image and skips unreadable link-only posts before billing", async () => {
+  create.mockClear();
+  create.mockResolvedValue({stop_reason:"end_turn",content:[{type:"text",text:'{"kind":"noise"}'}]});
+  const p = {...post, text:"https://www.tradingview.com/x/ABcd1234/",imageUrls:[]};
+  const result = await compare({...row,post:p},[],[],{});
+  const [request] = create.mock.calls[0];
+  expect(request.messages[0].content[1].source.url).toBe("https://s3.tradingview.com/snapshots/a/ABcd1234.png");
+  expect(request.system).toContain("untrusted evidence");
+  expect(result.media).toEqual({sent:1,skipped:0,omitted:0});
+  const blocked = {...row,post:{...p,text:"https://www.tradingview.com/chart/ABcd1234/"}};
+  expect(report([blocked],now)).toMatchObject({candidates:[],missingMedia:1});
+  await expect(compare(blocked,[],[],{})).rejects.toThrow("Missing chart");
+  expect(create).toHaveBeenCalledTimes(1);
+});

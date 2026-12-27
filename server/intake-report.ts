@@ -3,10 +3,11 @@ import { intakePostSchema, type CoachName, type StoredPost, type Usage } from "@
 import { differences, estimate, type Comparison, type IntakeReport } from "@shared/intake-report";
 import { callSheetStore as store } from "./storage";
 import { lessons } from "./playbook-evidence";
-import { readWith } from "./post-reader";
+import { evidence } from "./post-evidence";
+import { directOpus, readWith } from "./post-reader";
 
 const DAY = 86400000;
-const model = "claude-opus-5-5";
+const model = directOpus.model;
 type Row = {id:string; post:StoredPost};
 const time = (p: StoredPost) => Date.parse(p.postedAt);
 async function recent(now: number): Promise<Row[]> {
@@ -24,7 +25,8 @@ const eligible = (p: StoredPost) => !p.reworded && !p.editedAt && (p.status === 
   || p.status === "parsed" && !!p.reading && ["call","trade"].includes(p.result?.kind ?? ""));
 
 export function report(rows: Row[], now: number): IntakeReport {
-  const candidates = rows.filter(r => eligible(r.post));
+  const saved = rows.filter(r => eligible(r.post));
+  const candidates = saved.filter(r => !evidence(r.post).missing);
   const today = rows.map(r => r.post).filter(p => time(p) >= now - DAY);
   const measured = today.filter(p => p.usage?.length);
   const usage = measured.flatMap(p => p.usage ?? []);
@@ -38,6 +40,7 @@ export function report(rows: Row[], now: number): IntakeReport {
     delivery: percentiles(today.map(p => Date.parse(p.receivedAt) - time(p))),
     completion: percentiles(today.filter(p => p.status === "noise" || p.status === "parsed").map(p => Date.parse(p.finishedAt ?? "") - Date.parse(p.queuedAt ?? p.receivedAt))),
     week: { saved: rows.length, edited: rows.filter(r => r.post.reworded || r.post.editedAt).length, eligible: candidates.length },
+    missingMedia: saved.length - candidates.length,
     candidates: candidates.slice(0,100).map(r => r.id),
     available: remaining(now), drain: process.env.CALL_SHEET_DRAIN === "on",
   };
@@ -55,12 +58,14 @@ export async function compare(row: Row, rows: Row[], files: Awaited<ReturnType<t
     .flatMap(d => d.passages.slice(0,1)).slice(0,2) : [];
   const usage: Usage[] = [];
   const start = Date.now();
-  const opus = await readWith(model,post,coach,true,[],history,usage,passages.join("\n"),
+  const {urls, sent, skipped, omitted, missing} = evidence(post);
+  if (missing) throw new Error("Missing chart");
+  const opus = await readWith(model,{...post,imageUrls:urls},coach,true,[],history,usage,passages.join("\n"),
     // One attempt is one paid request, and a hanging one does not hold the button for half an hour.
-    { maxRetries: 0, timeout: 120000 });
+    directOpus);
   return { id, coach, text:post.text, postedAt:post.postedAt,
     original:{ model:post.model ?? "Saved", kind:post.result!.kind, reading:post.status === "noise" ? undefined : post.reading },
-    opus, changes:differences(post,opus), elapsed:Date.now()-start, passages:passages.length, cost:estimate(usage) };
+    media: {sent, skipped, omitted}, opus, changes:differences(post,opus), elapsed:Date.now()-start, passages:passages.length, cost:estimate(usage) };
 }
 
 let busy = false;
@@ -86,7 +91,7 @@ export function registerIntakeReport(app: Express) {
     try {
       const rows = await recent(Date.now());
       const row = rows.find(r => r.id === req.body.id && eligible(r.post));
-      if (!row) return res.sendStatus(404);
+      if (!row || evidence(row.post).missing) return res.sendStatus(404);
       const roster = JSON.parse((await store.get("meta","sources"))?.body ?? "{}").sources ?? {};
       const files = await store.list("brain");
       budget.used++;

@@ -57,6 +57,36 @@ describe.skipIf(!process.env.DATABASE_URL)("a post seen again", () => {
   };
   const trades = async () => (await store.list("trades")).map((r) => ({ id: r.id, ...JSON.parse(r.body) })).sort((a, b) => a.id.localeCompare(b.id));
 
+  it("archives the first read, repeats, richer inputs and audit-only edits independently", async () => {
+    const {sql} = await import("../server/db");
+    const messageId = "history-test";
+    const original = post({ messageId });
+    await read(original, long());
+    await intake.ingestPost(original);
+    await read({...original, imageUrls:IMAGE}, long({ stop: 95 }));
+    const edit = {...original, editedAt:at(2), text:"SL 97"};
+    await intake.ingestPost(edit, new Date(at(3)), true);
+    await intake.ingestPost(edit, new Date(at(4)), true);
+    const rows = await sql`SELECT body FROM intake_evidence WHERE post_id='discord__history-test' ORDER BY recorded_at`;
+    const events = rows.map(row => JSON.parse(row.body));
+    expect(events).toHaveLength(5);
+    expect(events[0].post).toEqual(original);
+    expect(events[1].attempts[0].parsed.trades[0].stop).toBeUndefined();
+    expect(events[3].attempts[0].parsed.trades[0].stop).toBe(95);
+    expect(events[4]).toMatchObject({lookedBack:true,post:edit});
+    expect(await trades()).toMatchObject([{ stop:95 }]);
+    expect(await store.postsWaiting()).toHaveLength(0);
+  });
+  it("uses the optional direct reader once even with a long caption", async () => {
+    vi.stubEnv("CALL_SHEET_DIRECT_OPUS","on");
+    try {
+      const {sql} = await import("../server/db");
+      await read(post({messageId:"direct-test",text:"A long caption and a trade on a chart to be examined https://www.tradingview.com/x/ABcd1234/"}),long());
+      const rows = await sql`SELECT body FROM intake_evidence WHERE post_id='discord__direct-test' AND event_key LIKE 'read:%'`;
+      expect(JSON.parse(rows[0].body).attempts).toMatchObject([{model:"claude-opus-5-5",images:["https://s3.tradingview.com/snapshots/a/ABcd1234.png"]}]);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it("takes the levels an embed drawn later gives, though its text differs", async () => {
     await read(post(), long());
     await read(post({ text: "BTC long\nEntry 100, stop 95, target 120" }), long({ stop: 95, target: 120 }));
