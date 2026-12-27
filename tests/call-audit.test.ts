@@ -9,6 +9,7 @@ vi.mock("../server/storage", () => ({
   callSheetStore: {
     get: async (c:string, id:string) => db.has(c+"/"+id) ? {body:db.get(c+"/"+id)} : null,
     set: async (c:string, id:string, value:string) => db.set(c+"/"+id,value),
+    addPost: async (id:string, value:string) => !db.has("posts/"+id) && !!db.set("posts/"+id,value),
     list: async (c:string) => [...db].filter(([k])=>k.startsWith(c+"/")).map(([k,body])=>({id:k.split("/")[1],body})),
   },
 }));

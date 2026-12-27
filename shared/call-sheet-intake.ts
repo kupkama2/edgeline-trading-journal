@@ -43,7 +43,8 @@ export const intakeBodySchema = z.union([intakePostSchema, z.object({ posts: z.a
  */
 export const postDocId = (p: Pick<IntakePost, "source" | "messageId">): string => `${p.source === "youtube" ? "youtube" : "discord"}__${p.messageId}`.replace(/[^A-Za-z0-9_\-.~:@+]/g, "-").slice(0, 200);
 
-export type PostStatus = "new" | "parsed" | "noise" | "failed" | "unassigned";
+/** "archived": kept as the record of a reading made elsewhere (server/post-archive.ts). The reader never takes one. */
+export type PostStatus = "new" | "parsed" | "noise" | "failed" | "unassigned" | "archived";
 export interface Usage { model: string; input: number; output: number }
 export interface StoredPost extends IntakePost {
   usage?: Usage[];
@@ -55,6 +56,8 @@ export interface StoredPost extends IntakePost {
   attribution?: string;
   reading?: Pick<ParsedPost, "items" | "trades" | "headline">;
   coach?: string | null;
+  /** Pictures an archived post had and that are not kept: without them it cannot be read again fairly. */
+  missingImages?: number;
   parsedAt?: string;
   model?: string;
   error?: string;

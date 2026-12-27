@@ -578,6 +578,13 @@ export const callSheetStore = {
   async postsWaiting(): Promise<{ id: string; body: string; version: number }[]> {
     return sql<{ id: string; body: string; version: number }[]>`SELECT id, body, version FROM call_sheet_docs WHERE collection = 'posts' AND (body LIKE '%"status":"new"%' OR body LIKE '%"status":"failed"%') ORDER BY id`;
   },
+  /** Keep a post only if that message is not kept yet, in one step. Returns whether it was. */
+  async addPost(id: string, body: string, now: string): Promise<boolean> {
+    const rows = await sql`INSERT INTO call_sheet_docs (collection, id, body, version, updated_at) VALUES ('posts', ${id}, ${body}, 1, ${now})
+      ON CONFLICT (collection, id) DO NOTHING RETURNING id`;
+    if (rows.length) bumpGen("posts", id);
+    return rows.length > 0;
+  },
   /** A richer embed arriving during inference must stay queued. */
   async finishPost(id: string, version: number, body: string, now: string) {
     const rows = await sql`UPDATE call_sheet_docs SET body = ${body}, updated_at = ${now}, version = version + 1
