@@ -50,6 +50,9 @@ export function IntakeHealth({ beat }: {beat?: string}) {
           <span>{beat ? "Reader last seen " + new Date(beat).toLocaleString() : "No reader heartbeat recorded"}</span>
           <button type="button" className={button} onClick={() => void refetch()}>Refresh</button>
         </div>
+        {data.week.saved === 0 && <p className="max-w-prose text-muted-foreground" role="status">
+          No originals saved in seven days. Coach scans update calls without saving the messages a comparison needs.
+        </p>}
         <dl className="grid grid-cols-2 gap-3 tabular-nums md:grid-cols-5">
           {[
             ["Posts / words", data.posts + " / " + data.words],

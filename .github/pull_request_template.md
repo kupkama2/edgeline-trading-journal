@@ -8,6 +8,8 @@ no account details, real positions, keys or personal data. -->
 
 ## Design decisions
 
+<!-- Show information when it becomes relevant. If the chart already communicates it clearly, don't repeat it. If the trader needs to act on it, make the action available where they're looking. -->
+
 <!-- What approach did you choose and why? Explain meaningful trade-offs. -->
 
 <!-- For UI changes, identify repeated chart information removed or explain
