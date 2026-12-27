@@ -46,8 +46,11 @@ export function coachSetup(t: CoachTrade): CoachTrade {
   return { ...t, entry: level("coachEntry", t.entry), stop: level("coachStop", t.stop), target: level("coachTarget", t.target), own: undefined };
 }
 
-/** V5's lists show the coach's own setup. A call the owner filled or keeps running is the owner's: the coach's record has no trade on. */
-export const listedSetup = (t: CoachTrade): CoachTrade => (t.filledBy === "you" || t.keptOpen ? t : coachSetup(t));
+/** V5's lists show the coach's own setup. A call the owner filled, keeps running or gave its entry is the owner's: the coach's record can't be measured. */
+export function listedSetup(t: CoachTrade): CoachTrade {
+  const coach = coachSetup(t);
+  return t.filledBy === "you" || t.keptOpen || coach.entry == null ? t : coach;
+}
 
 type Touches = { stopHit?: number | null; tgtHit?: number | null };
 export function callProgress(t: CoachTrade, touches?: Touches | null) {

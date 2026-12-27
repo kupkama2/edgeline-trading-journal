@@ -912,7 +912,7 @@ function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?:
       extra={
         <>
           {layers}
-          {!automatic && <CopyForTv ctx={ctx} symbol={k} levels={tvLevels} trades={[personal ? t : original]} title={coachName(ctx, t.source)} />}
+          {(!focus || !automatic) && <CopyForTv ctx={ctx} symbol={k} levels={tvLevels} trades={[!focus || personal ? t : original]} title={coachName(ctx, t.source)} />}
           {bare && !compact && actions}
         </>
       }
@@ -949,7 +949,7 @@ function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?:
           extra={
             <>
               {layers}
-              {!automatic && <CopyForTv ctx={ctx} symbol={k} levels={tvLevels} trades={[personal ? t : original]} title={coachName(ctx, t.source)} />}
+              {(!focus || !automatic) && <CopyForTv ctx={ctx} symbol={k} levels={tvLevels} trades={[!focus || personal ? t : original]} title={coachName(ctx, t.source)} />}
               {bare && !compact && actions}
             </>
           }

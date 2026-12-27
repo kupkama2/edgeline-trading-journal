@@ -642,6 +642,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
     return rs.length ? rs.reduce((a, r) => a + r, 0) : null;
   };
   const net = focus ? netOf(live) : run.netR;
+  const agingNet = netOf(aging);
   const groupHead = (key: string, title: string, count: number, net: number | null) => (
     <button type="button" onClick={() => fold(key)} aria-expanded={!folded.has(key)} className={`${LABEL} mt-3 flex w-full items-center gap-1.5 text-left hover:text-foreground`} data-testid={`running-fold-${key}`}>
       <ChevronRight className={`h-3 w-3 transition-transform ${folded.has(key) ? "" : "rotate-90"}`} />
@@ -730,12 +731,12 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
         <>
           {groups.map(([m, list]) => (
             <div key={m} data-testid={`running-${m}`}>
-              {groupHead(m, MARKET_GROUP[m], list.length, focus && groups.length === 1 ? null : netOf(list))}
+              {groupHead(m, MARKET_GROUP[m], list.length, focus && groups.length === 1 && !aging.length ? null : netOf(list))}
               {!folded.has(m) && (charts ? <div className="mt-1.5 grid grid-flow-row-dense gap-3 lg:grid-cols-2 2xl:grid-cols-3">{list.flatMap((t) => [card(t), unfold(t)])}</div> : <div className={focus ? "mt-1 min-w-0" : ROWS}>{list.flatMap((t) => [row(t), unfold(t)])}</div>)}
             </div>
           ))}
           {aging.length > 0 && <details className="mt-2">
-            <summary className="cursor-pointer py-1 text-xs text-muted-foreground">Open over a week · {aging.length}</summary>
+            <summary className="cursor-pointer py-1 text-xs text-muted-foreground">Open over a week · {aging.length}{agingNet != null && <> · <b className={agingNet >= 0 ? "text-gain" : "text-loss"}>{fmtR(agingNet)}</b></>}</summary>
             {aging.flatMap(t => [row(t), unfold(t)])}
           </details>}
           {run.hidden.length > 0 && (

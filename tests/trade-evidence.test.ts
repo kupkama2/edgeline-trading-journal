@@ -114,6 +114,7 @@ it("measures a call the owner filled or kept open as the owner has it, and any o
   expect(livePnl(listedSetup(planned),candles)?.R).toBe(3);
   const kept={...call,stop:98,keptOpen:"closed"};
   expect(listedSetup(kept)).toBe(kept);
+  expect(listedSetup(withSheetEdits({...call,entry:undefined,own:{entry:103}})).entry).toBe(103);
   expect(listedSetup(withSheetEdits({...call,own:{entry:103,stop:94}})).entry).toBe(100);
 });
 it("calls the reading late only when both the scan and the intake are",()=>{
