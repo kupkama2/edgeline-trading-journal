@@ -459,7 +459,7 @@ export function TradeTerminalChart({
       }),
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [levels, atBE, edit?.lines, drag, !!manager?.drag, ghost?.price, ghost?.moving, ghost?.label, management],
+    [levels, atBE, edit?.lines, drag, !!manager?.drag, ghost?.price, ghost?.moving, ghost?.label, manager?.released, management],
   );
   // The rest (his ladder, later targets) behind the candles, from where the trade began.
   const behind = useMemo<ContextLevel[]>(

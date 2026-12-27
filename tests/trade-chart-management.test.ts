@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Desk, DeskPosition } from "@shared/propr-desk";
 import type { LiveTrade } from "@shared/propr-live";
-import { deskRisk, managedPosition, matchesReview, previewChange, trailOnce } from "@/lib/propr-position";
+import { deskRisk, managedPosition, matchesReview, ownRisk, replaces, previewChange, trailOnce } from "@/lib/propr-position";
 import { callProgress, coachSetup } from "@/lib/call-progress";
 import { framedScale, openingFrame } from "@/lib/position-frame";
 import { priceRange } from "@/lib/price-range";
@@ -45,6 +45,25 @@ describe("exchange risk and edits", () => {
     expect(managedPosition(pos, split, [trade], 1000, 1000, 1001)).toBeUndefined();
     expect(deskRisk(pos, { ...split, orders: split.orders.slice(1) })).toBeNull();
     expect(deskRisk(pos, { positions: [pos], orders: [] })).toBeNull();
+  });
+  it("gives each trade of a shared position its own risk from the record",()=>{
+    const t = { ...trade, fill: 101, stop: 95 } as LiveTrade;
+    const part = (qty?: number) => ({ id: "p", coin: "EXAMPLE", side: "long", mark: 105, pnl: 0, qty });
+    expect(ownRisk(t, part(1))).toBe(6);
+    expect(ownRisk({ ...t, stop: 102 }, part(1))).toBe(-1);
+    expect(ownRisk({ ...t, stop: 105, ticket: { ...t.ticket, side: "short" } }, part(2))).toBe(8);
+    expect(ownRisk(t, undefined)).toBeNull();
+  });
+  it("says what the owner's own stop puts out of force",()=>{
+    const soft = { tf: "4h", price: 96, hard: 95 } as unknown as LiveTrade["soft"];
+    expect(replaces(trade, "stop")).toBe("Replaces coach stop");
+    expect(replaces({ ...trade, soft }, "stop")).toBe("Replaces 4h close exit");
+    expect(replaces({ ...trade, soft, rest: 40 }, "stop")).toBe("Replaces 4h close exit · Waiting entries cancelled");
+    expect(replaces({ ...trade, rest: 40 }, "cut")).toBe("Waiting entries cancelled");
+    expect(replaces({ ...trade, mine: { stop: 97 } }, "stop")).toBe("");
+    expect(replaces({ ...trade, id: "me:1" }, "stop")).toBe("");
+    expect(replaces({ ...trade, soft }, "target")).toBe("");
+    expect(live.replaces.stop).toBe("Replaces coach stop");
   });
   it("withholds chart edits for mismatched, pooled, stale or closing positions", () => {
     expect(live.entry).toBe(101);

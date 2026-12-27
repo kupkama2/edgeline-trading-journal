@@ -7,7 +7,7 @@ import { useLayout } from "@/lib/layout";
  * The Propr account. Without a key on the server: what it would have sent, one line a call. With one: where the
  * account stands against its limits, its trades with the chart of each, Test, Start and Stop.
  */
-import { Suspense, lazy, memo, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, memo, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { levelEdit, parseTypedNumber } from "@shared/loose-number";
 import { fmtAmount, fmtFees, fmtMoney } from "@shared/metrics";
@@ -15,7 +15,7 @@ import { useOrderMids } from "@/lib/order-mids";
 import { coachName, lastPrice } from "@shared/call-sheet-view";
 import { CONF_BANDS, callConfidence, confidenceSays } from "@shared/pilot";
 import type { ProprDecision } from "@shared/propr";
-import { deskRisk, managedPosition, riskText, type ManagedPosition } from "@/lib/propr-position";
+import { deskRisk, managedPosition, ownRisk, riskText, type ManagedPosition } from "@/lib/propr-position";
 import { PROPR_RULES, cutSeen, cutWaits, fillCost, fillTally, liveCurve, livePart, livePollMs, scaleWanted, severalOn, type PaperTrade, type LivePosition, type LiveTest, type LiveTrade, type ProprLive } from "@shared/propr-live";
 import { isHand, shortCoin, type Desk, type DeskAct, type DeskOrder, type DeskPosition } from "@shared/propr-desk";
 import { hlWire } from "@shared/hl-orders";
@@ -509,13 +509,18 @@ function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }
   const mine = new Set(open.map((t) => posOf(t)?.id));
   // The whole account, as Propr has it: what no trade here follows is shown beside those that are.
   const { data: desk, error: deskErr, dataUpdatedAt: deskAt, isPaused: deskPaused } = useQuery<Desk>({ queryKey: PROPR_DESK, refetchInterval: 30_000 });
-  const exposure = (t:LiveTrade) => {
-    if (t.state !== "open" || !desk || deskErr || deskPaused || unread) return {};
-    const venue = desk.positions.find(p => p.id === t.positionId && p.coin === t.ticket.coin && p.side === t.ticket.side);
-    if (!venue || (venue.trade && venue.trade!==t.id) || t.shared || open.some(x => x !== t && x.positionId === venue.id)) return {};
-    return { venue, risk:deskRisk(venue,desk), management:managedPosition(venue,desk,d.trades,d.at,deskAt) };
-  };
-  const risks = desk && !deskErr && !deskPaused ? desk.positions.map(p => deskRisk(p,desk)) : [null];
+  const known = !!desk && !deskErr && !deskPaused && !unread;
+  // Kept between two reads, so a row left as it was is not drawn anew.
+  const exposures = useMemo(() => new Map(open.map((t) => {
+    // Its own part, where the position is shared or the account cannot be read.
+    const own = { risk: ownRisk(t, posOf(t)) };
+    if (!known) return [t.id, own];
+    const venue = desk!.positions.find(p => p.id === t.positionId && p.coin === t.ticket.coin && p.side === t.ticket.side);
+    if (!venue || (venue.trade && venue.trade!==t.id) || t.shared || open.some(x => x !== t && x.positionId === venue.id)) return [t.id, own];
+    return [t.id, { venue, risk:deskRisk(venue,desk!), management:managedPosition(venue,desk!,d.trades,d.at,deskAt) }];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }) as [string, { risk: number | null; venue?: DeskPosition; management?: ManagedPosition }][]), [d, desk, known, deskAt]);
+  const risks = known ? desk!.positions.map(p => deskRisk(p,desk!)) : open.map(t => exposures.get(t.id)!.risk);
   const [adding, setAdding] = useState(false);
   const others = (desk?.positions ?? []).filter((p) => !p.trade && !mine.has(p.id));
   // Without that read, at least what the sender saw last.
@@ -574,7 +579,7 @@ function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }
             <span className="ml-auto max-sm:hidden">Time</span>
           </div>
         ))}
-        <div>{list.map((t) => <TradeRow key={t.id} t={t} {...exposure(t)} mid={t.state === "resting" ? mids[t.ticket.coin] : undefined} pos={t.state === "open" ? posOf(t) : undefined} paper={d.paper?.[t.id]} scale={scaleWanted(t, d.scale)} sheet={sheet} go={go} />)}</div>
+        <div>{list.map((t) => <TradeRow key={t.id} t={t} {...exposures.get(t.id)} mid={t.state === "resting" ? mids[t.ticket.coin] : undefined} pos={t.state === "open" ? posOf(t) : undefined} paper={d.paper?.[t.id]} scale={scaleWanted(t, d.scale)} sheet={sheet} go={go} />)}</div>
         {extra}
       </section>
     );

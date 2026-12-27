@@ -1,5 +1,5 @@
-import type { Desk, DeskPosition, DeskCheck } from "@shared/propr-desk";
-import { cutWaits, type LiveTrade } from "@shared/propr-live";
+import { isHand, type Desk, type DeskPosition, type DeskCheck } from "@shared/propr-desk";
+import { cutWaits, type LivePosition, type LiveTrade } from "@shared/propr-live";
 import { fmtAmount } from "@shared/metrics";
 import { stopRisk } from "./waiting-plans";
 
@@ -9,6 +9,22 @@ export function deskRisk(p: DeskPosition, desk: Desk) {
   const exits = desk.orders.filter((o) => o.position === p.id).map((o) => ({ kind: o.kind, size: o.qty, price: o.price }));
   if (!exits.some((o) => o.kind === "stop")) return null;
   return stopRisk({ side: p.side, price: p.entry, size: p.qty, stop: p.stop, exits });
+}
+
+/** The same for a trade's own part, from the record: one that shares its position, or with the account's own list out of reach. */
+export function ownRisk(t: LiveTrade, part: LivePosition | undefined) {
+  const qty = part?.qty ?? t.qty;
+  const entry = t.fill ?? t.ticket.entry;
+  return qty && qty > 0 && t.stop > 0 && entry > 0 ? (t.ticket.side === "short" ? -1 : 1) * (entry - t.stop) * qty : null;
+}
+
+/** What the owner's own change puts out of force on a followed trade, said before it is sent. */
+export function replaces(t: LiveTrade, kind: Adjustment): string {
+  const says = [
+    kind === "stop" && !isHand(t.id) && t.mine?.stop == null && (t.soft ? "Replaces " + t.soft.tf + " close exit" : "Replaces coach stop"),
+    kind !== "target" && (t.rest ?? 0) > 0 && "Waiting entries cancelled",
+  ];
+  return says.filter(Boolean).join(" · ");
 }
 
 export function riskText(value: number | null) {
@@ -27,6 +43,7 @@ export type ManagedPosition = {
   mark: number;
   initial: number;
   gap: number;
+  replaces: Record<Adjustment, string>;
   until: number;
 };
 
@@ -81,6 +98,7 @@ export function managedPosition(
     target: p.target,
     initial: t.ticket.risk,
     gap: t.gap ?? 0,
+    replaces: { stop: replaces(t, "stop"), target: "", cut: replaces(t, "cut") },
     until,
   };
 }
@@ -102,7 +120,7 @@ export function trailOnce(p: ManagedPosition, bars: readonly { h: number; l: num
   if (bars.length < 4) return null;
   const closed = bars.slice(-4, -1);
   const long = p.side === "long";
-  const price = (long ? Math.min(...closed.map((b) => b.l)) : Math.max(...closed.map((b) => b.h))) - p.gap;
+  const price = Number(((long ? Math.min(...closed.map((b) => b.l)) : Math.max(...closed.map((b) => b.h))) - p.gap).toPrecision(10));
   return (long ? price > p.stop : price < p.stop) && previewChange(p, "stop", price) ? price : null;
 }
 
