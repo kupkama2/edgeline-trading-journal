@@ -578,7 +578,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
     return () => window.removeEventListener("keydown", key);
   }, []);
   // Folded in the hook: the history once, the live bars on each tick.
-  const { candles, live: tapeLive } = useLiveKlines(charted, baseTf, candlesQ.data?.candles ?? [], feed, candlesQ.isPlaceholderData, tfFold);
+  const { candles, live: tapeLive, tick } = useLiveKlines(charted, baseTf, candlesQ.data?.candles ?? [], feed, candlesQ.isPlaceholderData, tfFold);
   const last = candles.length ? candles[candles.length - 1].c : null;
   // The coaches' levels on this symbol, behind the order lines.
   // One coach alone on the chart: picked from the list under it.
@@ -744,9 +744,11 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   const [readHome, setReadHome] = useState(0);
   // What a Market Read row rests on, drawn while the mouse is on that row.
   const [track, setTrack] = useState<ReadOverlay>(NO_OVERLAY);
+  const [scan] = useRoute("/continuations");
   const assist = useRetracementAssist(JSON.stringify([account,feed,charted]), interval, candles,
     !focusLayout || !charted || candlesQ.isPlaceholderData || candlesQ.isError ? "Waiting for current candles"
-      : renkoOn ? "Switch to time-based candles" : "", lens != null);
+      : renkoOn ? "Switch to time-based candles" : "", lens != null,
+    {symbol,feed,tick,scan,resolve:listMarket,show:m=>setSymbol(m.charted)});
   const assistLines = JSON.stringify(assist.view?.lines ?? []);
   const chartCurves = useMemo(() => assist.view?.curve
     ? [...(track.curves ?? []),assist.view.curve] : track.curves,[assist.view?.curve,track.curves]);
@@ -1911,6 +1913,8 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                     entryActions={delayedChart ? null : entryActions}
                     drawingsKey={symbol}
                     assistPick={assist.picker}
+                    assistDrawings={assist.onDrawings}
+                    assistHistory={assist.onHistory}
                     context={visibleContext}
                     ifThen={saidRead?.link ? [{ ...saidRead.link, focus: true }] : undefined}
                     ifThenMarks={saidRead?.marks}

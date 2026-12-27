@@ -322,7 +322,10 @@ export function useChartDrawings(
   symbol: string | undefined,
   /** The chart's bars with their volume, for the volume profile and VWAP tools (the series itself keeps no volume). */
   bars?: () => { t: number; o: number; h: number; l: number; c: number; v?: number }[],
+  onSnapshot?: (symbol:string, json:string) => void,
 ): DrawingManager | null {
+  const snapshot = useRef(onSnapshot);
+  snapshot.current = onSnapshot;
   const barsRef = useRef(bars);
   barsRef.current = bars;
   const [dm, setDm] = useState<DrawingManager | null>(null);
@@ -386,6 +389,7 @@ export function useChartDrawings(
       };
       const tell = () => {
         telling = null;
+        if (!gone) publish();
         window.dispatchEvent(new CustomEvent(DRAWINGS_EVENT, { detail: { market } }));
       };
       /* While a fib is lit its 0 and 1 run across the whole chart, so the range's top and bottom can be lined up
@@ -637,6 +641,10 @@ export function useChartDrawings(
           m.select([m.add({ ...structuredClone(rest), style: structuredClone(baseOf(d)), points: d.points.map((p: any) => ({ ...p, price: Number(down(p.price)) })) })]);
         },
       });
+      // Canonical styles only. Hovering a Fib must never change its evidence.
+      const publish = () => snapshot.current?.(symbol,m.drawingsVisible() ? last : "[]");
+      const offVisibility = m.on("visibility",publish);
+      publish();
       setDm(m);
       cleanup = () => {
         steps.set(storeKey(symbol), { last, history, future });
@@ -648,6 +656,7 @@ export function useChartDrawings(
         off();
         offAdd();
         offUpd();
+        offVisibility();
         offBehind();
         offRemove();
         offSel();

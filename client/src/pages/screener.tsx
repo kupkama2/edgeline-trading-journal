@@ -1,3 +1,5 @@
+import { Link } from "wouter";
+import type { SessionResponse } from "@/components/login-gate";
 import { SavedViews } from "@/components/saved-views";
 import { comparison } from "@/lib/view-presets";
 import { scopedKey } from "@/lib/scoped-storage";
@@ -54,6 +56,7 @@ export default function ScreenerPage() {
   // The demo shows the owner's latest scan: nothing here refreshes it, changes its settings or asks the venue.
   const focus = useLayout().version === "v5";
   const viewOnly = useIsDemo();
+  const session = useQuery<SessionResponse>({queryKey:["/api/session"]}).data;
   const page = useScreener();
   const refresh = useScreenerRefresh();
   const save = useSaveScreenerSettings();
@@ -295,6 +298,8 @@ export default function ScreenerPage() {
         <div>
           <div className="flex items-center gap-3">
             <h1 className="text-xl font-bold tracking-tight">Screener</h1>
+            {focus && !viewOnly && session?.admin && session.terminal &&
+              <Link href="/continuations" className="rounded px-2 py-1 text-xs text-primary hover:bg-secondary" title="Scan watchlist drawings in Terminal">Continuations ↗</Link>}
             {focus && <SavedViews label="Presets" storageKey={scopedKey("edgeline.screener.views")} schema={comparison}
               current={run ? {tf, span, filter, search, sector, universe:shownUniverse, portfolio:followedOf, coins:order} : null}
               restore={saved => {

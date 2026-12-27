@@ -17,9 +17,11 @@ import { exportChart, importChart } from "@/lib/chart-backup";
 import { STUDIES, STUDY_INFO, type Study } from "@/lib/chart-setup";
 import { findMarkets, type Listed } from "@/lib/market-search";
 import { useFavourites, useToolHost } from "@/lib/favorites";
-import { store } from "@/lib/scoped-storage";
+import { WatchlistDock } from "@/components/terminal/watchlist-dock";
+import { scopedKey, store } from "@/lib/scoped-storage";
 import { fetchTerminalPage, sheetFeed, useHlSymbols, useLiveKlines, useTerminalCandles, type Feed } from "@/lib/terminal";
 import { useTheme } from "@/lib/theme";
+import { useRetracementAssist } from "@/components/terminal/retracement-assist";
 import { resolveMarket } from "@/lib/watchlists";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { baseOf, foldBars, normTf, tfMs } from "@/lib/timeframes";
@@ -105,7 +107,11 @@ export function PublicChart({ binanceSymbols }: { binanceSymbols: () => Promise<
   const baseTf = baseOf(tf) ?? "1h";
   const fold = baseTf === tf ? null : tfMs(tf);
   const q = useTerminalCandles(charted, baseTf, feed);
-  const { candles } = useLiveKlines(charted, baseTf, q.data?.candles ?? [], feed, q.isPlaceholderData, fold);
+  const { candles, tick } = useLiveKlines(charted, baseTf, q.data?.candles ?? [], feed, q.isPlaceholderData, fold);
+  const assist = useRetracementAssist(JSON.stringify([feed,charted]),tf,candles,
+    !charted || q.isPlaceholderData || q.isError ? "Waiting for current candles"
+      : style==="renko" ? "Switch to time-based candles" : "",false,
+    {symbol:charted ?? symbol,feed,tick,resolve:listMarket,show:openListed});
   const drawn = useMemo(() => (style === "renko" ? renko(candles) : candles), [candles, style]);
   const h4On = !!on.ma && tfMs(tf)! < 14_400_000;
   const h4 = useTerminalCandles(h4On ? charted : null, "4h", feed);
@@ -151,6 +157,9 @@ export function PublicChart({ binanceSymbols }: { binanceSymbols: () => Promise<
   };
   const file = useRef<HTMLInputElement>(null);
   const flip = (k: Key) => change({ on: { ...on, [k]: !on[k] } });
+  const watchlist = (handle?:React.ReactNode) => <Watchlist handle={handle} charted={charted} resolve={listMarket}
+    ready={!hl.isPending && !pairs.isPending} onBinance={onBinance} markets={all} onOpen={openListed}
+    onFold={()=>foldList(false)} className={narrow ? "!absolute inset-y-0 right-0 z-30 border-l border-border shadow-xl" : "border-l border-border"} />;
   const count = INDICATORS.filter(([k]) => on[k]).length;
   const row = "flex w-full items-center gap-2 rounded px-2 py-1 text-left text-[12px] text-muted-foreground hover:bg-secondary hover:text-foreground";
 
@@ -181,6 +190,7 @@ export function PublicChart({ binanceSymbols }: { binanceSymbols: () => Promise<
             ))}
           </PopoverContent>
         </Popover>
+        {assist.control}
         <span className="mx-1 h-4 w-px bg-border" />
         <Popover>
           <PopoverTrigger asChild>
@@ -295,6 +305,11 @@ export function PublicChart({ binanceSymbols }: { binanceSymbols: () => Promise<
               loadPage={(before) => (style === "renko" || !charted ? Promise.resolve({ candles: [] }) : fetchTerminalPage(charted, baseTf, before, feed).then((r) => (fold ? { ...r, candles: foldBars(r.candles, fold) } : r)))}
               height={Math.max(260, viewH - topH)}
               drawingsKey={charted ?? symbol}
+              assistPick={assist.picker}
+              assistDrawings={assist.onDrawings}
+              assistHistory={assist.onHistory}
+              context={assist.view?.lines}
+              overCurves={assist.view?.curve ? [assist.view.curve] : undefined}
               volume={on.vol}
               vwap={on.vwap}
               structure={structure}
@@ -311,7 +326,8 @@ export function PublicChart({ binanceSymbols }: { binanceSymbols: () => Promise<
           </ErrorBoundary>
         )}
       </div>
-      {listOpen && <Watchlist charted={charted} resolve={listMarket} ready={!hl.isPending && !pairs.isPending} onBinance={onBinance} markets={all} onOpen={openListed} onFold={() => foldList(false)} className={narrow ? "!absolute inset-y-0 right-0 z-30 border-l border-border shadow-xl" : "border-l border-border"} />}
+      {listOpen && (narrow ? watchlist() :
+        <WatchlistDock storageKey={scopedKey("edgeline.chart-page.watchlist")}>{watchlist}</WatchlistDock>)}
       {!listOpen && !narrow && <FoldedWatchlist charted={charted} resolve={listMarket} ready={!hl.isPending && !pairs.isPending} onBinance={onBinance} markets={all} onOpen={openListed} onUnfold={() => foldList(true)} />}
       </div>
     </div>

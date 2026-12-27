@@ -1,7 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownRight, ArrowUpRight, ChevronDown, Crosshair, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { num } from "@/components/trade-shared";
+import { useToast } from "@/hooks/use-toast";
+import { currentList, marketsOf, useWatchlists, type ListMarket } from "@/lib/watchlists";
+import { approach, evidence, canNotify, distanceToDeep, guidesFromChart, reachedDeep, reactions, type Guide, type Reaction } from "@shared/drawing-continuations";
+import { ContinuationHistory, ContinuationScan } from "./continuation-scan";
 import type { Candle } from "@/lib/terminal";
 import { tfMs } from "@/lib/timeframes";
 import type { ContextLevel } from "@shared/terminal-levels";
@@ -13,6 +17,7 @@ import {
 type Idea = {
   side: Direction;
   origin?: Anchor;
+  drawing?: string;
   reference?: Reference;
   range?: RangeLevels;
   vwap?: Anchor;
@@ -33,19 +38,22 @@ function line(from: number, price: number, title: string, fade: number): Context
     zone:false, box:false, src:"inspection" };
 }
 
-function preview(idea: Idea, bars: Candle[], ms: number) {
+function preview(idea: Idea, bars: Candle[], ms: number, guides:Guide[]) {
   const { side, origin, reference, range, vwap } = idea;
   const index = origin ? originIndex(bars,origin,ms,side) : -1;
   const leg = firstPullback(bars,index,side);
   const points = anchoredMean(bars,vwap?.t ?? leg?.start ?? -1);
   const mean = points.at(-1)?.v;
   const lines: ContextLevel[] = [];
-  if (reference) lines.push(line(reference.t,reference.price,reference.interval+" "+reference.source+" pin",0.75));
+  if (reference && !idea.drawing) lines.push(line(reference.t,reference.price,reference.interval+" "+reference.source+" pin",0.75));
   if (range) {
     for (const k of ["val","poc","vah"] as const) lines.push(line(range.to,range[k],"≈ "+k.toUpperCase(),0.68));
   }
   const levels = leg && (leg.state === "untested" || leg.state === "touched") ? leg.levels.map(l => ({
-    ...l, hits:nearby(l.price,reference,range,mean),
+    ...l, hits:Array.from(new Set([
+      ...nearby(l.price,idea.drawing ? undefined : reference,range,mean),
+      ...evidence(guides,leg,l.price).map(g=>g.name),
+    ])),
   })) : [];
   if (leg) for (const l of levels) {
     lines.push(line(leg.end,l.price,l.ratio+(l.hits.length ? " · "+l.hits.join(" + ") : ""),
@@ -61,10 +69,40 @@ function preview(idea: Idea, bars: Candle[], ms: number) {
     curve: points.length ? { label:"Move AVWAP · "+date(points[0].t), ms, dotted:true, points, fade:0.95, color:"#2962FF" } : null };
 }
 
-/** Session-only annotations. Nothing here enters the drawing store, rules, ticket or chat snapshot. */
-export function useRetracementAssist(market: string, interval: string, bars: Candle[], blocked: string, hide: boolean) {
+type Chart = {
+  symbol:string; feed:ListMarket["feed"]; tick:number; scan?:boolean;
+  resolve:(name:string)=>ListMarket|null; show:(m:ListMarket)=>void;
+};
+
+/** Read-only chart overlays. History and self-reviews stay in this browser. */
+export function useRetracementAssist(market:string, interval:string, recent:Candle[], blocked:string, hide:boolean, chart:Chart) {
+  const {toast} = useToast();
+  const watch = currentList(useWatchlists());
+  const markets = useMemo(()=>Array.from(new Map(marketsOf(watch).flatMap(name=>{
+    const m = chart.resolve(name);
+    return m ? [[m.feed+"/"+m.charted,m] as const] : [];
+  })).values()),[watch,chart.resolve]);
+  const [snapshot,setSnapshot] = useState<{symbol:string; json:string}>();
+  const onDrawings = useCallback((symbol:string,json:string)=>setSnapshot({symbol,json}),[]);
+  const [history,setHistory] = useState<{key:string; older:Candle[]}>();
+  const key = market+interval;
+  const onHistory = useCallback((older:Candle[])=>setHistory({key,older}),[key]);
+  const bars = useMemo(()=>history?.key===key && history.older.length && recent.length
+    ? [...history.older.filter(b=>b.t<recent[0].t),...recent] : recent,[history,key,recent]);
+  const [tab,setTab] = useState(chart.scan ? "Watchlist" : "Chart");
+  const [alert,setAlert] = useState<{key:string; idea:Idea}>();
+  const [pending,setPending] = useState<{market:ListMarket; reaction:Reaction; interval:string}>();
+  const notified = useRef(new Set<string>());
+  const show = useRef(chart.show);
+  show.current = chart.show;
+  const chooseMarket = useCallback((m:ListMarket,r:Reaction)=>{
+    setPending({market:m,reaction:r,interval});
+    show.current(m);
+    setTab("Chart");
+    setOpen(false);
+  },[interval]);
   const [idea,setIdea] = useState<Idea>();
-  const [open,setOpen] = useState(false);
+  const [open,setOpen] = useState(!!chart.scan);
   const [source,setSource] = useState("VWAP");
   const [pick,setPick] = useState<Selection>();
   const [error,setError] = useState("");
@@ -75,12 +113,62 @@ export function useRetracementAssist(market: string, interval: string, bars: Can
     setOwner(market);
     setIdea(undefined);
     setPick(undefined);
-    setOpen(false);
+    if (tab !== "Watchlist") setOpen(false);
     setError("");
   },[market]);
+  useEffect(()=>setAlert(undefined),[key,idea]);
   useEffect(() => { setPick(undefined); setError(""); },[interval,blocked,hide]);
   const active = owner === market && ready && !hide ? idea : undefined;
-  const view = useMemo(() => active ? preview(active,bars,ms) : null,[active,bars,ms]);
+  const json = snapshot?.symbol===chart.symbol ? snapshot.json : undefined;
+  const inspect = ready && !hide && (!!active || (open && tab!=="Watchlist"));
+  const guides = useMemo(()=>inspect && json ? guidesFromChart(json,bars,interval,ms) : [],[inspect,json,bars,interval,ms]);
+  const matches = useMemo(()=>open && tab!=="Watchlist" ? reactions(bars,guides) : [],[open,tab,bars,guides]);
+  const choices = matches.filter(r=>(!idea || r.side===idea.side) && ["forming","untested","touched"].includes(r.leg.state)
+    && r.leg.levels[0].touch==null && r.t!==idea?.origin?.t);
+  const existing = Array.from(new Map(guides.map(g=>[g.id,g])).values());
+  const view = useMemo(() => active ? preview(active,bars,ms,guides) : null,[active,bars,ms,guides]);
+  const armKey = view?.leg && active ? JSON.stringify([key,active.side,view.leg.start]) : "";
+  const armed = !!alert && alert.key===armKey && alert.idea===active;
+  const eligible = chart.feed!=="sheet" && !!view?.levels.length && view.levels[0].touch==null
+    && (!active?.drawing || guides.some(g=>g.id===active.drawing));
+  useEffect(()=>{
+    if (!armed || eligible) return;
+    setAlert(undefined);
+    // Price can jump straight through the level: say so rather than switch off silently.
+    const last = bars.at(-1);
+    if (active && view?.leg && last && reachedDeep(view.leg,active.side,last) && !notified.current.has(armKey)) {
+      notified.current.add(armKey);
+      toast({title:chart.symbol+" · "+active.side+" · .786 reached",description:interval});
+    }
+  },[armed,eligible,active,view,bars,armKey,chart.symbol,interval,toast]);
+  useEffect(()=>{
+    const last = bars.at(-1), now = Date.now();
+    if (!armed || !eligible || !active || !view?.leg || !last || !canNotify(bars,view.leg,ms,chart.tick,now)
+      || notified.current.has(armKey)) return;
+    const hits = view.levels[0].hits;
+    if (!approach(view.leg,active.side,last.c,hits)) return;
+    notified.current.add(armKey);
+    setAlert(undefined);
+    toast({title:chart.symbol+" · "+active.side+" · near .786", description:interval+" · "+hits.join(" + ")});
+  },[armed,eligible,active,view,bars,ms,chart.tick,chart.symbol,armKey,interval,toast]);
+  function accept(r:Reaction) {
+    const origin = {t:r.t,interval,ms};
+    setIdea({side:r.side,origin,drawing:r.guide.id,reference:{...origin,price:r.price,source:r.guide.name}});
+    setTab("Chart");
+    setOpen(false);
+  }
+  useEffect(()=>{
+    if (!pending) return;
+    const m = pending.market;
+    if (pending.interval!==interval || m.charted!==chart.symbol || m.feed!==chart.feed) {setPending(undefined); return;}
+    if (!ready || !json || owner!==market) return;
+    setPending(undefined);
+    const ref = pending.reaction;
+    const found = reactions(bars,guidesFromChart(json,bars,interval,ms)).find(r=>
+      r.t===ref.t && r.side===ref.side && r.guide.id===ref.guide.id && r.guide.name===ref.guide.name);
+    if (found && distanceToDeep(found.leg,found.side,bars[bars.length-1].c)!=null) accept(found);
+    else toast({title:"Reaction changed",description:"Recheck this chart before selecting a move."});
+  },[pending,ready,json,owner,market,chart.symbol,chart.feed,bars,ms,interval,toast]);
   const cancel = () => { setPick(undefined); setError(""); };
   useEffect(() => {
     if (!pick) return;
@@ -118,7 +206,7 @@ export function useRetracementAssist(market: string, interval: string, bars: Can
         if (!range) return setError("Choose a different candle with volume");
         setIdea({...active,range});
       } else if (pick.kind === "reaction") {
-        setIdea({...active,reference:{...anchor,price,source},origin:anchor});
+        setIdea({...active,drawing:undefined,reference:{...anchor,price,source},origin:anchor});
       } else setIdea({...active,[pick.kind]:anchor});
       cancel();
     },
@@ -126,17 +214,20 @@ export function useRetracementAssist(market: string, interval: string, bars: Can
   const control = <Popover open={open} onOpenChange={v => {cancel(); setOpen(v);}}>
     <PopoverTrigger asChild>
       <button type="button" className={action+" text-[11px] "+(active ? "bg-secondary text-foreground" : "text-muted-foreground")}
-        title="Preview a continuation from a reaction" aria-label="Setup assist" data-testid="setup-assist">
+        title={armed ? "Watching .786 on this chart" : "Preview a continuation from a reaction"} aria-label="Setup assist" data-testid="setup-assist">
         {active && view ? (active.side === "long" ? "Long" : "Short")+" · "+view.status : "Setup"}
-        <ChevronDown size={12}/>
+        {armed && eligible && <span aria-label="Alert on" className="size-1.5 rounded-full bg-primary"/>}<ChevronDown size={12}/>
       </button>
     </PopoverTrigger>
-    <PopoverContent align="end" className="max-h-[70vh] w-80 max-w-[95vw] space-y-2 overflow-auto p-2 text-xs">
+    <PopoverContent align="end" className="max-h-[70vh] w-[22rem] max-w-[95vw] space-y-2 overflow-auto p-2 text-xs">
       <div className="flex items-center justify-between px-2 py-1">
-        <strong className="font-medium">Setup preview</strong>
+        <div className="flex gap-1">{["Chart","Watchlist","History"].map(name=>
+          <button type="button" className="rounded px-2 py-1 text-muted-foreground hover:text-foreground aria-pressed:bg-secondary aria-pressed:text-foreground"
+            key={name} aria-pressed={tab===name} onClick={()=>setTab(name)}>{name}</button>)}</div>
         {idea && <button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => {setIdea(undefined);setOpen(false);}}>Clear</button>}
       </div>
-      {!ready || hide ? <p className="p-2 text-muted-foreground">{blocked || (hide ? "Leave the inspection view to edit" : "Waiting for candles")}</p> : <>
+      {tab==="Watchlist" ? <ContinuationScan markets={markets} interval={interval} choose={chooseMarket}/> : !ready || hide ? <p className="p-2 text-muted-foreground">{blocked || (hide ? "Leave the inspection view to edit" : "Waiting for candles")}</p> : tab==="History"
+        ? <ContinuationHistory key={key} market={market} interval={interval} matches={matches}/> : <>
         <div className="grid grid-cols-2 gap-1">
           {(["long","short"] as const).map(side => {
             const Icon = side === "long" ? ArrowUpRight : ArrowDownRight;
@@ -146,6 +237,21 @@ export function useRetracementAssist(market: string, interval: string, bars: Can
             </button>;
           })}
         </div>
+        {choices.length>0 && <div className="max-h-32 overflow-auto border-t pt-1">
+          <div className="px-2 py-1 text-muted-foreground">Reactions to your drawings</div>
+          {choices.slice(0,8).map(r=><button type="button" key={r.side+r.t} className={action+" w-full"} onClick={()=>accept(r)}>
+            <span className="capitalize">{r.side} · {r.guide.name}</span>
+            <span className="text-muted-foreground">{date(r.t)}</span>
+          </button>)}
+        </div>}
+        {!choices.length && !idea && <p className="px-2 text-muted-foreground">{guides.length ? "No fresh reaction in the last 120 bars." : "No supported drawings in loaded candles."}</p>}
+        {existing.length>0 && <details className="px-2 text-muted-foreground">
+          <summary className="cursor-pointer">Recognized drawings · {existing.length}</summary>
+          {existing.map(g=><div key={g.id} className="flex items-center justify-between gap-2 py-1">
+            <span>{g.fib ? "Fib" : g.range ? "≈ Profile" : g.name}</span>
+            <span>{g.fib ? num(g.fib.from)+" → "+num(g.fib.to) : g.range ? date(g.range.from)+" → "+date(g.range.to) : g.curve ? date(g.since) : num(g.price)}</span>
+          </div>)}
+        </details>}
         {idea && view && <>
           <div className="flex items-center gap-1 border-t pt-2">
             <select aria-label="Reaction source" value={source} onChange={e => setSource(e.target.value)}
@@ -157,8 +263,8 @@ export function useRetracementAssist(market: string, interval: string, bars: Can
             </button>
           </div>
           {idea.reference && <div className="flex items-center justify-between px-2 text-muted-foreground">
-            {idea.reference.interval} {idea.reference.source} · {num(idea.reference.price)} · pinned
-            <button type="button" aria-label="Remove reference" onClick={() => setIdea({...idea,reference:undefined})}><X size={14}/></button>
+            {idea.reference.interval} {idea.reference.source} · {num(idea.reference.price)} · snapshot
+            <button type="button" aria-label="Remove reference" onClick={() => setIdea({...idea,drawing:undefined,reference:undefined})}><X size={14}/></button>
           </div>}
           <div className="grid">
             <button type="button" className={action} onClick={() => select("origin")}>Move start
@@ -184,13 +290,18 @@ export function useRetracementAssist(market: string, interval: string, bars: Can
             {view.mean == null && <p className="text-muted-foreground">AVWAP unavailable · check anchor and volume</p>}
             {idea.vwap && <button type="button" className="text-primary" onClick={() => setIdea({...idea,vwap:undefined})}>Reset VWAP to move</button>}
           </div>
+          {eligible && <button type="button" className={action+" w-full border aria-pressed:text-primary"} aria-pressed={armed}
+            disabled={notified.current.has(armKey)} onClick={()=>setAlert(armed ? undefined : {key:armKey,idea})}>
+            {notified.current.has(armKey) ? "Alert sent" : armed ? chart.tick ? "Alert on · turn off" : "Armed · waiting for live data" : "Alert near .786"}
+            <span className="text-muted-foreground">This chart · in app</span>
+          </button>}
           <details className="px-2 text-[11px] text-muted-foreground">
             <summary className="cursor-pointer">How this preview works</summary>
-            Pick the reaction price on any chart. The pin records your clicked price as a snapshot. It stays fixed when you switch timeframe. Refine the move separately. The preview follows closed extremes until the first .66 touch. Nearby levels are within 0.1%. No orders or alerts.
+            Choose a closed bounce or rejection, or pin your own. The pin stays fixed across timeframes. The move locks on the first .66 touch. Drawing matches use visible Fib lines, horizontal lines, HLC3 VWAP and estimated 500-row, 65% profiles on loaded bars. An armed preview alerts once within 0.25% of untouched .786 with a level within 0.1%. Requires live ticks on this chart. Changing setup or timeframe disarms it.
           </details>
         </>}
       </>}
     </PopoverContent>
   </Popover>;
-  return { control, picker, view };
+  return { control, picker, view, onDrawings, onHistory };
 }
