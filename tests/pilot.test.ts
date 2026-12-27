@@ -273,14 +273,3 @@ describe("why a trade is on", () => {
     expect(says(p, null, calls)).toMatchObject({ Level: "White box", "Coach's read": "bullish", "Coach gave": "The level only" });
   });
 });
-
-it("holds late Discord setups without ageing a timely limit or dropping an existing position", () => {
-  expect(pilotTakes(trade({intakeDelayMs:899999}),FROM,NOW)).toBe(true);
-  for (const status of ["open","planned"]) {
-    const late = trade({status,intakeDelayMs:900000});
-    expect(pilotTakes(late,FROM,NOW)).toBe(false);
-    expect(stepPilot(null,late,[],FROM,NOW)).toBeNull();
-    const existing = newPosition(trade(),s(0),s(0))!;
-    expect(stepPilot(existing,late,[],FROM,NOW)).not.toBeNull();
-  }
-});

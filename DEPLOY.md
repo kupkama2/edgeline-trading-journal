@@ -458,6 +458,25 @@ curl -X POST https://<host>/api/call-sheet/intake -H "Authorization: Bearer $CAL
   -d '{"source":"userscript","channelId":"…","messageId":"…","author":"…","postedAt":"2026-01-05T14:00:00Z","text":"…","links":[],"imageUrls":[]}'
 ```
 
+#### Posts read elsewhere: the archive
+
+The hourly task reads the channels itself and writes calls and trades through
+`/api/call-sheet/push`. It leaves the original posts at
+`POST /api/call-sheet/archive` (same token) as a record: `{"posts": [...]}`
+in the intake's shape without `source`, each with `receivedAt` and, where
+known, `coach` and `missingImages`; after the run
+`{"model": "…", "verdicts": [{"messageId": "…", "kind": "call|trade|update|video|noise"}]}`.
+They are stored with status `archived`: sent to a model only when the owner
+presses Compare in Intake health, never turned into a call or trade, and not
+read if the intake sees the same message later. So a message that is archived
+and then not handled waits for the task's next run; the intake will not take
+it over. The server adds the saved call or trade that came from the message,
+for the comparison. `noReading` in the answer lists messages called a call or
+trade whose saved one could not be added: the trade, or the item in the day's
+call, needs this message's own link and the usual fields. Once it has them,
+sending the same verdict again adds it. The post is kept either way. Never send these posts to
+`/api/call-sheet/intake`: that door reads them and can open trades.
+
 #### The userscript: one pinned tab per channel
 
 It reads only what Discord has already drawn in the tab: no calls to

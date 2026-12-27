@@ -4,7 +4,7 @@ import { store } from "@/lib/scoped-storage";
 /**
  * Which design the journal wears.
  *
- * Four layouts over one set of data. V5 keeps one toolbar and opens trades in a chart-first drawer.
+ * Four layouts over one set of data. V5 keeps one toolbar and expands trade charts below their rows.
  * V4 is V3 with the sidebar kept down the left and the score on top.
  * Two came first: V2 is the quiet journal under a header
  * of tabs. V3 is the same pages under a sidebar, with a Today page for home:

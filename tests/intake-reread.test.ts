@@ -4,12 +4,14 @@ import type { IntakePost } from "../shared/call-sheet-intake";
 // A message read once and seen again (its embed or chart drawn later), through the real store
 // with the model stood in for. What comes out is what Pilot and Propr trade.
 const answers: object[][] = [];
+const asked: any[] = [];
 /** Runs once while the model is reading. */
 let during: (() => Promise<unknown>) | undefined;
 vi.mock("@anthropic-ai/sdk", () => ({
   default: class {
     messages = {
-      create: async () => {
+      create: async (request: any) => {
+        asked.push(request);
         const meanwhile = during;
         during = undefined;
         await meanwhile?.();
@@ -39,7 +41,7 @@ describe.skipIf(!process.env.DATABASE_URL)("a post seen again", () => {
     intake = await import("../server/call-sheet-intake");
   });
   beforeEach(async () => {
-    answers.length = 0;
+    answers.length = asked.length = 0;
     await store.clear();
     await store.set("meta", "channels", JSON.stringify({ channels: { "111": { coach: COACH, name: "desk" } } }), at(0));
     await store.set("meta", "sources", JSON.stringify({ sources: { [COACH]: { name: "Alba Quill" } } }), at(0));
@@ -76,6 +78,50 @@ describe.skipIf(!process.env.DATABASE_URL)("a post seen again", () => {
     expect(events[4]).toMatchObject({lookedBack:true,post:edit});
     expect(await trades()).toMatchObject([{ stop:95 }]);
     expect(await store.postsWaiting()).toHaveLength(0);
+  });
+  it("stores, reads and trades a post once when its history fails or hangs, and lets one hanging write do", async () => {
+    let free = () => {};
+    const history = vi.spyOn(store, "appendEvidence").mockRejectedValue(new Error("no table"));
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await read(post(), long());
+      expect(history).toHaveBeenCalledTimes(2);
+      history.mockClear().mockImplementation(() => new Promise<void>((done) => { free = done; }));
+      await read(post({messageId:"m2",text:"ETH long"}), long({instrument:"ETH"}));
+      expect(history).toHaveBeenCalledTimes(1);
+      expect(asked).toHaveLength(2);
+      expect(await trades()).toHaveLength(2);
+      expect(await store.postsWaiting()).toHaveLength(0);
+      free();
+      await new Promise(setImmediate);
+      history.mockResolvedValue(undefined);
+      await intake.ingestPost(post({messageId:"m3"}));
+      expect(history).toHaveBeenCalledTimes(2);
+    } finally { free(); history.mockRestore(); error.mockRestore(); }
+  }, 15000);
+  it("keeps one receipt of a post whose Discord links were only signed again", async () => {
+    const {sql} = await import("../server/db");
+    const signed = (ex: string) => post({ messageId:"signed-test", imageUrls:["https://cdn.discordapp.com/attachments/1/2/a.png?ex=" + ex] });
+    await intake.ingestPost(signed("1"));
+    await intake.ingestPost(signed("2"));
+    expect(await sql`SELECT 1 FROM intake_evidence WHERE post_id='discord__signed-test'`).toHaveLength(1);
+  });
+  it("reads the oldest post first, also when a later one moves a stop", async () => {
+    await store.set("meta","channels",JSON.stringify({channels:{"111":{coach:COACH,name:"desk"},"222":{coach:"zz-bruno",name:"other"}}}),at(0));
+    await intake.ingestPost(post({messageId:"old",channelId:"222",text:"ETH plan"}));
+    await intake.ingestPost(post({messageId:"new",postedAt:at(1),text:"SL to BE"}));
+    answers.push([]);
+    await intake.parsePending(1,Date.parse(at(2)));
+    expect(asked).toHaveLength(1);
+    expect(JSON.stringify(asked[0].messages)).toContain("ETH plan");
+  });
+  it("shows the picture to the second look at a captioned chart", async () => {
+    answers.push([long()],[long({stop:95})]);
+    await intake.ingestPost(post({imageUrls:IMAGE,text:"BTC long here, the plan and the levels are all on the chart"}));
+    await intake.parsePending(25,Date.parse(at(1)));
+    const pictures = asked.map(a => a.messages[0].content.filter((c: any) => c.type === "image").map((c: any) => c.source.url));
+    expect(pictures).toEqual([[],IMAGE]);
+    expect(await trades()).toMatchObject([{stop:95}]);
   });
   it("uses the optional direct reader once even with a long caption", async () => {
     vi.stubEnv("CALL_SHEET_DIRECT_OPUS","on");
@@ -437,6 +483,10 @@ describe.skipIf(!process.env.DATABASE_URL)("a post seen again", () => {
       expect(await (await replay(true,true)).json()).toMatchObject({original:{kind:"noise"},opus:{kind:"trade"}});
       expect(await stamp()).toBe(before);
       expect(answers).toHaveLength(0);
+      // A chart Opus cannot open is not paid for, also when asked for by its id.
+      await store.set("posts","discord__b",JSON.stringify({...post({messageId:"b",postedAt:now,text:"https://www.tradingview.com/chart/ABcd1234/"}),
+        receivedAt:now,status:"noise",coach:COACH,result:{kind:"noise",writes:0}}),now);
+      expect((await fetch(base+"replay",{method:"POST",headers,body:JSON.stringify({id:"discord__b",confirm:true})})).status).toBe(404);
       expect((await replay(true,true)).status).toBe(409);
       expect(await (await fetch(base+"report",{headers})).json()).toMatchObject({candidates:[],previous:[{id}]});
       // Each failed attempt consumes a slot and cannot be billed again.

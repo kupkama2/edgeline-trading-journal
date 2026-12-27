@@ -21,12 +21,15 @@ async function recent(now: number): Promise<Row[]> {
     } catch { return []; }
   }).sort((a,b) => time(b.post) - time(a.post));
 }
-const eligible = (p: StoredPost) => !p.reworded && !p.editedAt && (p.status === "noise" && p.result?.kind === "noise"
-  || p.status === "parsed" && !!p.reading && ["call","trade"].includes(p.result?.kind ?? ""));
+const eligible = (p: StoredPost) => !p.reworded && !p.editedAt && !p.missingImages && (["noise","archived"].includes(p.status) && p.result?.kind === "noise"
+  || ["parsed","archived"].includes(p.status) && !!p.reading && ["call","trade"].includes(p.result?.kind ?? ""));
+
+/** Nothing to read, or an archived post whose first reader saw a picture that Opus would not get. */
+const unfit = (p: StoredPost) => { const e = evidence(p); return e.missing || (p.status === "archived" && !e.whole); };
 
 export function report(rows: Row[], now: number): IntakeReport {
   const saved = rows.filter(r => eligible(r.post));
-  const candidates = saved.filter(r => !evidence(r.post).missing);
+  const candidates = saved.filter(r => !unfit(r.post));
   const today = rows.map(r => r.post).filter(p => time(p) >= now - DAY);
   const measured = today.filter(p => p.usage?.length);
   const usage = measured.flatMap(p => p.usage ?? []);
@@ -40,7 +43,7 @@ export function report(rows: Row[], now: number): IntakeReport {
     published: percentiles(today.filter(p => ["parsed","archived"].includes(p.status) && (p.result?.writes ?? 0) > 0 &&
       (p.result?.kind === "trade" || p.result?.kind === "call")).map(p => Date.parse(p.finishedAt ?? "") - time(p))),
     delivery: percentiles(today.map(p => Date.parse(p.receivedAt) - time(p))),
-    completion: percentiles(today.filter(p => p.status === "noise" || p.status === "parsed").map(p => Date.parse(p.finishedAt ?? "") - Date.parse(p.queuedAt ?? p.receivedAt))),
+    completion: percentiles(today.filter(p => ["noise","parsed","archived"].includes(p.status)).map(p => Date.parse(p.finishedAt ?? "") - Date.parse(p.queuedAt ?? p.receivedAt))),
     week: { saved: rows.length, edited: rows.filter(r => r.post.reworded || r.post.editedAt).length, eligible: candidates.length },
     missingMedia: saved.length - candidates.length,
     candidates: candidates.slice(0,100).map(r => r.id),
@@ -86,7 +89,7 @@ function shadowStart() {
 export function shadowCandidate(p: StoredPost, now: number) {
   const received = Date.parse(p.receivedAt);
   return received >= shadowStart() && received <= now && now-received < DAY && !p.queuedAt &&
-    p.model !== model && eligible(p) && !evidence(p).missing;
+    p.model !== model && eligible(p) && !unfit(p);
 }
 
 async function history(now: number) {
@@ -131,7 +134,7 @@ export function registerIntakeReport(app: Express) {
     const [rows, {previous, available, claimed}] = await Promise.all([recent(now),history(now)]);
     const data = report(rows, now);
     data.available = available;
-    data.candidates = rows.filter(r => !claimed.has(r.id) && eligible(r.post) && !evidence(r.post).missing)
+    data.candidates = rows.filter(r => !claimed.has(r.id) && eligible(r.post) && !unfit(r.post))
       .slice(0,100).map(r => r.id);
     data.previous = previous.filter(x => x.result).slice(0,100).map(x => JSON.parse(x.result!));
     const shadow = previous.filter(x => x.origin === "shadow");
@@ -150,7 +153,7 @@ export function registerIntakeReport(app: Express) {
       const now = Date.now();
       const rows = await recent(now);
       const row = rows.find(r => r.id === req.body.id && eligible(r.post));
-      if (!row || evidence(row.post).missing) return res.sendStatus(404);
+      if (!row || unfit(row.post)) return res.sendStatus(404);
       const result = await once(row,rows,"manual",now);
       if (!result) {
         const {available} = await history(now);

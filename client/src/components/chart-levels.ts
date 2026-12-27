@@ -43,7 +43,10 @@ export interface LevelDraft {
   extraTargets?: number[] | null;
 }
 
+export type StopBasis = { entry: number; stop?: number | null; size: number; long: boolean };
+
 export type Level = {
+  basis?: StopBasis;
   price: number;
   label: string;
   color: string;

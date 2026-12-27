@@ -1,4 +1,3 @@
-import { delayedSignal, LATE_SIGNAL } from "@shared/intake-delay";
 /**
  * The pilot's crypto calls on a real Propr account. Off until the owner presses Start, and Start asks for a Test
  * that passed on the same account first: one small order in, its stop seen on the book, moved, and out again.
@@ -1248,13 +1247,6 @@ async function pass(now: number): Promise<void> {
       let seenNow: PxOrder[] | null = null;
       for (const { c: his, posted } of fresh) {
         const over = his.status !== "planned" && his.status !== "open";
-        // Only new entries. Existing orders, fills and protection are
-        // reconciled above, including updates from delayed follow-ups.
-        if (!over && delayedSignal(his)) {
-          doc = withDecision(doc, { id: his.id, at: new Date(now).toISOString(), source: String(his.source ?? ""),
-            instrument: his.instrument, side: String(his.side ?? ""), ticket: null, why: LATE_SIGNAL }) as ProprLive;
-          continue;
-        }
         let on = over ? { c: his, market: null } : await placed(doc, his, mid, read, now);
         // A level comes with its market: far from it, it waits like the rest.
         if (!("waits" in on) && on.market && waitsFar(on.c, on.market.mid)) on = { waits: true, off: typeof on.c.entry === "number" ? Math.abs(on.c.entry - on.market.mid) / on.market.mid : undefined };

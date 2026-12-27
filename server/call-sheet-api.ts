@@ -1,4 +1,3 @@
-import { pushedTiming } from "@shared/intake-delay";
 import { publishReview, listReviews, readReview } from "./video-review";
 import { registerIntakeReport } from "./intake-report";
 import { registerPlaybook } from "./playbook-review";
@@ -81,7 +80,7 @@ async function sendCoachPine(req: Request, res: Response): Promise<void> {
 export const CODE_META: readonly string[] = ["pinegen", "pinepost", "pinepatch", "tools", "addon"];
 
 /** Apply writes in order. An update merges top-level fields into what is there; a field given as null is removed. */
-export async function applyCallWrites(writes: CallWrite[], now = new Date().toISOString(), mayWriteCode = false, pcPush = false): Promise<{ collection: string; id: string; op: string; version: number | null }[]> {
+export async function applyCallWrites(writes: CallWrite[], now = new Date().toISOString(), mayWriteCode = false): Promise<{ collection: string; id: string; op: string; version: number | null }[]> {
   const out: { collection: string; id: string; op: string; version: number | null }[] = [];
   // The record of real orders is the sender's alone (server/propr-live.ts): neither a task nor the page writes it.
   if (writes.some((w) => w.collection === "meta" && w.id === "proprLive")) throw Object.assign(new Error("meta/proprLive cannot be written"), { status: 403 });
@@ -94,13 +93,6 @@ export async function applyCallWrites(writes: CallWrite[], now = new Date().toIS
       continue;
     }
     let data = w.data ?? {};
-    if (pcPush && w.collection === "trades") {
-      const have = await callSheetStore.get("trades",w.id,true);
-      const old = have ? parse(have.body) : null;
-      const { intakeDelayMs: _ignored, ...fields } = data;
-      data = { ...fields, ...(!old ? pushedTiming(fields,Date.parse(now)) :
-        typeof old.intakeDelayMs === "number" ? {intakeDelayMs:old.intakeDelayMs} : {}) };
-    }
     if (w.op === "update") {
       const have = await callSheetStore.get(w.collection, w.id);
       const merged = { ...(have ? parse(have.body) : {}) };
@@ -193,7 +185,7 @@ export function registerCallSheetPush(app: Express): void {
     const parsed = callPushSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: `Send {"writes":[{op, collection, id, data}]}: ${parsed.error.issues[0]?.path.join(".")} ${parsed.error.issues[0]?.message}`.slice(0, 300) });
     try {
-      res.json({ written: await applyCallWrites(parsed.data.writes, undefined, res.locals.mayWriteCode === true, true) });
+      res.json({ written: await applyCallWrites(parsed.data.writes, undefined, res.locals.mayWriteCode === true) });
     } catch (err) {
       fail(res, err);
     }

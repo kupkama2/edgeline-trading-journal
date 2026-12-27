@@ -51,6 +51,9 @@ export function IntakeHealth({ beat }: {beat?: string}) {
           <span>{beat ? "Reader last seen " + new Date(beat).toLocaleString() : "No reader heartbeat recorded"}</span>
           <button type="button" className={button} onClick={() => void refetch()}>Refresh</button>
         </div>
+        {data.week.saved === 0 && <p className="max-w-prose text-muted-foreground" role="status">
+          No originals saved in seven days. Coach scans update calls without saving the messages a comparison needs.
+        </p>}
         <dl className="grid grid-cols-2 gap-3 tabular-nums md:grid-cols-5">
           {[
             ["Posts / words", data.posts + " / " + data.words],
@@ -68,7 +71,7 @@ export function IntakeHealth({ beat }: {beat?: string}) {
           {!!data.candidates.length && (running ? <button className={button} onClick={() => stop.current=true}>Stop after this post</button> :
             <button type="button" className={button} disabled={!next.length} onClick={replay}>{next.length ? "Compare next " + next.length : !data.available ? "Replay unavailable or limit reached" : "Batch complete"}</button>)}
         </div>
-        {!!data.missingMedia && <p role="status" className="text-muted-foreground">{data.missingMedia} skipped · missing text or static chart</p>}
+        {!!data.missingMedia && <p role="status" className="text-muted-foreground">{data.missingMedia} skipped · chart or text missing</p>}
         {!data.candidates.length && !data.missingMedia && !data.week?.eligible && <p role="status" className="text-amber-500">{data.week?.saved === 0
           ? "No valid Discord posts in the last 7 days. Check the reader and channel mapping. Scheduled call summaries cannot be replayed."
           : "No eligible posts. Replay requires an unedited Discord original with a saved call, trade or noise classification."}</p>}

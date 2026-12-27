@@ -40,7 +40,9 @@ The owner's standing rules for every screen:
 - **One line per item in a list**: who, what, which way, the one figure that
   matters. No notes, no badges that restate the figure.
 - **No buttons on list rows.** Clicking the item opens its own page; the
-  settings and actions (mark done, hide, stop, target) live there.
+  settings and actions (mark done, hide, stop, target) live there. In V5 a
+  trade or waiting setup opens its chart directly below its row instead, with
+  the actions below the chart; clicking the row again closes it.
 - **Design, not decoration.** Give lists visual structure (alignment, a
   small bar or marker) instead of more text.
 - **Colour has one meaning each**: green/red for up/down and money, orange
@@ -66,3 +68,7 @@ The owner's standing rules for every screen:
 - A wait ends at the first failed check, not when every check is done.
 - Independent checks (types, tests, build) go in one command side by side. When
   several agents share the machine, only one measures speed at a time.
+
+## Chart design
+
+Show information when it becomes relevant. If the chart already communicates it clearly, don't repeat it. If the trader needs to act on it, make the action available where they're looking.

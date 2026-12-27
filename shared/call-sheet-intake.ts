@@ -44,7 +44,8 @@ export const intakeBodySchema = z.union([intakePostSchema, z.object({ posts: z.a
  */
 export const postDocId = (p: Pick<IntakePost, "source" | "messageId">): string => `${p.source === "youtube" ? "youtube" : "discord"}__${p.messageId}`.replace(/[^A-Za-z0-9_\-.~:@+]/g, "-").slice(0, 200);
 
-export type PostStatus = "new" | "parsed" | "noise" | "failed" | "unassigned";
+/** "archived": kept as the record of a reading made elsewhere (server/post-archive.ts). The reader never takes one. */
+export type PostStatus = "new" | "parsed" | "noise" | "failed" | "unassigned" | "archived";
 export interface Usage { model: string; input: number; output: number }
 export interface StoredPost extends IntakePost {
   usage?: Usage[];
@@ -56,6 +57,8 @@ export interface StoredPost extends IntakePost {
   attribution?: string;
   reading?: Pick<ParsedPost, "items" | "trades" | "headline">;
   coach?: string | null;
+  /** Pictures an archived post had and that are not kept: without them it cannot be read again fairly. */
+  missingImages?: number;
   parsedAt?: string;
   model?: string;
   error?: string;
@@ -370,11 +373,7 @@ function placed(parsed: ParsedPost, told: OpenTrade[], stem: string): Map<number
 }
 
 /** `told`: every trade this post spoke of when it was read before, closed ones too. */
-export function writesFor(parsed: ParsedPost, post: IntakePost, coach: string, existingCall: ExistingCall | null, openTrades: OpenTrade[] = [], told: OpenTrade[] = [], readyAt?: number): CallWrite[] {
-  // Stamp only newly published setups. Management updates never reset the
-  // original delay, and an older level carried forward keeps its own timing.
-  const timing = readyAt != null && post.source !== "youtube"
-    ? { intakeDelayMs: Math.max(0, readyAt - Date.parse(post.postedAt)) } : {};
+export function writesFor(parsed: ParsedPost, post: IntakePost, coach: string, existingCall: ExistingCall | null, openTrades: OpenTrade[] = [], told: OpenTrade[] = []): CallWrite[] {
   const day = new Date(Date.parse(post.postedAt)).toISOString().slice(0, 10);
   const link = post.links[0];
   const out: CallWrite[] = [];
@@ -386,7 +385,7 @@ export function writesFor(parsed: ParsedPost, post: IntakePost, coach: string, e
       const levels: Record<string, unknown>[] = [...(prev?.levels ?? [])];
       const keys = new Set(levels.map(levelKey));
       // Levels a written summary gives are tagged with it, so the page and the tasks can tell them from the coach's own post.
-      for (const l of it.levels) if (!keys.has(levelKey(l))) levels.push({ ...l, ...timing, ...(parsed.kind === "video-summary" ? { note: l.note ?? "TZ summary", src: "summary" } : {}) });
+      for (const l of it.levels) if (!keys.has(levelKey(l))) levels.push(parsed.kind === "video-summary" ? { ...l, note: l.note ?? "TZ summary", src: "summary" } : l);
       // What only a fuller reading gave (a plan, drawings) stays, and a post that says nothing about bias or context leaves them.
       const said = { ...it, bias: it.bias === "none" && prev?.bias ? prev.bias : it.bias, context: it.context || (prev?.context ?? ""), lead: it.lead ?? prev?.lead };
       if (said.lead == null) delete said.lead;
@@ -467,7 +466,7 @@ export function writesFor(parsed: ParsedPost, post: IntakePost, coach: string, e
       op: "set",
       collection: "trades",
       id,
-      data: { ...timing, ...view, source: coach, instrument, side: t.side, status: t.status, ...entry, ...rest, ...ends, date: day, openedAt: post.postedAt, note: t.note, ...(t.headline ? { headline: t.headline } : {}), postId: me },
+      data: { ...view, source: coach, instrument, side: t.side, status: t.status, ...entry, ...rest, ...ends, date: day, openedAt: post.postedAt, note: t.note, ...(t.headline ? { headline: t.headline } : {}), postId: me },
     });
   });
   if (parsed.video) {

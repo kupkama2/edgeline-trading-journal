@@ -89,6 +89,27 @@ async function noteEdit(id: string, post: IntakePost, now: Date): Promise<boolea
   return true;
 }
 
+const EVIDENCE_WAIT_MS = 2000;
+let evidenceStuck = false;
+/**
+ * The history is a record only: a write that fails or hangs never holds up a post, or a stop in it, nor has it read
+ * again. One that hangs keeps its database connection, so nothing more is written until it is through.
+ */
+async function keepEvidence(id: string, key: string, body: string): Promise<void> {
+  if (evidenceStuck) return;
+  let timer: NodeJS.Timeout | undefined;
+  const write = (async () => callSheetStore.appendEvidence(id, key, body))()
+    .then(() => "kept", (err: any) => String(err?.code ?? err?.name ?? "error"));
+  const late = new Promise<string>((done) => { timer = setTimeout(done, EVIDENCE_WAIT_MS, "too slow"); });
+  const how = await Promise.race([write, late]);
+  clearTimeout(timer);
+  if (how === "too slow") {
+    evidenceStuck = true;
+    void write.then(() => { evidenceStuck = false; });
+  }
+  if (how !== "kept") console.error(`[intake] history of ${id} not kept: ${how}`);
+}
+
 /**
  * Store a post once. Returns whether it was new. The heartbeat moves either way, so a re-sent post still says the channel is alive.
  * `lookedBack`: an older message fetched again only to see whether it was edited.
@@ -98,15 +119,25 @@ export async function ingestPost(post: IntakePost, now = new Date(), lookedBack 
   if (post.source !== "youtube") {
     // Capture even a short edit or a replacement image that won't requeue
     // the live post. A retried delivery keeps its first receipt time.
-    const digest = createHash("sha256").update(JSON.stringify(post)).digest("hex");
-    await callSheetStore.appendEvidence(id, "receipt:" + digest,
+    // Discord signs its links anew every day; the same post is still one receipt.
+    const same = JSON.stringify(post).replace(/(https:\/\/(?:cdn|media)\.discordapp\.(?:com|net)\/[^"\s?\\]*)\?[^"\s\\<>()]*/g, "$1");
+    const digest = createHash("sha256").update(same).digest("hex");
+    await keepEvidence(id, "receipt:" + digest,
       JSON.stringify({ post, receivedAt: now.toISOString(), lookedBack }));
   }
   await changeIntakeMeta((m) => withHeartbeat(m, post), now);
-  const had = await callSheetStore.get("posts", id);
-  if (had) {
+  const stored: StoredPost = { ...post, status: "new", receivedAt: now.toISOString() };
+  // Never written over a copy that came in since it was looked for: that one may be the archive's, already traded elsewhere.
+  for (let tries = 0; tries < 5; tries++) {
+    const had = await callSheetStore.get("posts", id, true);
+    if (!had) {
+      if (await callSheetStore.addPost(id, JSON.stringify(stored), now.toISOString())) return { id, stored: true };
+      continue;
+    }
     // The same message again, but fuller (Discord drew its embed or image after the text): keep the fuller copy and read it again.
     const old = parse(had.body) as unknown as StoredPost;
+    // The hourly task has this message and trades from it: reading it here too would make its trade twice.
+    if (old.status === "archived") return { id, stored: false };
     // What the coach edited is kept beside the message, for the audit page to show.
     const edited = post.editedAt != null && Date.parse(post.editedAt) > Date.parse(old.editedAt ?? old.postedAt) && post.text !== old.text;
     const noted = edited && (await noteEdit(id, post, now));
@@ -116,12 +147,10 @@ export async function ingestPost(post: IntakePost, now = new Date(), lookedBack 
     if (!richer) return { id, stored: false };
     // Words he changed are said when he changed them; the same words with a picture drawn late are as old as the message.
     const again: StoredPost = { ...old, ...(edited ? { reworded: post.editedAt } : {}), queuedAt: now.toISOString(), text: post.text, links: Array.from(new Set([...(old.links ?? []), ...post.links])), imageUrls: Array.from(new Set([...(old.imageUrls ?? []), ...post.imageUrls])), status: "new", tries: 0, permanent: false };
-    await callSheetStore.set("posts", id, JSON.stringify(again), now.toISOString());
-    return { id, stored: true };
+    if (await callSheetStore.finishPost(id, had.version, JSON.stringify(again), now.toISOString())) return { id, stored: true };
   }
-  const stored: StoredPost = { ...post, status: "new", receivedAt: now.toISOString() };
-  await callSheetStore.set("posts", id, JSON.stringify(stored), now.toISOString());
-  return { id, stored: true };
+  // The sender keeps a post that was refused and sends it again.
+  throw new Error(`post ${id} kept changing while it was stored`);
 }
 
 /**
@@ -238,7 +267,7 @@ export function parsePending(limit = 25, now = Date.now()): Promise<number> {
         // Preserve the actual interpretation even if a newer revision wins
         // the version check. This entry is evidence, never proof of a write.
         if (post.source !== "youtube") {
-          await callSheetStore.appendEvidence(id, "read:" + randomUUID(), JSON.stringify({
+          await keepEvidence(id, "read:" + randomUUID(), JSON.stringify({
             version, post, finishedAt: new Date().toISOString(),
             attempts: "attempts" in read ? read.attempts : [],
             usage: "usage" in read ? read.usage.slice(post.usage?.length ?? 0) : [],
@@ -365,7 +394,7 @@ async function readOne(id: string, version: number, post: StoredPost, ctx: ReadC
     const day = new Date(Date.parse(post.postedAt)).toISOString().slice(0, 10);
     const existing = await callSheetStore.get("calls", `${day}__${coach}`);
     const { open: running, told } = await tradesSince(id, post, parsed, ctx.trades, coach);
-    const writes = writesFor(parsed, post, coach, existing ? (parse(existing.body) as ExistingCall) : null, running, told, Date.now())
+    const writes = writesFor(parsed, post, coach, existing ? (parse(existing.body) as ExistingCall) : null, running, told)
       .map((w) => withVideoTier(w, ctx.rules, ctx.tiers))
       .map((w) => (w.collection === "videos" && parsed.kind === "video" && shared && ctx.schedule ? { ...w, data: { ...w.data, ...(slot ? { slot: { show: slot.show, time: slot.time, confirmed: slot.confirmed !== false, override: !!slot.override } } : { noSlot: true }) } } : w));
     // Written now, not at the end of the batch, so the next post of the same coach and day merges into this one.
@@ -426,7 +455,7 @@ async function fileSummary(id: string, post: StoredPost, parsed: ParsedPost, nam
   // Bias and levels in the summary are a call of the stream's coach, tagged with the summary.
   if (coach && parsed.items.length) {
     const existing = await callSheetStore.get("calls", `${day}__${coach}`);
-    const calls = writesFor({ ...parsed, trades: [], video: undefined }, post, coach, existing ? (parse(existing.body) as ExistingCall) : null, [], [], Date.now()).filter((w) => w.collection === "calls");
+    const calls = writesFor({ ...parsed, trades: [], video: undefined }, post, coach, existing ? (parse(existing.body) as ExistingCall) : null).filter((w) => w.collection === "calls");
     if (calls.length) await applyCallWrites(calls, now);
   }
   await applyCallWrites(writes, now);
@@ -457,7 +486,9 @@ async function tradesSince(id: string, post: StoredPost, parsed: { trades: { ins
   const postOf = async (pid: string) => {
     if (!seen.has(pid)) {
       const row = await callSheetStore.get("posts", pid);
-      seen.set(pid, row ? (parse(row.body) as unknown as StoredPost) : null);
+      const p = row ? (parse(row.body) as unknown as StoredPost) : null;
+      // An archived post is a record only: it has no say in what this reader does with a trade.
+      seen.set(pid, p?.status === "archived" ? null : p);
     }
     return seen.get(pid);
   };
@@ -665,7 +696,8 @@ export async function pollYoutube(): Promise<{ channels: number; posts: number }
 
 /** Count the posts by status into meta/intake, written only when a count changed. */
 export async function countPosts(): Promise<void> {
-  const counts = (await callSheetStore.postCounts()) as Partial<Record<StoredPost["status"], number>>;
+  // The archive is no part of the intake: counting it would make the intake look alive.
+  const { archived: _kept, ...counts } = (await callSheetStore.postCounts()) as Partial<Record<StoredPost["status"], number>>;
   await changeIntakeMeta((m) => (JSON.stringify(m.counts ?? {}) === JSON.stringify(counts) ? m : { ...m, counts }));
 }
 

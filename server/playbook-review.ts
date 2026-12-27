@@ -45,7 +45,9 @@ async function context(ref: Ref) {
     levels:item?.levels?.map(({price,priceHigh,kind,label}) => ({price,priceHigh,kind,label})),
   };
   const postId = trade?.postId ?? item?.postId;
-  const post = typeof postId === "string" && /^(discord|youtube)__/.test(postId) ? await read<{text?:string}>("posts",postId) : undefined;
+  const found = typeof postId === "string" && /^(discord|youtube)__/.test(postId) ? await read<{text?:string; status?:string}>("posts",postId) : undefined;
+  // An archived post is kept as a record only and goes to no model by itself.
+  const post = found?.status === "archived" ? undefined : found;
   const setup = Object.entries(input).filter(([,v])=>v != null).map(([k,v])=>k+" "+(typeof v === "string" ? v : JSON.stringify(v))).join("\n").slice(0,3000)
     + (post?.text ? "\nOriginal post\n"+post.text.slice(0,3000) : "");
   // What can be quoted as his: words, not our field names, and no level that was worked out for him.

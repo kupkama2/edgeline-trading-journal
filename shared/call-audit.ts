@@ -1,4 +1,3 @@
-import { delayedSignal, LATE_SIGNAL } from "./intake-delay";
 import type { CoachTrade } from "./call-sheet-view";
 import type { ParsedPost, StoredPost } from "./call-sheet-intake";
 import { pilotPlan, pilotTakes, type PilotDoc } from "./pilot";
@@ -58,8 +57,7 @@ export function pilotOutcome(id: string, t: CoachTrade | undefined, doc: PilotDo
   if (!enabled) detail = "Pilot is currently off";
   else if (!doc) detail = "No Pilot record available";
   else if (t) {
-    if (delayedSignal(t)) detail = LATE_SIGNAL;
-    else if (!pilotPlan(t)) detail = "Current plan needs a side, entry and valid initial stop";
+    if (!pilotPlan(t)) detail = "Current plan needs a side, entry and valid initial stop";
     else if (!pilotTakes(t, doc.from, now)) detail = t.status === "planned" ? "Plan has now expired" : t.status === "open" ? "Missing post time or predates Pilot" : "Call is no longer active";
     else detail = "Eligible now. No position recorded yet";
   }
@@ -82,7 +80,7 @@ export function proprOutcome(id: string, t: CoachTrade | undefined, doc: ProprLi
   if (w) return { status: "Last waiting", detail: w.cond || (w.off != null ? (w.off * 100).toFixed(1) + "% from entry" : "Awaiting entry conditions") };
   const posted = t && saidSec(t);
   const detail = !doc ? "No live record available" : !enabled || !doc.on ? doc.halted || "Automation is currently off"
-    : t && delayedSignal(t) ? LATE_SIGNAL : t?.wallet ? "Wallet calls are excluded" : t && posted == null ? "Missing post time"
+    : t?.wallet ? "Wallet calls are excluded" : t && posted == null ? "Missing post time"
     : posted != null && now - posted * 1000 >= PROPR_LIMITS.staleWaitMs ? "Outside the current entry window" : "No saved decision or waiting reason";
   return { status: "No record", detail };
 }

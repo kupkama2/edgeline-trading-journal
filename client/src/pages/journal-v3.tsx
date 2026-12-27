@@ -1,4 +1,4 @@
-import { TradeDrawer } from "@/components/trade-drawer";
+import { TradeExpansion } from "@/components/trade-expansion";
 import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLayout } from "@/lib/layout";
 import { Link, useLocation } from "wouter";
@@ -24,7 +24,7 @@ import { AttentionRow } from "@/pages/journal-v2";
 import { FillDialog, ImportTradesDialog } from "@/lib/lazy-parts";
 import { useOutcomeWatch } from "@/lib/outcome-watch";
 import type { TradeWithTags } from "@shared/schema";
-import { computeMetrics, fmtMoney, fmtR } from "@shared/metrics";
+import { fmtMoney, fmtR } from "@shared/metrics";
 import { dayLabel, groupByDay } from "@shared/verdict";
 import { openRisk } from "@shared/exposure";
 import { splitOpen } from "@shared/managed";
@@ -35,7 +35,7 @@ import { nextUnreviewed, stepSelection } from "@shared/journal-select";
 const TradeChart = lazy(() => import("@/components/trade-chart").then((m) => ({ default: m.TradeChart })));
 
 /**
- * The journal under the V3 layout: the list above, the selected trade below.
+ * V5 expands the selected trade inside the list. V3 and V4 keep their pane below the list.
  *
  * The same record as the V2 journal, drawn from the same rows and hooks. What
  * differs is where a trade opens: not as a panel pushed into the list, but
@@ -49,17 +49,6 @@ const TradeChart = lazy(() => import("@/components/trade-chart").then((m) => ({ 
  */
 const DAY_PREVIEW = 5;
 type Show = "all" | "open" | "unreviewed";
-
-/** What a closed trade came to, in the drawer's heading: the drawer lies over its row. */
-function DrawerResult({ t }: { t: TradeWithTags }) {
-  const m = computeMetrics(t);
-  const tone = (n: number) => n > 0 ? "text-gain" : n < 0 ? "text-loss" : "";
-  return <>
-    {m.actualPnL != null && <b className={tone(m.actualPnL)}>{fmtMoney(m.actualPnL)}</b>}
-    {m.actualR != null && <b className={tone(m.actualR)}>{fmtR(m.actualR)}</b>}
-    <span className="text-xs text-muted-foreground">{t.exitTime ? new Date(t.exitTime).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : ""}</span>
-  </>;
-}
 
 export default function JournalV3() {
   const { data: trades, isLoading, isError, error, refetch } = useTrades();
@@ -111,8 +100,12 @@ export default function JournalV3() {
   // A pair's legs are one line, opened on its lead leg.
   const openLines = useMemo(() => journalLines(shownOpen, marks), [shownOpen, marks]);
   const dayLines = useMemo(() => new Map(shownDays.map((g) => [g.key, journalLines(g.trades, marks)])), [shownDays, marks]);
-  // V5 opens the drawer on selection. A filtered-out choice must never open a different trade.
-  const order = useMemo(() => [...openLines.map((x) => x.id), ...shownDays.flatMap((g) => (dayLines.get(g.key) ?? []).map((x) => x.id))], [openLines, shownDays, dayLines]);
+  // V5 expands the selected row. A filtered-out choice must never open a different trade.
+  const order = useMemo(() => [
+    ...openLines.map(x => x.id),
+    ...(focus && show !== "unreviewed" ? pending.map(t => t.id) : []),
+    ...shownDays.flatMap(g => (dayLines.get(g.key) ?? []).map(x => x.id)),
+  ], [openLines, shownDays, dayLines, focus, show, pending]);
   const [picked, setPicked] = useState<number | null>(null);
   const previous = useRef(path);
   const [entryKey, setEntryKey] = useState(0);
@@ -134,10 +127,11 @@ export default function JournalV3() {
     }
   }, [path, focus]);
   const selected = picked != null && order.includes(picked) ? picked : focus ? null : (order[0] ?? null);
+  const toggle = (id: number) => setPicked(focus && id === selected ? null : id);
   const selectedTrade = selected == null ? null : (scoped.find((t) => t.id === selected) ?? null);
   const unreviewedIds = useMemo(() => new Set(unreviewed.map((t) => t.id)), [unreviewed]);
   const next = nextUnreviewed(order, selected, unreviewedIds);
-  // Gone over from the drawer, a trade leaves the list of those to review: the one after it takes its place.
+  // Reviewing a trade removes it from this list and selects the next row.
   const listed = useRef(order);
   useLayoutEffect(() => {
     const was = listed.current;
@@ -146,25 +140,34 @@ export default function JournalV3() {
     const at = was.indexOf(picked);
     const left = scoped.find((t) => t.id === picked);
     if (at < 0 || !left || !isReviewed(left)) return;
-    setPicked(was.slice(at + 1).find((id) => order.includes(id)) ?? order[0] ?? null);
+    const to = was.slice(at + 1).find((id) => order.includes(id)) ?? order[0];
+    // The button just pressed went with its row, and the focus with it: go to the next trade, so nobody grades it
+    // without seeing which it is. Someone already typing elsewhere stays there.
+    if (to != null && document.activeElement === document.body) moveTo(to);
+    else setPicked(to ?? null);
   }, [order, focus, show, picked, scoped]);
+  // Keep the keyboard on the new row after J/K or Next to review, away from trade actions.
+  const moveTo = (id: number) => {
+    setPicked(id);
+    const row = document.querySelector(`[data-row="${id}"]`);
+    if (focus) row?.querySelector<HTMLElement>("[aria-expanded]")?.focus({ preventScroll: true });
+    else row?.scrollIntoView({ block: "nearest" });
+  };
   const goNext = () => {
     if (next == null) return;
-    setPicked(next);
-    if (!focus) document.querySelector(`[data-row="${next}"]`)?.scrollIntoView({ block: "nearest" });
+    moveTo(next);
   };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
-      if (e.ctrlKey || e.metaKey || e.altKey || !order.length) return;
-      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable || el.closest?.('[role="dialog"]:not([data-testid="trade-drawer"]),[role="menu"],[cmdk-root]'))) return;
+      if ((focus && e.defaultPrevented) || e.ctrlKey || e.metaKey || e.altKey || !order.length) return;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable || el.closest?.('[role="dialog"],[role="menu"],[cmdk-root]'))) return;
       const k = e.key.toLowerCase();
       if (k === "j" || k === "k") {
         const to = stepSelection(order, selected, k === "j" ? 1 : -1);
         if (to == null) return;
-        setPicked(to);
-        if (!focus) document.querySelector(`[data-row="${to}"]`)?.scrollIntoView({ block: "nearest" });
+        moveTo(to);
       } else if (e.key === "]") {
         goNext();
       } else if (e.key === "Enter" && selected != null && el?.tagName !== "BUTTON" && el?.tagName !== "A") {
@@ -203,7 +206,8 @@ export default function JournalV3() {
   );
   const journalActions = selectedTrade && (
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            {!focus && <h2 className="text-base font-bold">
+            {/* The row of a pair stands for both legs; the chart and these actions are one leg's. */}
+            {(!focus || selectedTrade.pairId) && <h2 className="text-base font-bold">
               {selectedTrade.symbol} <span className="font-normal text-muted-foreground">{selectedTrade.direction}</span>{" "}
               <span className="text-[11px] font-normal text-muted-foreground">
                 {selectedTrade.status === "closed" ? (isReviewed(selectedTrade) ? "reviewed" : "not reviewed yet") : "open"}
@@ -226,6 +230,40 @@ export default function JournalV3() {
             </span>
           </div>
   );
+  const detail = selectedTrade && (
+    <Card className={focus ? "space-y-3 border-0 bg-transparent shadow-none" : "space-y-3 border-card-border bg-card p-3 sm:p-4"} data-testid="journal-pane">
+      {!focus && journalActions}
+      {!focus && selectedTrade.pairId && <PairSection trade={selectedTrade} />}
+      {selectedTrade.status === "closed" ? (
+        /* The review itself: the same row the day's review page uses, chart up, so nothing is written twice or differently. */
+        <ReviewRow embedded={focus} key={selectedTrade.id} trade={selectedTrade} chartOpen />
+      ) : (
+        <Suspense fallback={<p className="py-10 text-center text-xs text-muted-foreground">Loading the chart…</p>}>
+          <TradeChart key={selectedTrade.id} trade={selectedTrade} />
+        </Suspense>
+      )}
+      {focus && journalActions}
+      {focus && selectedTrade.pairId && <PairSection trade={selectedTrade} />}
+      {closed.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5">
+          <span className="text-xs text-muted-foreground" data-testid="pane-progress">
+            {unreviewed.length === 0 ? "All trades reviewed." : `${closed.length - unreviewed.length} of ${closed.length} reviewed`}
+          </span>
+          {next != null && (
+            <Button size="sm" variant="outline" className="h-8" onClick={goNext} data-testid="pane-next">
+              Next to review <span className="ml-2 font-mono text-[11px] text-muted-foreground">]</span>
+            </Button>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+  const inlineDetail = (id: number) => focus && selectedTrade?.id === id && (
+    <TradeExpansion symbol={selectedTrade.symbol} onClose={() => setPicked(null)}>
+      {detail}
+    </TradeExpansion>
+  );
+
   return (
     <div className="space-y-4" data-testid="page-journal-v3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -295,7 +333,8 @@ export default function JournalV3() {
                   if (x.kind === "pair")
                     return (
                       <div key={`pair-${x.id}`} data-row={x.id}>
-                        <PairRow line={x} expanded={x.id === selectedTrade?.id} onSelect={() => setPicked(x.id)} />
+                        <PairRow line={x} expanded={x.id === selectedTrade?.id} onSelect={() => toggle(x.id)} />
+                        {inlineDetail(x.id)}
                       </div>
                     );
                   const t = x.t;
@@ -307,12 +346,13 @@ export default function JournalV3() {
                       mark={marks?.[t.id] ?? null}
                       managed={managed.find((m) => m.t.id === t.id)?.why ?? null}
                       expanded={t.id === selectedTrade?.id}
-                      onSelect={() => setPicked(t.id)}
+                      onSelect={() => toggle(t.id)}
                       onEdit={() => editTrade(t)}
                       onResolve={() => setResolving(t)}
                       onAdd={() => setFilling({ trade: t, kind: "add" })}
                       onTake={() => setFilling({ trade: t, kind: "partial" })}
                     />
+                    {inlineDetail(t.id)}
                   </div>
                   );
                 })}
@@ -322,9 +362,13 @@ export default function JournalV3() {
             {show !== "unreviewed" && pending.length > 0 && (
               <div className="space-y-1.5">
                 <p className="px-0.5 text-xs font-medium text-muted-foreground">Waiting to be filled · {pending.length}</p>
-                <div className="grid gap-2 [&>*]:min-w-0 md:grid-cols-2">
+                <div className={focus ? "space-y-1.5" : "grid gap-2 [&>*]:min-w-0 md:grid-cols-2"}>
                   {pending.map((t) => (
-                    <PendingTradeRow key={t.id} mark={marksFailed || marks?.[t.id]?.stale ? undefined : marks?.[t.id]?.price} t={t} onEdit={() => editTrade(t)} onResolve={() => setResolving(t)} />
+                    <div key={t.id} data-row={t.id}>
+                      <PendingTradeRow expanded={focus ? selected === t.id : undefined} onSelect={focus ? () => toggle(t.id) : undefined}
+                        mark={marksFailed || marks?.[t.id]?.stale ? undefined : marks?.[t.id]?.price} t={t} onEdit={() => editTrade(t)} onResolve={() => setResolving(t)} />
+                      {inlineDetail(t.id)}
+                    </div>
                   ))}
                 </div>
               </div>
@@ -351,11 +395,13 @@ export default function JournalV3() {
                   {(dayLines.get(g.key) ?? []).map((x) =>
                     x.kind === "pair" ? (
                       <div key={`pair-${x.id}`} data-row={x.id}>
-                        <PairRow line={x} expanded={x.id === selectedTrade?.id} onSelect={() => setPicked(x.id)} />
+                        <PairRow line={x} expanded={x.id === selectedTrade?.id} onSelect={() => toggle(x.id)} />
+                        {inlineDetail(x.id)}
                       </div>
                     ) : (
                       <div key={x.id} data-row={x.id}>
-                        <ClosedTradeRowV2 t={x.t} share={x.share} expanded={x.id === selectedTrade?.id} onSelect={() => setPicked(x.id)} onEdit={() => editTrade(x.t)} />
+                        <ClosedTradeRowV2 t={x.t} share={x.share} expanded={x.id === selectedTrade?.id} onSelect={() => toggle(x.id)} onEdit={() => editTrade(x.t)} />
+                        {inlineDetail(x.id)}
                       </div>
                     ),
                   )}
@@ -371,37 +417,7 @@ export default function JournalV3() {
         )}
       </div>
 
-      {/* ---------------------------- the selected trade ---------------------------- */}
-      {selectedTrade && (
-        <TradeDrawer symbol={selectedTrade.symbol} side={selectedTrade.direction} source="Journal" facts={selectedTrade.status === "closed" && <DrawerResult t={selectedTrade} />} onClose={() => setPicked(null)}>
-        <Card className={focus ? "space-y-3 border-0 bg-transparent shadow-none" : "space-y-3 border-card-border bg-card p-3 sm:p-4"} data-testid="journal-pane">
-          {!focus && journalActions}
-          {!focus && selectedTrade.pairId && <PairSection trade={selectedTrade} />}
-          {selectedTrade.status === "closed" ? (
-            /* The review itself: the same row the day's review page uses, chart up, so nothing is written twice or differently. */
-            <ReviewRow embedded={focus} key={selectedTrade.id} trade={selectedTrade} chartOpen />
-          ) : (
-            <Suspense fallback={<p className="py-10 text-center text-xs text-muted-foreground">Loading the chart…</p>}>
-              <TradeChart key={selectedTrade.id} trade={selectedTrade} />
-            </Suspense>
-          )}
-          {focus && journalActions}
-          {focus && selectedTrade.pairId && <PairSection trade={selectedTrade} />}
-          {closed.length > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5">
-              <span className="text-xs text-muted-foreground" data-testid="pane-progress">
-                {unreviewed.length === 0 ? "All trades reviewed." : `${closed.length - unreviewed.length} of ${closed.length} reviewed`}
-              </span>
-              {next != null && (
-                <Button size="sm" variant="outline" className="h-8" onClick={goNext} data-testid="pane-next">
-                  Next to review <span className="ml-2 font-mono text-[11px] text-muted-foreground">]</span>
-                </Button>
-              )}
-            </div>
-          )}
-        </Card>
-        </TradeDrawer>
-      )}
+      {!focus && detail}
 
       </div>
 
