@@ -39,8 +39,9 @@ describe("propr live: what a trade needs", () => {
     expect(again({ posted: NOW - 8 * 86_400_000 })).toEqual([]);
     expect(again({}, call({ status: "open", expiresAt: iso(NOW) } as never))).toEqual([]);
     // Older than a week, and good for longer: from when the coach got in.
-    const longer = { expiresAt: iso(NOW + 86_400_000), openedAt: iso(NOW - 86_400_000) };
-    expect(again({ posted: NOW - 8 * 86_400_000 }, call({ status: "open", ...longer }))).toEqual([0, 1]);
+    const longer = call({ status: "open", expiresAt: iso(NOW + 86_400_000) });
+    expect(again({ posted: NOW - 8 * 86_400_000 }, longer)).toEqual([]);
+    expect(partsAgain(t({ posted: NOW - 8 * 86_400_000 }), longer, filled, both, pos(), 2, NOW + 60_000, NOW)).toEqual([0, 1]);
     expect(again({}, call({ status: "open", events: [{ at: iso(NOW), kind: "close", price: 105 }] } as never))).toEqual([]);
     for (const x of [{ how: "x" }, { quit: true }, { noMore: true }, { again: 5 }, { state: "resting" }, { cuts: [{ at: "x", pct: 50 }] }, { mine: { stop: 97 } }, { sends: [{ orders: [], sent: 1 }] }] as Partial<LiveTrade>[]) expect(again(x)).toEqual([]);
     for (const c of [null, call({ status: "win" }), call({ status: "open", side: "short", stop: 105, target: 85 }), call({ status: "open", events: [{ at: iso(NOW), kind: "tp", pct: 50, price: 105 }] } as never), call({ status: "open", events: [{ at: iso(NOW), kind: "stop", price: 97 }] } as never)]) expect(again({}, c)).toEqual([]);
@@ -981,6 +982,35 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
         expect(out()).toHaveLength(0);
       }
   });
+  it("goes in with a coach who gets in on a plan older than a week", async () => {
+    await begin();
+    const plan = { postedAt: iso(now() - 9 * 86_400_000), openedAt: iso(now() - 9 * 86_400_000), expiresAt: iso(now() + 9 * 86_400_000) };
+    bars.ABC = [{ t: now() - 86_400_000, c: 104 }];
+    await put(fresh(plan));
+    await tick();
+    const first = fake.entries.find((o) => o.base === "ABC")!;
+    expect(first.status).toBe("open");
+    await put(fresh({ ...plan, status: "open" }));
+    for (const s of [0, 70, 90, 110]) await m.proprLiveTick(now() + 2000 + s * 1000);
+    expect(first.status).toBe("cancelled");
+    expect((await doc()).trades[0]).toMatchObject({ id: "t1", ticket: { market: true } });
+  });
+  it("judges a plan older than a week anew from when its entry or stop was changed", async () => {
+    await begin();
+    const old = { postedAt: iso(now() - 20 * 86_400_000), expiresAt: iso(now() + 30 * 86_400_000) };
+    bars.ABC = [{ t: now() - 12 * 86_400_000, c: 104 }, { t: now() - 10 * 86_400_000, c: 99 }, { t: now() - 8 * 86_400_000, c: 94 }, { t: now() - 60_000, c: 104 }];
+    mids.ABC = "140";
+    await put(fresh({ ...old, target: 170, stop: 92 }));
+    await tick();
+    mids.ABC = "101";
+    await put(fresh({ ...old, target: 170 }));
+    await tick();
+    expect((await doc()).planAs?.t1).toMatchObject({ as: "long 100 95" });
+    // Nothing but the candles after the change counts.
+    bars.ABC.push({ t: now() + 60_000, c: 104 });
+    await m.proprLiveTick(now() + 120_000);
+    expect(fake.entries.filter((o) => o.base === "ABC" && o.status === "open")).toHaveLength(1);
+  });
   it("does not send a plan older than a week whose move is over, whatever the paper pilot saw", async () => {
     await begin();
     const old = { postedAt: iso(now() - 20 * 86_400_000), expiresAt: iso(now() + 30 * 86_400_000) };
@@ -990,12 +1020,20 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await put(fresh(old));
     await put(fresh({ ...old, id: "t2", instrument: "ETH" }));
     await put(fresh({ ...old, id: "t3", instrument: "SOL", trigger: "daily close above 120", triggerPrice: 120, triggerDir: "above" } as never));
+    // Its condition was met before the move that ended it.
+    bars.XRP = [at(15, 104), at(10, 99), at(8, 90), at(1, 103)];
+    await put(fresh({ ...old, id: "t4", instrument: "XRP", triggerPrice: 100.5, triggerDir: "above" } as never));
+    // Given before the candles go back to.
+    bars.BTC = [at(40, 104), at(1, 103)];
+    await put(fresh({ ...old, id: "t5", instrument: "BTC", postedAt: iso(now() - 55 * 86_400_000) }));
     await store.set("meta", "pilot", JSON.stringify({ positions: [{ id: "t3", state: "done", filledAt: 1, via: "trigger" }] }), iso(Date.now()));
     for (let i = 0; i < 3; i++) await tick();
-    expect(fake.entries.filter((o) => ["ABC", "ETH", "SOL"].includes(o.base) && o.status === "open")).toEqual([]);
+    expect(fake.entries.filter((o) => ["ABC", "ETH", "SOL", "XRP", "BTC"].includes(o.base) && o.status === "open")).toEqual([]);
     const d = await doc();
     expect(d.decisions.find((x) => x.id === "t1")).toMatchObject({ ticket: null, why: "price has been to the stop" });
     expect(d.decisions.find((x) => x.id === "t2")).toMatchObject({ ticket: null, why: "price has been to the target" });
+    expect(d.decisions.find((x) => x.id === "t4")).toMatchObject({ ticket: null, why: "price has been to the stop" });
+    expect(d.decisions.find((x) => x.id === "t5")).toMatchObject({ ticket: null, why: "seen too late" });
     expect(d.triggered?.t3).toBeUndefined();
   });
   it("does not take the word of that test for another account", async () => {

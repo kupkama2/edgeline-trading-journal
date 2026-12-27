@@ -231,6 +231,8 @@ export interface ProprLive {
   metAs?: Record<string, string>;
   /** Each waiting call's condition as last seen. */
   condAs?: Record<string, string>;
+  /** Each waiting call's side, entry and stop as last seen, and since when they are these (ms; 0: as it was given). */
+  planAs?: Record<string, { as: string; at: number }>;
   /** The day (UTC, as Propr counts them) whose end is told next. */
   reported?: string;
   /** Dollars, as last read. */
@@ -647,10 +649,10 @@ export const partRisk = (t: LiveTrade, i: number): number => t.ticket.rungs![i].
  * trade is on and stands as it did, and price has not passed them (sent then, they would fill at once). Whether there
  * is room is the caller's to say. A part is one of them only when Propr lists its order as gone with nothing filled.
  */
-export function partsAgain(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | null, orders: PxOrder[], pos: PxPosition | null, szDecimals: number, nowMs: number): number[] {
+export function partsAgain(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | null, orders: PxOrder[], pos: PxPosition | null, szDecimals: number, nowMs: number, inAt?: number): number[] {
   const { rungs, side } = t.ticket;
   if (!t.room?.length || !t.rungs || !rungs || t.state !== "open" || !pos || t.how || t.quit || t.noMore || t.sends.length || (t.again ?? 0) >= ROOM_TRIES) return [];
-  if (!c || (c.status !== "open" && c.status !== "planned") || pilotPlan(c)?.side !== side || tooOld(c, t.posted, nowMs) || expired(c, nowMs)) return [];
+  if (!c || (c.status !== "open" && c.status !== "planned") || pilotPlan(c)?.side !== side || tooOld(c, t.posted, nowMs, inAt) || expired(c, nowMs)) return [];
   if (tradeEvents(c).some((e) => e.kind === "close") || worked(t, c, wantedStop(t, c, Math.floor(nowMs / 1000), szDecimals), szDecimals)) return [];
   // Less on than was filled: a fill the position does not show yet, whose risk is counted nowhere, or some taken off on Propr itself.
   const filled = num(entry?.cumulativeQuantity) + t.rungs.reduce((x, r) => x + num(orders.find((o) => o.intentId === r.id)?.cumulativeQuantity), 0);
@@ -668,7 +670,7 @@ export function partsAgain(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | 
  * take nothing new (switched off, or a loss limit). `leaving` are orders cancelled a moment ago, which the list may
  * still show. Steps are carried out in order; the next pass reads again.
  */
-export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | null, orders: PxOrder[], pos: PxPosition | null, szDecimals: number, nowMs: number, off: string | null, leaving: Set<string> = new Set()): LiveStep[] {
+export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | null, orders: PxOrder[], pos: PxPosition | null, szDecimals: number, nowMs: number, off: string | null, leaving: Set<string> = new Set(), inAt?: number): LiveStep[] {
   const out: LiveStep[] = [];
   const mine = orders.filter((o) => o.base === t.ticket.coin && isLive(o));
   // Any part of it: one beyond the first may fill while the first is being taken back.
@@ -689,7 +691,7 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
     else if (over || !c) drop = "the coach is out";
     // Once some of a zone is on, the price written for his entry may be his fill: only the side says it is another trade.
     else if (!plan || plan.side !== t.ticket.side || (entry && isLive(entry) && (plan.entry !== t.plan.entry || (filled === 0 && plan.stop !== t.plan.stop && c?.status === "planned")))) drop = "the coach changed it";
-    else if (tooOld(c, t.posted, nowMs) || expired(c, nowMs)) drop = TIMED_OUT;
+    else if (tooOld(c, t.posted, nowMs, inAt) || expired(c, nowMs)) drop = TIMED_OUT;
     // A zone still waiting whole while the coach, in, takes some off or moves his stop: no longer the trade he entered.
     else if (t.ticket.rungs && filled === 0 && c?.status === "open" && touched(c, nowMs)) drop = "he has changed it since";
   }

@@ -15,7 +15,7 @@ const empty = (): ProprBook => ({ openRisk: 0, margin: 0, day: 0, sides: new Map
 const judge = (t = trade(), m: ProprMarket | null = market, book = empty()) => proprJudge(t, m, 5000, book, NOW);
 
 describe("propr: a plan that waited longer than a week", () => {
-  const b = (l: number, h: number) => ({ l, h });
+  const b = (l: number, h: number, c = h) => ({ l, h, c });
   const long = { side: "long", entry: 100, stop: 95, target: 115 };
   const short = { side: "short", entry: 100, stop: 105, target: 85 };
   it("is over once price was at its entry and then at its stop or target", () => {
@@ -31,6 +31,18 @@ describe("propr: a plan that waited longer than a week", () => {
     expect(endedSince([b(99, 116)], long)).toBeNull();
     expect(endedSince([b(99, 101), b(105, 130)], { ...long, target: null })).toBeNull();
     expect(endedSince([], long)).toBeNull();
+    // A breakout that dipped before it was through its entry has not begun.
+    expect(endedSince([b(96, 98), b(94, 97), b(96, 99)], long)).toBeNull();
+  });
+  it("counts from the first candle that can have met its condition", () => {
+    const was = [b(99, 101), b(94, 99), b(96, 104)];
+    expect(endedSince(was, long)).toBe("stop");
+    expect(endedSince(was, long, { price: 104, dir: "above" })).toBeNull();
+    expect(endedSince([...was, b(98, 100), b(94, 98)], long, { price: 104, dir: "above" })).toBe("stop");
+    expect(endedSince([b(99, 106, 99), b(94, 99)], long, { price: 105, dir: "above" })).toBe("stop");
+    expect(endedSince([b(99, 106, 99), b(94, 99), b(100, 106)], long, { price: 105, dir: "above", close: {} as never })).toBeNull();
+    // Not on the candles at all: all of them count.
+    expect(endedSince(was, long, { price: 200, dir: "above" })).toBe("stop");
   });
   it("is too old at its own time, or a week after it was given or the coach got in", () => {
     const [week, day] = [7 * 86_400_000, 86_400_000];
@@ -40,8 +52,8 @@ describe("propr: a plan that waited longer than a week", () => {
     expect(tooOld(c({ expiresAt: undefined }), NOW - week - 1, NOW)).toBe(true);
     expect(tooOld(null, NOW - week - 1, NOW)).toBe(true);
     expect(tooOld(c({ status: "open" }), NOW - week - 1, NOW)).toBe(true);
-    expect(tooOld(c({ status: "open", openedAt: new Date(NOW - day).toISOString() }), NOW - 2 * week, NOW)).toBe(false);
-    expect(tooOld(c({ status: "open", openedAt: new Date(NOW - day).toISOString(), expiresAt: undefined }), NOW - 2 * week, NOW)).toBe(true);
+    expect(tooOld(c({ status: "open" }), NOW - 2 * week, NOW, NOW - day)).toBe(false);
+    expect(tooOld(c({ status: "open", expiresAt: undefined }), NOW - 2 * week, NOW, NOW - day)).toBe(true);
   });
 });
 describe("propr: which calls it takes", () => {

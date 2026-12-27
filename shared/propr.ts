@@ -166,20 +166,22 @@ export function saidSec(t: CoachTrade): number | null {
 export const expired = (t: CoachTrade, nowMs: number): boolean => typeof t.expiresAt === "string" && Date.parse(t.expiresAt) < nowMs;
 /**
  * Too old to get in on: a waiting call past the time it is good for, as on the paper pilot; any other a week after it
- * was given (`postedMs`), or after the coach got in where he let it wait longer.
+ * was given (`postedMs`), or after the coach got in (`inAt`) where he let it wait longer.
  */
-export function tooOld(t: CoachTrade | null, postedMs: number, nowMs: number): boolean {
+export function tooOld(t: CoachTrade | null, postedMs: number, nowMs: number, inAt = 0): boolean {
   const timed = !!t && Number.isFinite(Date.parse(String(t.expiresAt ?? "")));
   if (timed && t.status === "planned") return expired(t, nowMs);
-  const from = timed ? Math.max(postedMs, Date.parse(String(t.openedAt ?? "")) || 0) : postedMs;
-  return nowMs - from > PROPR_LIMITS.staleWaitMs;
+  return nowMs - (timed ? Math.max(postedMs, inAt) : postedMs) > PROPR_LIMITS.staleWaitMs;
 }
 /**
  * What ended a waiting plan before it was sent, on the candles since it was given: price at its entry, and then at its
- * stop or target. A candle that shows entry and stop is the stop; its target counts from the candle after.
+ * stop or target. A candle that shows entry and stop is the stop; its target counts from the candle after. With a
+ * condition (`g`), from the first candle that can have met it: not later than it was met.
  */
-export function endedSince(bars: { h: number; l: number }[], plan: { side: string; entry: number; stop: number; target?: number | null }): "stop" | "target" | null {
+export function endedSince(all: { h: number; l: number; c: number }[], plan: { side: string; entry: number; stop: number; target?: number | null }, g: ReturnType<typeof triggerOf> = null): "stop" | "target" | null {
   const long = plan.side === "long";
+  const met = g ? all.findIndex((b) => (g.dir === "above" ? (g.close ? b.c : b.h) >= g.price : (g.close ? b.c : b.l) <= g.price)) : 0;
+  const bars = all.slice(Math.max(0, met));
   let inIt = false;
   let was: { h: number; l: number } | null = null;
   for (const b of bars) {
@@ -187,7 +189,7 @@ export function endedSince(bars: { h: number; l: number }[], plan: { side: strin
     // From whichever side, and between two candles as well.
     inIt ||= Math.min(b.l, was?.l ?? b.l) <= plan.entry && Math.max(b.h, was?.h ?? b.h) >= plan.entry;
     was = b;
-    if (long ? b.l <= plan.stop : b.h >= plan.stop) return "stop";
+    if (inIt && (long ? b.l <= plan.stop : b.h >= plan.stop)) return "stop";
   }
   return null;
 }
@@ -483,7 +485,7 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   if (posted == null) return no("no time on the call");
   const waiting = t.status === "planned";
   const age = nowMs - posted * 1000;
-  if (tooOld(t, posted * 1000, nowMs)) return no("seen too late");
+  if (tooOld(t, posted * 1000, nowMs, inAt)) return no("seen too late");
   if (!waiting && age > PROPR_LIMITS.staleOpenMs && touched(t, nowMs)) return no("he has changed it since");
 
   if (!waiting && nowMs - Math.max(posted * 1000, inAt ?? 0) > SCALP_MS && lowTf(t, plan.entry, plan.stop)) return no("seen too late");

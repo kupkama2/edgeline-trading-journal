@@ -378,7 +378,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
   // An order still on its way is waited for before another is thought of.
   if (t.sends.every(unwanted)) {
     const looking = t.sends.length > 0;
-    for (const s of liveSteps(t, c, entry, orders, pos, szDecimals, now, off, propr.leaving())) {
+    for (const s of liveSteps(t, c, entry, orders, pos, szDecimals, now, off, propr.leaving(), doc.inAt?.[t.id])) {
       const id = () => idOf(account, t.at, t.id, `more${++t.n}`);
       // One of them may still show, and is taken back then: the trade is not let go of before.
       if (s.do === "ended" && looking) break;
@@ -932,6 +932,10 @@ async function pass(now: number): Promise<void> {
     if (c.status !== "planned") continue;
     // His own rule with when he set it: said again, even the same, it is met anew.
     const as = (JSON.stringify(triggerOf(c)) ?? "null") + (c.condBy === "you" ? ` ${ownOf(c).cond?.at ?? ""}` : c.condBad ? " unread" : "");
+    const plan = pilotPlan(c);
+    const nowAs = plan ? `${plan.side} ${plan.entry} ${plan.stop}` : "";
+    const wasAs = doc.planAs?.[c.id];
+    if (wasAs?.as !== nowAs) (doc.planAs ??= {})[c.id] = { as: nowAs, at: wasAs ? now : 0 };
     const was = doc.condAs?.[c.id];
     (doc.condAs ??= {})[c.id] = as;
     if (was != null && was !== as) {
@@ -950,6 +954,7 @@ async function pass(now: number): Promise<void> {
     if (calls.get(id)?.status === "planned") continue;
     if (watched && calls.get(id)?.status === "open") (doc.inAt ??= {})[id] = now;
     delete doc.condAs![id];
+    delete doc.planAs?.[id];
   }
   for (const id of calls.size ? Object.keys(doc.first ?? {}) : []) if (calls.get(id)?.status !== "planned") delete doc.first![id];
   for (const id of calls.size ? Object.keys(doc.inAt ?? {}) : []) if (calls.get(id)?.status !== "open") delete doc.inAt![id];
@@ -1104,7 +1109,7 @@ async function pass(now: number): Promise<void> {
         t.room = t.room.filter((id) => !orders.some((o) => o.intentId === id && isLive(o)));
         const fits: number[] = [];
         let risk = t.rest ?? 0;
-        for (const i of partsAgain(t, his, orders.find((o) => o.intentId === idOf(account, t.at, t.id, "entry")) ?? null, orders, pos, t.sz ?? 0, now)) {
+        for (const i of partsAgain(t, his, orders.find((o) => o.intentId === idOf(account, t.at, t.id, "entry")) ?? null, orders, pos, t.sz ?? 0, now, doc.inAt?.[t.id])) {
           const more = partRisk(t, i);
           if (!dayHolds(doc.size, book, risk + more + 0.01)) break;
           fits.push(i);
@@ -1244,7 +1249,7 @@ async function pass(now: number): Promise<void> {
     const had = new Set(doc.trades.map((t) => t.id));
     const fresh = Array.from(calls.values())
       .map((c) => ({ c, posted: saidSec(c) }))
-      .filter((x): x is { c: CoachTrade; posted: number } => x.posted != null && (x.c.status === "planned" || x.c.status === "open" || x.posted >= doc.from) && x.c.wallet !== true && !seen.has(x.c.id) && !had.has(x.c.id) && !tooOld(x.c, x.posted * 1000, now))
+      .filter((x): x is { c: CoachTrade; posted: number } => x.posted != null && (x.c.status === "planned" || x.c.status === "open" || x.posted >= doc.from) && x.c.wallet !== true && !seen.has(x.c.id) && !had.has(x.c.id) && !tooOld(x.c, x.posted * 1000, now, doc.inAt?.[x.c.id]))
       // The newest first: there is room for a few at once.
       .sort((a, b) => b.posted - a.posted);
     for (const c of levels?.fresh ?? []) fresh.push({ c, posted: postedAtSec(c)! });
@@ -1317,12 +1322,12 @@ async function pass(now: number): Promise<void> {
           else if (after.some(out)) [ticket, why] = [null, "price has been to the stop"];
           else if (plan.target != null && after.some((b) => (long ? b.h >= plan.target! : b.l <= plan.target!))) [ticket, why] = [null, "price has been to the target"];
         }
-        // Waiting for longer than a week: the move may have come and gone before this order is sent. Counted from its
-        // condition or his first step, where it has one; from the day after, where only the day is known.
+        // Waiting for longer than a week: the move may have come and gone before this order is sent. Counted from his
+        // first step, where it has one, and from a change to its entry or stop; from the day after, where only the day is known.
         if (ticket && market && c.status === "planned" && !level && now - posted * 1000 > PROPR_LIMITS.staleWaitMs) {
-          const since = Math.max(postedAtSec(his) == null ? (posted + 86_400) * 1000 : posted * 1000, doc.triggered?.[his.id] ?? 0, step?.at ?? 0);
+          const since = Math.max(postedAtSec(his) == null ? (posted + 86_400) * 1000 : posted * 1000, step?.at ?? 0, doc.planAs?.[his.id]?.at ?? 0, Date.parse(String(ownOf(his).editedAt ?? "")) || 0);
           const bars = await barsSince(market.coin, since, now);
-          const ended = bars && endedSince(bars.filter((b) => b.t > since), pilotPlan(c)!);
+          const ended = bars && endedSince(bars.filter((b) => b.t > since), pilotPlan(c)!, triggerOf(c));
           // The list of candles goes back about 52 days: what came before is not known.
           if (now - since > 50 * 86_400_000) [ticket, why] = [null, "seen too late"];
           else if (!bars) [ticket, why] = [null, "no live price"];
