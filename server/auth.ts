@@ -13,6 +13,7 @@ import { adoptGuest, hadAccount, isGuest } from "./trial-store";
 import { registerSigilPush } from "./sigil";
 import { registerCallSheetPush } from "./call-sheet-api";
 import { registerCallSheetIntake } from "./call-sheet-intake";
+import { registerPostArchive } from "./post-archive";
 
 /**
  * Sign in with Google.
@@ -443,6 +444,8 @@ export function setupAuth(app: Express) {
   registerCallSheetPush(app);
   // Its intake door: posts from the Discord bot, a userscript or a backfill, read into calls in the background.
   registerCallSheetIntake(app);
+  // Beside it, the posts the hourly task has read itself: kept as a record, never read or traded from here.
+  registerPostArchive(app);
 
   app.get("/api/session", async (req: Request, res: Response) => {
     const user = req.session?.userId ? await accounts.byId(req.session.userId) : undefined;
