@@ -140,7 +140,10 @@ export default function JournalV3() {
     const at = was.indexOf(picked);
     const left = scoped.find((t) => t.id === picked);
     if (at < 0 || !left || !isReviewed(left)) return;
-    setPicked(was.slice(at + 1).find((id) => order.includes(id)) ?? order[0] ?? null);
+    const to = was.slice(at + 1).find((id) => order.includes(id)) ?? order[0];
+    // The button just pressed went with its row: go to the next trade, so nobody grades it without seeing which it is.
+    if (to == null) setPicked(null);
+    else moveTo(to);
   }, [order, focus, show, picked, scoped]);
   // Keep the keyboard on the new row after J/K or Next to review, away from trade actions.
   const moveTo = (id: number) => {
