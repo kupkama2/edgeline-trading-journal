@@ -47,7 +47,7 @@ export function PendingTradeRow({
   const { toast } = useToast();
   // The stop is what is owed; a missing target is filled in as 1R.
   const needsRisk = t.initialStop == null;
-  const needsRationale = !t.rationale?.trim();
+  const needsRationale = !focus && !t.rationale?.trim();
 
   async function markFilled() {
     try {
@@ -76,7 +76,7 @@ export function PendingTradeRow({
           )}
           <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-xs font-semibold"><SymbolIcon symbol={t.symbol} size={14} />{t.symbol}</span>
           {focus ? <span className={onSelect ? "flex min-w-0 flex-1 items-center gap-2" : "order-last flex basis-full items-center gap-2"}>
-            <TradeRange mark={mark} order={t.entryPrice} stop={t.initialStop} target={t.initialTarget} short={t.direction === "short"} />
+            <TradeRange mark={mark} order={t.entryPrice} stop={t.initialStop} target={t.targetSource === "default" ? null : t.initialTarget} short={t.direction === "short"} />
             <EntryGap entry={t.entryPrice} mark={mark} />
           </span> : (
           <span className="min-w-0 truncate font-mono text-[12px] text-muted-foreground">
@@ -103,7 +103,7 @@ export function PendingTradeRow({
             </Badge>
           );
         })()}
-        {focus && terminal ? (
+        {focus && onSelect && !expanded ? null : focus && terminal ? (
           <Link className="ml-auto shrink-0 text-xs hover:underline" href={terminal.venue === "binance"
             ? "/terminal/" + [terminal.symbol, terminal.account, terminal.positionSide].map(encodeURIComponent).join("/")
             : "/terminal"}>Open Terminal</Link>
@@ -130,7 +130,7 @@ export function PendingTradeRow({
         </Button>
         </>}
       </div>
-      {!(focus && terminal) && <div className="mt-1.5 flex flex-wrap gap-1.5 pl-5">
+      {!(focus && (terminal || (onSelect && !expanded))) && <div className="mt-1.5 flex flex-wrap gap-1.5 pl-5">
         {needsRisk && (
           <Badge variant="outline" className="text-[11px] font-normal">
             needs stop

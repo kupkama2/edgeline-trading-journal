@@ -280,7 +280,7 @@ export default function Dashboard({ embedded = false }: { embedded?: boolean } =
   // A point on the equity curve is one closed trade, and a calendar cell is
   // one day — both are doors into the log rather than pictures of it.
   const [, navigate] = useLocation();
-  const all = useMemo(() => filterByScope(trades ?? [], scope), [trades, scope]);
+  const all = useMemo(() => filterByScope(compact ? (trades ?? []).filter(t=>!t.paper) : trades ?? [], scope), [trades, scope, compact]);
   // Tilt included: the guard is about the day as it happened.
   // Every chapter: a fresh start mid-session must not reset today's loss
   // stop or tilt lock — the guard is about the day, not the record.
@@ -438,6 +438,7 @@ export default function Dashboard({ embedded = false }: { embedded?: boolean } =
           switch books, so this card ignores the style filter. */}
       {compact ? <Fold id="stats.progress" title="Process streaks and badges" hint="All accounts" defaultOpen={false}><ProgressionCard /></Fold> : <ProgressionCard />}
 
+      {compact && <p className="text-xs text-muted-foreground">Discipline counts individual legs. Daily limits cover all chapters.</p>}
       <DailyGuardCard trades={dayTrades} tags={tags} styleId={activeStyleId} />
 
       {/* Scoped to the selected book: "am I late on my scalps" and "am I late

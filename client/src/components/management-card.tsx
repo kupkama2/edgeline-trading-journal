@@ -9,7 +9,7 @@
  * read on the decisions under it once the trade is over.
  */
 import { fmtR as sharedR } from "@shared/metrics";
-import { parseReplay } from "@shared/placement";
+import { pairedResult } from "@/lib/trade-evidence";
 import { practicePlan } from "@/lib/practice";
 import { useMemo } from "react";
 import { Card } from "@/components/ui/card";
@@ -36,13 +36,9 @@ export function ManagementCard({ trade }: { trade: TradeWithTags }) {
   if (!ref) {
     // The existing journal verdict wins. A fallback simulation is only meaningful for a real, resolved plan.
     if (!focus || trade.status !== "closed" || trade.paper || trade.pairId || trade.scalp || trade.contract?.trim()) return null;
-    const saved = parseReplay(trade.replay);
-    const setup = practicePlan(trade);
-    if (!saved || saved.how === "open" || !setup || Math.abs(setup.target-setup.entry)/setup.risk >= 30) return null;
-    const metrics = computeMetrics(trade);
-    if (metrics.actualR == null || metrics.managementDeltaR != null) return null;
-    // The replay pays no costs, so what was made is taken before them too.
-    const made = metrics.riskDollars > 0 && metrics.grossPnL != null ? metrics.grossPnL/metrics.riskDollars : metrics.actualR;
+    const paired = pairedResult(trade);
+    if (!paired || computeMetrics(trade).managementDeltaR != null) return null;
+    const {actual:made, f:saved}=paired;
     const delta = made-saved.held;
     return <section className="flex flex-wrap items-baseline gap-2 rounded-lg border border-border bg-card px-4 py-3 text-xs" aria-label="Execution review">
       <strong>Execution review</strong>
@@ -51,13 +47,16 @@ export function ManagementCard({ trade }: { trade: TradeWithTags }) {
     </section>;
   }
 
-  const idea = ideaOf(trade, ref);
-  const plan = planVerdictOf(trade, ref);
+  const recorded = trade.targetSource === "default" ? { ...trade, initialTarget:null } : trade;
+  const idea = ideaOf(recorded, ref);
+  const plan = planVerdictOf(recorded, ref);
   const m = computeMetrics(trade);
-  const rows = managementTimeline(trade, ref);
+  const rows = managementTimeline(recorded, ref);
   const closed = trade.status === "closed";
-  // Net of costs where the metrics have it; gross from the idea otherwise.
-  const planR = m.potentialR ?? plan.planR;
+  // Apply the same recorded costs to both sides of the comparison.
+  const fallbackR = plan.planR != null && m.riskDollars > 0
+    ? plan.planR - (m.fees - m.funding) / m.riskDollars : null;
+  const planR = m.potentialR ?? fallbackR;
   const actualR = closed ? m.actualR : null;
   const delta = actualR != null && planR != null ? actualR - planR : null;
   /*
@@ -103,12 +102,12 @@ export function ManagementCard({ trade }: { trade: TradeWithTags }) {
       {/* The three numbers. */}
       <div className="grid grid-cols-3 gap-2 text-center">
         <Stat label="Original plan" value={fmtR(planR, plan.verdict ? "—" : "?")} money={planDollars} tone={planR == null ? "" : planR >= 0 ? "text-gain" : "text-loss"} testId="stat-plan-r" />
-        <Stat label={closed ? "Actual" : "Open now"} value={closed ? fmtR(actualR) : "running"} money={actualDollars} tone={actualR == null ? "" : actualR >= 0 ? "text-gain" : "text-loss"} testId="stat-actual-r" />
+        <Stat label={closed ? "Actual net" : "Open now"} value={closed ? fmtR(actualR) : "running"} money={actualDollars} tone={actualR == null ? "" : actualR >= 0 ? "text-gain" : "text-loss"} testId="stat-actual-r" />
         <Stat label="Difference" value={fmtR(delta)} money={deltaDollars} tone={delta == null ? "" : Math.abs(delta) < 0.1 ? "text-muted-foreground" : delta > 0 ? "text-gain" : "text-loss"} testId="stat-delta-r" />
       </div>
       <p className="mt-2 text-[12px] leading-snug text-muted-foreground" data-testid="text-plan-line">
         {planLine}
-        {exitR != null && closed && ` You left at ${fmtR(exitR)} on the original risk.`}
+        {exitR != null && closed && ` Last exit price move ${fmtR(exitR)} on the original risk.`}
       </p>
 
       {/* The timeline. */}

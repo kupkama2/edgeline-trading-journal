@@ -65,7 +65,7 @@ function Message({ post: p }: { post: SourcePost }) {
   return (
     <section className="space-y-2 border-b border-border pb-4">
       <div className="flex flex-wrap items-baseline gap-2 text-xs">
-        <b>{discord ? "Discord" : "YouTube"} · {p.author}</b>
+        <b>{p.origin} · {discord ? "Discord" : "YouTube"} · {p.author}</b>
         <span className="text-muted-foreground">{p.channelName} · {when(p.postedAt)}</span>
         {link && <a className="ml-auto inline-flex items-center gap-1 hover:underline" href={link} target="_blank" rel="noreferrer">Open Discord <ExternalLink size={12}/></a>}
       </div>
@@ -104,14 +104,19 @@ function Message({ post: p }: { post: SourcePost }) {
   );
 }
 
-export function AuditButton({ id, instrument, call = false }: { id: string; instrument: string; call?: boolean }) {
-  const [open, setOpen] = useState(false);
+export function useCallAudit(id:string, instrument:string, open:boolean, call=false) {
   const { isPublic } = usePublicMode();
   const url = "/api/call-sheet/audit?" + new URLSearchParams({ kind: call ? "call" : "trade", id, instrument });
-  const result = useQuery<CallAudit>({
+  return useQuery<CallAudit>({
     queryKey: [url], enabled: open && !isPublic, retry: false, gcTime: 0, staleTime: 0,
     queryFn: async () => (await apiRequest("GET", url)).json(),
   });
+}
+
+export function AuditButton({ id, instrument, call = false }: { id: string; instrument: string; call?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const { isPublic } = usePublicMode();
+  const result = useCallAudit(id, instrument, open, call);
   if (isPublic) return null;
   const data = result.data;
   return (
@@ -126,7 +131,7 @@ export function AuditButton({ id, instrument, call = false }: { id: string; inst
         </DialogHeader>
         {result.isError ? <button onClick={() => result.refetch()}>Couldn’t load call history. Retry</button> : !data ? <p>Loading history…</p> : <>
           {data.posts.map((p,i) => <Message key={i} post={p}/>)}
-          {!data.posts.length && <p className="text-sm text-muted-foreground">No original message linked to this record.</p>}
+          {!data.posts.some(p => p.origin === "Original") && <p className="text-sm text-muted-foreground">No original message linked to this record.</p>}
           <PlaybookReview id={id} instrument={instrument} kind={call ? "call" : "trade"} />
           {data.records.map((r,i) => <section key={i} className="space-y-2">
             <h3 className="text-sm font-semibold">{data.records.length > 1 || !data.posts.some(p => p.reading?.trades.length) ? r.label : "Decisions"}</h3>

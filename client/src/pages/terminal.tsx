@@ -1049,7 +1049,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
       vwap: vw.length ? { value: vw[vw.length - 1], from: look.vwapFrom } : null,
       mas: [...(ma ? [{ name: "MA100", value: ma.ma100 }, { name: "MA200", value: ma.ma200 }, { name: "MA300", value: ma.ma300 }] : []), ...(h4 != null ? [{ name: "4h MA200", value: h4 }] : [])],
     });
-    return { tf: interval, levels, fibs };
+    return { tf: interval, levels, fibs, setupAt:assist.setupAt };
   };
   const chartNow = useCallback(() => chartNowRef.current(), []);
   const [hlLines, setHlLines] = useState<Level[]>([]);
@@ -1248,7 +1248,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
     if (!plan) return;
     try {
       const now = chartNowRef.current();
-      const context = buildEntryContext({ market: symbol, tf: now.tf, side: plan.side, entry: plan.entryPrice, stop: plan.stop, target: plan.targets[0] ?? null, levels: now.levels, fibs: now.fibs, tick: rule?.tickSize ?? null });
+      const context = buildEntryContext({ market: symbol, tf: now.tf, setup:now.setupAt?.(plan.entryPrice,plan.side), side: plan.side, entry: plan.entryPrice, stop: plan.stop, target: plan.targets[0] ?? null, levels: now.levels, fibs: now.fibs, tick: rule?.tickSize ?? null });
       const r = await send.mutateAsync({ account, plan, gate: gatePassFor(gateKey) ?? undefined, context });
       closeConfirm();
       if (r.refused.length) {

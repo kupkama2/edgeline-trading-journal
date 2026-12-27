@@ -1,6 +1,6 @@
 import { FibInspector } from "@/components/terminal/fib-inspector";
 import { stopTitle } from "@/lib/stop-title";
-import { openingRange, framedScale } from "@/lib/position-frame";
+import { openingRange, framedScale, entryPointer } from "@/lib/position-frame";
 import { useLayout } from "@/lib/layout";
 import { afterMove, chartMoved } from "@/lib/after-move";
 import { cn } from "@/lib/utils";
@@ -42,7 +42,7 @@ import { fetchCandlePage, useTradeCandles } from "@/lib/data";
 import { num } from "@/components/trade-shared";
 import type { TradeWithTags } from "@shared/schema";
 import { currentStop } from "@shared/stops";
-import { bookedSoFar, positionLedger, takenParts } from "@shared/fills";
+import { fillHistory, bookedSoFar, positionLedger, takenParts } from "@shared/fills";
 import { chartLevels, type Level, type LevelDraft, type LevelField } from "@/components/chart-levels";
 import { type ReplayEvent } from "@shared/replay";
 import { ChevronRight, Eye, EyeOff, Play } from "lucide-react";
@@ -251,12 +251,15 @@ export function TradeChart({
      keyed on the object would be no memo at all. */
   const dTps = draft?.extraTargets;
   const dTpsKey = dTps ? dTps.join(",") : "";
-  // The adds and takes, for their marks on the bars they filled in.
-  const fillMarks = useMemo(
-    // Each fill as a share of the position the trade opened with: "took 20%".
-    () => (trade.fills ?? []).map((f) => ({ kind: f.kind === "add" ? ("add" as const) : ("partial" as const), time: new Date(f.time).getTime(), size: f.size, pct: trade.size > 0 ? (f.size / trade.size) * 100 : null })),
-    [trade.fills, trade.size],
-  );
+  const v5 = useLayout().version === "v5";
+  const fillMarks = useMemo(() => {
+    return fillHistory(trade).map(({fill:f,avgEntry,left})=>{
+      const kind = f.kind === "add" ? "add" as const : "partial" as const;
+      const desc = (kind === "add" ? "Add" : "Trim") + " @ " + num(f.price) +
+        " · avg " + num(avgEntry) + (left != null ? " · " + Math.round(100*left) + "% left" : "");
+      return { kind, time:Date.parse(f.time), size:f.size, pct:trade.size > 0 ? (f.size / trade.size) * 100 : null, desc };
+    });
+  }, [trade]);
   const levels = useMemo<Level[]>(() => chartLevels(trade, draft), [
     trade,
     draft?.entryPrice,
@@ -275,7 +278,7 @@ export function TradeChart({
       side: trade.direction === "short" ? ("short" as const) : ("long" as const),
       entry: trade.entryPrice,
       stop: stop0,
-      target: trade.initialTarget ?? null,
+      target: trade.targetSource === "default" ? null : trade.initialTarget ?? null,
       from: Date.parse(trade.entryTime) || null,
       open: on ? { size: Number(positionLedger(trade).openQty.toPrecision(8)), booked: bookedSoFar(trade)?.booked ?? null, initialStop: trade.initialStop ?? null, taken: takenParts(trade).map((p) => ({ price: p.price, time: Date.parse(p.time), pct: p.pct, pnl: p.pnl })), partials: [] } : null,
     };
@@ -432,6 +435,7 @@ export function TradeChart({
         </div>
       </div>
 
+      {trade.targetSource === "default" && !draft && !replaying && <span className="text-xs text-muted-foreground">No recorded TP · synthetic target hidden</span>}
       {replaying && <ReplayBar replay={replay} />}
 
       {candles.length === 0 ? (
@@ -464,6 +468,12 @@ export function TradeChart({
           events={replaying ? replay.shown : undefined}
         />
       )}
+      {v5 && !replaying && fillMarks.length > 0 && <details className="mt-2 text-xs">
+        <summary className="cursor-pointer py-1 text-muted-foreground">Adds and trims · {fillMarks.length}</summary>
+        <ol className="divide-y tabular-nums">{fillMarks.map((f,i)=><li className="flex flex-wrap gap-x-3 py-1.5" key={i}>
+          <time className="text-muted-foreground">{new Date(f.time).toLocaleString()}</time><span>{f.desc}</span>
+        </li>)}</ol>
+      </details>}
     </Card>
   );
 }
@@ -612,7 +622,7 @@ export function Candles({
   /** The replay's events so far, marked on the bars they fell in. */
   events?: ReplayEvent[];
   /** Adds and takes, marked on their bars outside the replay; several on one bar are one mark with a count. */
-  fills?: { kind: "add" | "partial"; time: number; size: number; pct?: number | null }[];
+  fills?: { kind: "add" | "partial"; time: number; size: number; pct?: number | null; desc?:string }[];
   /** Turns on the drawing tools, with the drawings kept under this key (the symbol). */
   drawingsKey?: string;
   /** Lines and zones behind the trade's own: the coaches' levels. Never dragged. */
@@ -1631,6 +1641,16 @@ export function Candles({
   }, [position?.frame]);
   const [eventHint,setEventHint] = useState("");
   const positionKey = JSON.stringify(position ?? null);
+  const fillHints = useRef(new Map<number,string[]>());
+  const [fillHint,setFillHint] = useState("");
+  useEffect(()=>{
+    const a=api.current;
+    setFillHint("");
+    if (!a || !fills?.length || events) return;
+    const inspect=(e:{time?:Time})=>setFillHint(typeof e.time==="number" ? fillHints.current.get(e.time)?.join(" / ") ?? "" : "");
+    a.chart.subscribeCrosshairMove(inspect);
+    return ()=>{try {a.chart.unsubscribeCrosshairMove(inspect);} catch { /* detached */ }};
+  },[epoch, fills, events, interval]);
   const [outside,setOutside] = useState<string[]>([]);
   useEffect(() => {
     const a = api.current;
@@ -1641,7 +1661,11 @@ export function Candles({
       const height = a.chart.panes()[0]?.getHeight();
       if (!height || document.hidden) return;
       const labels = new Set<string>();
+      const pos = positionRef.current;
+      const pointer = pos && entryPointer(pos,bars().at(-1)?.c ?? 0,price=>a.series.priceToCoordinate(price),height);
+      if (pointer) labels.add(pointer);
       for (const l of levelsRef.current) {
+        if (pointer && /^(entry|order)\b/i.test(l.label)) continue;
         const y = a.series.priceToCoordinate(l.price);
         if (y != null && (y < 0 || y > height)) labels.add((y < 0 ? "↑ " : "↓ ") + l.label);
       }
@@ -2544,6 +2568,7 @@ export function Candles({
     if (!Number.isFinite(barWidth)) barWidth = 60_000;
     const drawnUntil = shownBars.length ? shownBars[shownBars.length - 1].t + barWidth - 1 : -Infinity;
     const marks: SeriesMarker<Time>[] = [];
+    fillHints.current.clear();
     if (events) {
       /* The replay: each thing that happened, on the bar it happened in, as
          it happens — a stop moved, a piece off, an add, the exit. */
@@ -2587,28 +2612,36 @@ export function Candles({
        * marked "out".
        */
       const exitBar = exitMs != null ? snap(exitMs) : null;
-      const byBar = new Map<string, { time: Time; kind: "add" | "partial"; pct: number | null }>();
+      const byBar = new Map<number, Set<string>>();
+      // V3 and V4: a buy and a sell on one bar apart, each with its share of the opening position.
+      const parts = new Map<string, { time: number; kind: "add" | "partial"; pct: number | null }>();
       for (const f of fills ?? []) {
-        if (f.time > drawnUntil) continue;
+        if (f.time > drawnUntil || f.time < candles[0].t) continue;
         const time = snap(f.time);
-        if (f.kind === "partial" && exitBar != null && time === exitBar) continue;
-        const key = `${time}:${f.kind}`;
-        const had = byBar.get(key);
+        if (f.desc) {
+          const info = fillHints.current.get(time) ?? [];
+          info.push(f.desc);
+          fillHints.current.set(time,info);
+        }
+        if (f.kind === "partial" && time === exitBar) continue;
+        const kinds = byBar.get(time) ?? new Set<string>();
+        kinds.add(f.kind);
+        byBar.set(time,kinds);
+        const had = parts.get(`${time}:${f.kind}`);
         const pct = f.pct ?? null;
         if (had) had.pct = had.pct != null && pct != null ? had.pct + pct : null;
-        else byBar.set(key, { time, kind: f.kind, pct });
+        else parts.set(`${time}:${f.kind}`, { time, kind: f.kind, pct });
       }
       const pctText = (p: number | null) => (p == null ? "" : p < 1 ? `${p.toFixed(1)}%` : `${Math.round(p)}%`);
-      for (const m of Array.from(byBar.values())) {
+      if (!focusLayout) for (const m of parts.values()) {
         // A buy is green and points up, a sell red and points down: a take on a long is a sell, an add a buy.
         const buy = (m.kind === "add") === long;
-        marks.push({
-          time: m.time,
-          position: buy ? "belowBar" : "aboveBar",
-          shape: buy ? "arrowUp" : "arrowDown",
-          color: buy ? "#22c55e" : "#ef4444",
-          text: pctText(m.pct),
-        });
+        marks.push({ time: m.time as UTCTimestamp, position: buy ? "belowBar" : "aboveBar", shape: buy ? "arrowUp" : "arrowDown", color: buy ? "#22c55e" : "#ef4444", text: pctText(m.pct) });
+      }
+      else for (const [time,kinds] of byBar) {
+        const buy = kinds.has("add") === long;
+        marks.push({ time:time as UTCTimestamp, position:buy ? "belowBar" : "aboveBar",
+          shape:"circle",color:kinds.size>1 ? colors.text : buy ? "#22c55e" : "#ef4444",text:"" });
       }
       // The engine wants its marks in time order.
       marks.sort((x, y) => (x.time as number) - (y.time as number));
@@ -3053,12 +3086,13 @@ export function Candles({
 
   const body = (
     <div className="relative min-w-0 flex-1">
+      {fillHint && <div className="pointer-events-none absolute left-2 top-7 z-20 max-w-[80%] rounded border bg-card/95 px-2 py-1 text-xs [overflow-wrap:anywhere]">{fillHint}</div>}
       {eventHint && <div role="tooltip" className="pointer-events-none absolute left-2 top-7 z-20 max-w-[75%] rounded border border-border bg-card/95 px-2 py-1 text-xs [overflow-wrap:anywhere]">{eventHint}</div>}
       {position?.frame && outside.length > 0 && onFitPosition && <button type="button"
         title={"Fit full trade · " + outside.join(" · ")}
-        className="absolute right-32 top-2 z-10 max-w-[45%] truncate rounded border border-border bg-card/95 px-2 py-1 text-xs hover:bg-secondary"
+        className="absolute right-16 top-2 z-10 max-w-[70%] whitespace-normal text-right rounded border border-border bg-card/95 px-2 py-1 text-xs hover:bg-secondary"
         onClick={()=>{ api.current?.series.priceScale().setAutoScale(true); setFreeScale(null); onFitPosition(); }}>
-        {outside.join(" · ")}
+        {outside.map((label,i)=><span className="inline-block" key={label}>{i ? " · " : ""}{label}</span>)}
       </button>}
       {inspectFib && drawings && <FibInspector dm={drawings} coin={rulesCoin}/>}
       {days && days.length > 0 && <DayStrip api={api as any} host={hostRef} candles={drawnBars} days={days} epoch={epoch} onHide={() => hiddenOnChart.hide({ id: DAYS_ID, label: "Daily bias" })} />}

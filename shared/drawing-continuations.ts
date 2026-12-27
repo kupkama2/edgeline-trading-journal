@@ -1,4 +1,4 @@
-import { fibPriceAt } from "./entry-context";
+import { fibPriceAt, type SetupSnapshot } from "./entry-context";
 import type { Bar } from "./indicators";
 import { anchoredMean, firstPullback, rangeSnapshot, type Direction } from "./retracement-assist";
 
@@ -86,6 +86,30 @@ export function guidesFromChart(json:string, bars:Candle[], interval:string, ms:
   return guides;
 }
 
+/** A decision-time reading only. A drawn fib alone cannot establish
+ * whether a pullback was previously tested. The active leg can. */
+export function setupSnapshot(entry:number, side:Direction, guides:Guide[],
+  active?:{side:Direction;leg:Leg|null; mean?:number;range?:{poc:number;val:number;vah:number};higherTf?:string}
+): SetupSnapshot | undefined {
+  if (!(entry>0) || !Number.isFinite(entry)) return;
+  const close=(p:number|undefined)=>p != null && Math.abs(entry-p)<=entry*.001;
+  const selection=active?.side===side ? active : undefined;
+  const leg=selection?.leg;
+  const current=leg && (leg.state==="untested" || leg.state==="touched") ? leg : null;
+  const candidates=current?.levels.filter(l=>close(l.price)).sort((a,b)=>Math.abs(entry-a.price)-Math.abs(entry-b.price)) ?? [];
+  const level=candidates[0];
+  const nearby=guides.filter(g=>close(g.price));
+  const drawn=nearby.filter(g=>g.fib && ((g.fib.to>g.fib.from)===(side==="long")) && /^Fib \.(786|66|618)$/.test(g.name))
+    .sort((a,b)=>Math.abs(entry-a.price)-Math.abs(entry-b.price))[0];
+  const ratio = (level?.ratio ?? drawn?.name.slice(4) ?? null) as SetupSnapshot["ratio"];
+  const avwap=close(selection?.mean) || nearby.some(g=>!!g.curve);
+  const range=selection?.range;
+  const profile=nearby.some(g=>!!g.range) || !!range && [range.val,range.poc,range.vah].some(close);
+  const higherTf=level ? selection?.higherTf ?? null : null;
+  if (!ratio && !avwap && !profile) return;
+  return {ratio, touch:level ? level.touch==null ? "untested" : "tested" : null, avwap, profile, higherTf};
+}
+
 export type Reaction = { side: Direction; index:number; t:number; guide:Guide; price:number; leg:Leg };
 // Only a closed candle can confirm a reaction. For AVWAP compare each close with
 // its own running value. Group overlapping drawings on the same wick as one move.
@@ -111,6 +135,18 @@ export function reactions(bars:Candle[], guides:Guide[], count=120) {
     out.push(...found.values());
   }
   return out;
+}
+
+export function reactionReason(id:string, matches:Reaction[], choices:Reaction[], side?:Direction, origin?:number) {
+  const fresh = choices.find(r=>r.guide.id===id);
+  if (fresh) return fresh.side+" · fresh";
+  const r=matches.find(x=>x.guide.id===id && (!side || side===x.side));
+  if (!r) return matches.some(x=>x.guide.id===id) ? "Other direction" : "No qualifying close in 120 bars";
+  if (r.t===origin) return "Selected move";
+  if (r.leg.state==="invalidated") return "Origin broken";
+  if (r.leg.state==="ambiguous") return "Same-bar sequence unclear";
+  if (r.leg.state==="complete") return "Pullback ended";
+  return r.leg.levels[0].touch!=null ? ".786 already tested" : "No fresh move";
 }
 
 export function evidence(guides:Guide[], leg:Leg, price:number) {

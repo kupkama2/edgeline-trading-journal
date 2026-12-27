@@ -518,6 +518,7 @@ export const HlDesk = forwardRef<
         return buildEntryContext({
           market: coin,
           tf: now.tf,
+          setup: now.setupAt?.(p.entry,long ? "long" : "short"),
           side: long ? "long" : "short",
           entry: p.entry,
           stop: p.stop,

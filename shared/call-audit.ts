@@ -6,6 +6,7 @@ import { PROPR_LIMITS, saidSec } from "./propr";
 
 export type Revision = { at: string; text: string; images: number };
 export type SourcePost = Pick<StoredPost, "author" | "coach" | "attribution" | "channelName" | "postedAt" | "text" | "url" | "model" | "parsedAt" | "result" | "source" | "editedAt"> & {
+  origin?: "Original" | "Follow-up";
   receivedAt?: string;
   queuedAt?: string;
   finishedAt?: string;
@@ -14,6 +15,8 @@ export type SourcePost = Pick<StoredPost, "author" | "coach" | "attribution" | "
   reading?: Pick<ParsedPost, "headline" | "items" | "trades">;
 };
 export type Outcome = {
+  /** Recorded execution, in the instrument's chart coordinates only. */
+  box?: { from: number; to?: number; entry: number; stop: number | null; target: number | null; ahead: boolean; riskUnit?: number; exit?: number };
   status: string;
   detail: string;
   at?: number;
@@ -39,12 +42,21 @@ export type CallAudit = {
   }>;
 };
 
+export function paperBox(p: PilotDoc["positions"][number]): Outcome["box"] {
+  if (p.state !== "waiting" && !p.filledAt) return;
+  const entry = p.filledAt ? p.entry : p.want ?? p.entry;
+  return { from:(p.filledAt ?? p.seenAt)*1000, to:p.closedAt && p.closedAt*1000,
+    entry, riskUnit:p.stop0 > 0 ? Math.abs(entry - p.stop0) : undefined, stop:p.stop, target:p.target,
+    ahead:!p.filledAt, exit:p.exit };
+}
+
 export function pilotOutcome(id: string, t: CoachTrade | undefined, doc: PilotDoc | null, enabled: boolean, now: number): Outcome {
   const p = doc?.positions?.find(p => p.id === id);
   if (p) {
     const via = p.strategy ?? (p.via === "trigger" ? "condition" : p.via === "stop" ? "breakout" : p.via);
     const reason = p.strategy ? "Level strategy" : p.tier === 2 ? "Inferred levels" : "Coach levels";
     return {
+      box:paperBox(p),
       status: p.state === "done" ? p.filledAt ? "Closed" : "Unfilled" : p.state === "open" ? "Filled" : "Waiting",
       detail: [reason, via, p.how].filter(Boolean).join(" · "),
       recorded:p.seenAt && p.seenAt*1000, filled:p.filledAt && p.filledAt*1000, closed:p.closedAt && p.closedAt*1000,
@@ -68,7 +80,15 @@ export function proprOutcome(id: string, t: CoachTrade | undefined, doc: ProprLi
   const trade = doc?.trades?.find(x => x.id === id);
   const d = doc?.decisions?.find(x => x.id === id);
   const w = doc?.waiting?.find(x => x.id === id);
+  const gap = trade?.gap ?? 0;
+  const target = trade?.mine?.target ?? (trade?.noTarget ? null : trade?.ticket.target);
   if (trade) return {
+    box: (trade.state === "done" && !trade.filledAt) || (trade.state !== "resting" && trade.fill == null) ? undefined : {
+      from:trade.filledAt ?? trade.at, to:trade.closedAt,
+      entry:(trade.fill ?? trade.ticket.entry) + gap, stop:(trade.mine?.stop ?? trade.stop) + gap,
+      riskUnit:trade.ticket.stop > 0 ? Math.abs((trade.fill ?? trade.ticket.entry) - trade.ticket.stop) : undefined,
+      target:target == null ? null : target + gap, ahead:trade.state === "resting",
+    },
     status: trade.state === "done" ? trade.filledAt ? "Closed" : "Unfilled" : trade.state === "open" ? "Filled" : "Order recorded",
     detail: [trade.ticket.market ? "Market" : "Limit", trade.how, trade.mine?.stop != null && "Your stop", trade.mine?.target != null && "Your target", trade.soft && "Candle-close rule"].filter(Boolean).join(" · "),
     recorded:trade.at, filled:trade.filledAt, closed:trade.closedAt,

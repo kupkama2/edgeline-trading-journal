@@ -461,7 +461,7 @@ export function OpenTradeRowV2({
       </span>
       <span className="inline-flex min-w-[3.25rem] shrink-0 items-center gap-1.5 font-mono text-sm font-semibold"><SymbolIcon symbol={t.symbol} size={16} />{t.symbol}</span>
       {focus ? <span className="order-last basis-full">
-        <TradeRange entry={t.fills?.length ? positionLedger(t).avgEntry : t.entryPrice} stop={currentStop(t)} target={t.initialTarget} mark={mark?.price} short={!long} />
+        <TradeRange entry={t.fills?.length ? positionLedger(t).avgEntry : t.entryPrice} stop={currentStop(t)} target={t.targetSource === "default" ? null : t.initialTarget} mark={mark?.price} short={!long} />
       </span> : (
       <span
         className="font-mono text-[12px] text-muted-foreground max-sm:hidden"

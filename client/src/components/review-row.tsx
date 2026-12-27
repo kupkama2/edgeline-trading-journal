@@ -1,3 +1,5 @@
+import { EntryReason } from "./trade-evidence";
+import { ManagementCard } from "./management-card";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { Suspense, lazy, useEffect, useState } from "react";
 import { noteHash, parseNoteRead } from "@shared/note-read";
@@ -340,6 +342,11 @@ export function ReviewRow({
           )}
         </div>
       )}
+
+      {embedded && <div className="my-3 space-y-3">
+        <ManagementCard trade={t} />
+        <EntryReason trade={t} />
+      </div>}
 
       {/* One verdict, in one press. These are the two things worth saying
           about execution that are not a sentence, and they are the two the

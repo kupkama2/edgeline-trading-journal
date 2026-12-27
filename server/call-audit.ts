@@ -38,6 +38,7 @@ export async function callAudit(req: Request, res: Response) {
   const matches = new Map<string, { label: string; trade?: CoachTrade }>();
   let sources: string[] = [];
   let instrument: string;
+  let original: unknown;
   const add = (t: CoachTrade) => matches.set(t.id, { trade: t, label: [t.instrument, t.side, t.status].filter(Boolean).join(" · ") });
   const [pilot, live] = await Promise.all([read<PilotDoc>("meta", "pilot"), read<ProprLive>("meta", "proprLive")]);
   if (req.query.kind === "call") {
@@ -46,6 +47,7 @@ export async function callAudit(req: Request, res: Response) {
     if (!call || !item) return res.sendStatus(404);
     instrument = item.instrument;
     const post = item.postId;
+    original = post;
     if (typeof post === "string" && /^(discord|youtube)__/.test(post)) {
       sources = [post];
       for (const row of await callSheetStore.list("trades")) {
@@ -65,8 +67,11 @@ export async function callAudit(req: Request, res: Response) {
     add(t);
     instrument = t.instrument;
     sources = refs(t);
+    original = t.postId;
   }
-  const posts = (await Promise.all(sources.map(key => sourcePost(key, instrument)))).filter((p): p is SourcePost => !!p);
+  const linked = await Promise.all(sources.map(key => sourcePost(key, instrument)));
+  const posts: SourcePost[] = linked.flatMap((p,i) => p ? [{...p, origin:sources[i] === original ? "Original" as const : "Follow-up" as const}] : [])
+    .sort((a,b) => Date.parse(a.postedAt) - Date.parse(b.postedAt));
   const now = Date.now();
   const records = Array.from(matches, ([key, { trade: t, label }]) => ({
     label, entry: t?.entry, stop: t?.stop, target: t?.target, note: typeof t?.note === "string" ? t.note : undefined,

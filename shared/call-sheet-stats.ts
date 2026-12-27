@@ -245,7 +245,16 @@ export function videoCall(v: VideoDoc, calls: CallDoc[], videos: VideoDoc[]): Ca
 
 /* ---------------------------------- trades ------------------------------- */
 
-/** The coach's latest word on a trade's instrument, on or before the trade's day. */
+/** Only use a unique original post match for the timeframe. Daily items can
+ * retain levels, drawings and commentary from other posts. */
+export function originalItem(t: CoachTrade, calls: CallDoc[]) {
+  if (typeof t.postId !== "string" || !t.postId.trim()) return null;
+  const items = calls.flatMap(c => c.source === t.source
+    ? c.items?.filter(i => i.instrument === t.instrument && i.postId === t.postId) ?? [] : []);
+  return items.length === 1 ? items[0] : null;
+}
+
+/** Related commentary only. The coach's latest word on a trade's instrument, on or before the trade's day. */
 export function tradeCall(t: CoachTrade, calls: CallDoc[]): { call: CallDoc; item: CallItem } | null {
   const mine = calls.filter((c) => c.source === t.source && c.date <= String(t.date)).sort((a, b) => b.date.localeCompare(a.date));
   for (let i = 0; i < mine.length; i++) {

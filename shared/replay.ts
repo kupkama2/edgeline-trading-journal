@@ -40,6 +40,7 @@ export interface ReplayTrade {
   size: number;
   initialStop?: number | null;
   initialTarget?: number | null;
+  targetSource?: string | null;
   extraTargets?: string | null;
   stopMoves?: string | null;
   riskAmount?: number | null;
@@ -65,7 +66,7 @@ export function replayEvents(t: ReplayTrade, ref: TerminalRef | null): ReplayEve
   const riskStop = idea?.stop ?? t.initialStop ?? null;
   const r = (price: number | null) => (price == null ? null : rAt(price, t.entryPrice, riskStop, t.direction));
   let stop = idea?.stop ?? t.initialStop ?? null;
-  let targets = idea ? [...idea.targets] : [t.initialTarget, ...parseExtraTargets(t.extraTargets)].filter((x): x is number => x != null);
+  let targets = idea ? [...idea.targets] : [t.targetSource === "default" ? null : t.initialTarget, ...parseExtraTargets(t.extraTargets)].filter((x): x is number => x != null);
   const out: ReplayEvent[] = [];
   const entryAt = ms(t.entryTime);
   const rr = stop != null && targets[0] != null && Math.abs(entry - stop) > 0 ? Math.abs(targets[0] - entry) / Math.abs(entry - stop) : null;

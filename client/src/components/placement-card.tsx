@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "wouter";
+import { EvidenceList } from "./trade-evidence";
+import { pairedResult } from "@/lib/trade-evidence";
 import { Card } from "@/components/ui/card";
 import { Fold } from "@/components/fold";
 import { useLayout } from "@/lib/layout";
@@ -72,11 +74,13 @@ export function PlacementCard({ trades }: { trades: TradeWithTags[] }) {
   const rows = useMemo(
     () =>
       closed.flatMap((t) => {
+        const match = pairedResult(t);
+        if (folded) return match ? [match] : [];
         const f = parseReplay(t.replay);
         const actual = computeMetrics(t).actualR;
         return f && actual != null ? [{ trade:t, f, actual, short: t.direction === "short" }] : [];
       }),
-    [closed],
+    [closed,folded],
   );
   const p = useMemo(() => placement(rows), [rows]);
   // Still to replay: neither done nor marked as having no bars anywhere.
@@ -123,12 +127,14 @@ export function PlacementCard({ trades }: { trades: TradeWithTags[] }) {
   const waiting = hold.size ? closed.filter((t) => !t.replay && !hold.has(t.id)).length : pending;
 
   const exits = useMemo(() => ({ target: exitsApart(rows, "target"), stop: exitsApart(rows, "stop") }), [rows]);
-  const examples = review ? exits[review].list : [];
-  if (!p && !pending) return null;
+  const examples = folded ? rows.filter(r=>r.f.how===review) : review ? exits[review].list : [];
+  const excluded = useMemo(()=>folded ? closed.filter(t=>t.replay && !pairedResult(t)) : [],[closed,folded]);
+  const openCount = excluded.filter(t=>parseReplay(t.replay)?.how==="open").length;
+  if (!p && !pending && !(folded && excluded.length)) return null;
   return (
     <Card className="space-y-4 border-card-border bg-card p-4" data-testid="card-placement">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h2 className="text-sm font-semibold">Plan vs actual</h2>
+        <h2 className="text-sm font-semibold">Plan vs actual{folded && " · before costs"}</h2>
         <span className="text-xs text-muted-foreground" title="Each closed trade played again on the candles: the plan left alone, tighter and wider stops, and where the entry sat against the day before.">
           {p ? `${p.n} replayed${p.fine < p.n ? ` · ${p.fine} on 5m` : ""}` : ""}
           {waiting ? `${p ? " · " : ""}${waiting} to go` : ""}
@@ -142,6 +148,13 @@ export function PlacementCard({ trades }: { trades: TradeWithTags[] }) {
           </span>
         )}
       </div>
+      {folded && <div className="space-y-2 text-xs text-muted-foreground">
+        <p>Recorded plans only · Both levels in one candle count as stop first.</p>
+        {excluded.length>0 && <details>
+          <summary className="cursor-pointer hover:text-foreground">{excluded.length} excluded from replay · {openCount} unresolved · {excluded.length-openCount} missing or incompatible</summary>
+          <EvidenceList trades={excluded}/>
+        </details>}
+      </div>}
       {p && (
         <>
           <div className="grid grid-cols-2 gap-2">
@@ -150,22 +163,23 @@ export function PlacementCard({ trades }: { trades: TradeWithTags[] }) {
               const delta = target ? p.managed.winnersActual-p.managed.winnersHeld : p.managed.losersActual-p.managed.losersHeld;
               const n = target ? p.winners.n : p.stops.n;
               const { list: { length: count }, better, worse } = exits[kind];
-              return <button type="button" key={kind} aria-expanded={review === kind} disabled={!count}
+              return <button type="button" key={kind} aria-expanded={review === kind} disabled={folded ? !n : !count}
                 onClick={() => setReview(review === kind ? null : kind)}
                 className="rounded-lg border border-border bg-secondary/30 p-3 text-left enabled:hover:bg-secondary aria-expanded:border-primary">
                 <span className="block text-xs text-muted-foreground">{target ? "Target hit first" : "Stop hit first"} · {n}</span>
                 <span className="my-1 block text-lg font-semibold">{n ? <R v={delta}/> : "—"} <span className="text-xs font-normal text-muted-foreground">vs replay</span></span>
-                <span className="text-xs">{worse} worse · {better} better{count > 0 && (review === kind ? " ▴" : " ▾")}</span>
+                <span className="text-xs">{worse} worse · {better} better{folded && n>count && " · "+(n-count)+" within 0.1R"}{(folded ? n : count) > 0 && (review === kind ? " ▴" : " ▾")}</span>
               </button>;
             })}
           </div>
-          {review && examples.length > 0 && <div className="max-h-64 overflow-auto text-xs tabular-nums">
+          {!folded && review && examples.length > 0 && <div className="max-h-64 overflow-auto text-xs tabular-nums">
             {examples.map(({trade,actual,f}) => <Link key={trade.id} href={"/trade/"+trade.id} className="flex flex-wrap items-center gap-2 border-t border-border py-2 hover:bg-secondary">
               <strong>{trade.symbol}</strong><span>{trade.direction}</span><span className="text-muted-foreground">{trade.entryTime.slice(0,10)}</span>
               <span className="ml-auto">Replay <R v={f.held}/> · Actual <R v={actual}/> ↗</span>
             </Link>)}
           </div>}
-          <p className="text-xs text-muted-foreground">Simulated from candles · Missing or invalid targets use 2R. Totals include unresolved plans at the last replay price.</p>
+          {folded && review && examples.length > 0 && <EvidenceList key={review} comparison trades={examples.map(r=>r.trade)}/>}
+          {!folded && <p className="text-xs text-muted-foreground">Simulated from candles · Missing or invalid targets use 2R. Totals include unresolved plans at the last replay price.</p>}
           <Fold id="stats.placement.stops" title="Stop width, break-even and exits" defaultOpen={!folded}>
             <div className="mt-3 space-y-4">
           <div>

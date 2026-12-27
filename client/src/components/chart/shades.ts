@@ -550,6 +550,12 @@ export class PositionShade {
               const xl = X(last);
               const ey = Y(pos.entry);
               if (xf == null || xl == null || ey == null) return;
+              // A pending box whose entire entry is off-screen would paint a
+              // solid column across the candles. Its edge pointer stays visible.
+              if (pos.ahead && pos.frame) {
+                const top = Y(pos.range?.hi ?? pos.entry), bottom = Y(pos.range?.lo ?? pos.entry);
+                if (top != null && bottom != null && (bottom < 0 || top > H)) return;
+              }
               // From the left edge of the opening bar to the right edge of the last, so a trade over in one bar still shows.
               const left = pos.ahead ? xl + sp * 1.5 : Math.max(0, xf - sp / 2);
               // A running trade reaches on past the last candle, as a position tool does: never a sliver. One still waiting sits there whole.

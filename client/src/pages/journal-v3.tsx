@@ -69,6 +69,7 @@ export default function JournalV3() {
   const [resolving, setResolving] = useState<TradeWithTags | null>(null);
   const [filling, setFilling] = useState<{ trade: TradeWithTags; kind: "add" | "partial" } | null>(null);
   const [show, setShow] = useState<Show>(focus && path === "/journal/review" ? "unreviewed" : "all");
+  const [waiting,setWaiting] = useState(false);
   const [allDays, setAllDays] = useState(false);
 
   const scoped = useMemo(() => filterByScope(focus ? (trades ?? []).filter((t) => !t.paper) : trades ?? [], scope), [trades, scope, focus]);
@@ -103,9 +104,9 @@ export default function JournalV3() {
   // V5 expands the selected row. A filtered-out choice must never open a different trade.
   const order = useMemo(() => [
     ...openLines.map(x => x.id),
-    ...(focus && show !== "unreviewed" ? pending.map(t => t.id) : []),
+    ...(focus && waiting && show !== "unreviewed" ? pending.map(t => t.id) : []),
     ...shownDays.flatMap(g => (dayLines.get(g.key) ?? []).map(x => x.id)),
-  ], [openLines, shownDays, dayLines, focus, show, pending]);
+  ], [openLines, shownDays, dayLines, focus, show, pending, waiting]);
   const [picked, setPicked] = useState<number | null>(null);
   const previous = useRef(path);
   const [entryKey, setEntryKey] = useState(0);
@@ -127,6 +128,12 @@ export default function JournalV3() {
     }
   }, [path, focus]);
   const selected = picked != null && order.includes(picked) ? picked : focus ? null : (order[0] ?? null);
+  // A trade picked while it waits, such as one just logged: its folded group opens, or it could not show.
+  useEffect(() => {
+    if (focus && picked != null && pending.some((t) => t.id === picked)) setWaiting(true);
+    // Only as it is picked or arrives: folded again by hand, it stays folded.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus, picked, pending.some((t) => t.id === picked)]);
   const toggle = (id: number) => setPicked(focus && id === selected ? null : id);
   const selectedTrade = selected == null ? null : (scoped.find((t) => t.id === selected) ?? null);
   const unreviewedIds = useMemo(() => new Set(unreviewed.map((t) => t.id)), [unreviewed]);
@@ -170,7 +177,7 @@ export default function JournalV3() {
         moveTo(to);
       } else if (e.key === "]") {
         goNext();
-      } else if (e.key === "Enter" && selected != null && el?.tagName !== "BUTTON" && el?.tagName !== "A") {
+      } else if (!focus && e.key === "Enter" && selected != null && el?.tagName !== "BUTTON" && el?.tagName !== "A") {
         navigate(`/trade/${selected}`);
       }
     };
@@ -224,6 +231,7 @@ export default function JournalV3() {
                   </button>
                 </>
               )}
+              {focus && selectedTrade.status === "closed" && <button type="button" className="mr-3 text-primary hover:underline" onClick={()=>editTrade(selectedTrade)}>Edit record</button>}
               <Link href={`/trade/${selectedTrade.id}`} className="text-sky-400 underline-offset-2 hover:underline" data-testid="pane-open">
                 Open the trade
               </Link>
@@ -361,9 +369,11 @@ export default function JournalV3() {
 
             {show !== "unreviewed" && pending.length > 0 && (
               <div className="space-y-1.5">
-                <p className="px-0.5 text-xs font-medium text-muted-foreground">Waiting to be filled · {pending.length}</p>
+                {focus ? <button type="button" onClick={()=>setWaiting(!waiting)} aria-expanded={waiting} className="w-full rounded-md border px-3 py-2 text-left text-xs font-medium text-muted-foreground hover:bg-secondary">
+                  {waiting ? "▾" : "▸"} Waiting to fill · {pending.length}
+                </button> : <p className="px-0.5 text-xs font-medium text-muted-foreground">Waiting to be filled · {pending.length}</p>}
                 <div className={focus ? "space-y-1.5" : "grid gap-2 [&>*]:min-w-0 md:grid-cols-2"}>
-                  {pending.map((t) => (
+                  {(!focus || waiting) && pending.map((t) => (
                     <div key={t.id} data-row={t.id}>
                       <PendingTradeRow expanded={focus ? selected === t.id : undefined} onSelect={focus ? () => toggle(t.id) : undefined}
                         mark={marksFailed || marks?.[t.id]?.stale ? undefined : marks?.[t.id]?.price} t={t} onEdit={() => editTrade(t)} onResolve={() => setResolving(t)} />

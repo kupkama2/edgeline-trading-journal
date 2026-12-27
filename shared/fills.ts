@@ -69,10 +69,22 @@ export interface PositionLedger {
  * entry slip, not a short position materialising mid-trade.
  */
 export function positionLedger(t: TradeWithFills): PositionLedger {
+  return walkFills(t);
+}
+
+/** Intermediate quantities for a chart, using the exact same ledger as P&L. */
+export function fillHistory(t: TradeWithFills) {
+  const rows: {fill:TradeFill; avgEntry:number; left:number | null}[] = [];
+  walkFills(t,(fill,avgEntry,qty,added)=>rows.push({fill,avgEntry,left:added>0 ? qty/added : null}));
+  return rows;
+}
+
+function walkFills(t:TradeWithFills, visit?:(fill:TradeFill,avg:number,qty:number,added:number)=>void):PositionLedger {
   const sign = t.direction === "long" ? 1 : -1;
   const pv = t.pointValue ?? 1;
   const initialQty = baseQty(t.size, t.sizeUnit, t.entryPrice);
 
+  let added = initialQty;
   let qty = initialQty;
   let avgEntry = t.entryPrice;
   let realized = 0;
@@ -86,6 +98,7 @@ export function positionLedger(t: TradeWithFills): PositionLedger {
       // New average = total cost / total quantity.
       avgEntry = qty + fq > 0 ? (avgEntry * qty + f.price * fq) / (qty + fq) : avgEntry;
       qty += fq;
+      added += fq;
       adds += 1;
     } else {
       const closing = Math.min(fq, qty);
@@ -93,6 +106,7 @@ export function positionLedger(t: TradeWithFills): PositionLedger {
       qty -= closing;
       partials += 1;
     }
+    visit?.(f,avgEntry,qty,added);
   }
 
   return { avgEntry, openQty: qty, initialQty, realizedPnL: realized, adds, partials };

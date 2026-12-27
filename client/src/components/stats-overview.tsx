@@ -1,4 +1,6 @@
-import { useMemo } from "react";
+import { factorTrades } from "@/lib/trade-evidence";
+import { EvidenceList } from "./trade-evidence";
+import { useMemo, useState } from "react";
 import { useLocation } from "wouter";
 import { drawdown } from "@shared/streaks";
 import { fmtMoney, fmtR } from "@shared/metrics";
@@ -11,15 +13,15 @@ import { EquityCurve } from "./equity-curve";
 const tone = (n: number) => n > 0 ? "text-gain" : n < 0 ? "text-loss" : "";
 const date = (d: string) => new Date(d + "T12:00:00").toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 
-function Factors({ title, rows }: { title: string; rows: Factor[] }) {
+function Factors({ title, rows, choose, chosen }: { title: string; rows: Factor[]; choose:(f:Factor)=>void; chosen?:string }) {
   const row = (f: Factor) => (
-    <li key={f.id} className="flex items-center justify-between gap-2 py-1.5 text-sm">
-      <div className="min-w-0">
-        <p className="break-words first-letter:uppercase" title={f.label}>{f.label.replace(/^management: /, "")}</p>
-        <p className="text-xs text-muted-foreground">{f.trades} trades · {f.winRate == null ? "vs original plan" : Math.round(f.winRate * 100) + "% wins"}</p>
-      </div>
+    <li key={f.id}><button type="button" className="flex w-full items-center justify-between gap-2 rounded-md p-1.5 text-left text-sm hover:bg-secondary aria-expanded:bg-secondary" onClick={()=>choose(f)} aria-expanded={chosen===f.id}>
+      <span className="min-w-0">
+        <span className="block break-words first-letter:uppercase" title={f.label}>{f.label.replace(/^management: /, "")}</span>
+        <span className="block text-xs text-muted-foreground">{f.trades} trades · {f.winRate == null ? "vs original plan" : Math.round(f.winRate * 100) + "% wins"}</span>
+      </span>
       <b className={`shrink-0 tabular-nums ${tone(f.totalR)}`}>{fmtR(f.totalR, 1)}</b>
-    </li>
+    </button></li>
   );
   return <section>
     <h3 className="text-xs font-medium text-muted-foreground">{title}</h3>
@@ -33,6 +35,12 @@ function Factors({ title, rows }: { title: string; rows: Factor[] }) {
 
 export function StatsOverview({ trades, tags }: { trades: TradeWithTags[]; tags: MistakeTag[] }) {
   const a = useMemo(() => statsAnswer(trades, tags), [trades, tags]);
+  const [picked,setPicked]=useState<string>();
+  const factorsAll=[...a.working,...a.costing];
+  const chosen=factorsAll.find(f=>f.id===picked);
+  const select={chosen:picked,choose:(f:Factor)=>setPicked(f.id===picked ? undefined : f.id)};
+  const returns=factorsAll.filter(f=>f.kind!=="management");
+  const changes=factorsAll.filter(f=>f.kind==="management");
   const dd = useMemo(() => drawdown(trades), [trades]);
   const points = dd.equityR;
   const [, navigate] = useLocation();
@@ -67,13 +75,17 @@ export function StatsOverview({ trades, tags }: { trades: TradeWithTags[]; tags:
         </dl>}
       </div>
       {factors && <aside className="min-w-0 space-y-3 border-t p-4 sm:p-5 lg:border-l lg:border-t-0">
-        {!!a.working.length && <Factors title="What helped" rows={a.working} />}
-        {!!a.costing.length && <Factors title="What hurt" rows={a.costing} />}
+        {!!returns.length && <Factors title="Net results · overlapping groups" rows={returns} {...select}/>}
+        {!!changes.length && <Factors title="Management vs plan" rows={changes} {...select}/>}
         <details className="text-xs leading-relaxed text-muted-foreground">
           <summary className="cursor-pointer py-1.5 hover:text-foreground">How these are ranked</summary>
           Win rate and average win and loss use trades with a measurable R. Net P&L and its drawdown include closed trades without a stop. Groups need at least {ANSWER_MIN_TRADES} measured trades or {ANSWER_MIN_HABIT} for habits, and a gain or loss of at least {ANSWER_MIN_R}R. Groups overlap. Management compares the actual exit with the original plan.
         </details>
       </aside>}
+      {chosen && <div className="col-span-full min-w-0 border-t p-4">
+        <h3 className="mb-1 text-sm font-medium first-letter:uppercase">{chosen.label.replace(/^management: /,"")} · {chosen.trades}</h3>
+        <EvidenceList key={chosen.id} trades={factorTrades(trades,chosen)}/>
+      </div>}
     </section>
   );
 }

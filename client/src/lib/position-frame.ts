@@ -1,4 +1,17 @@
-type Plan = { entry: number; stop?: number | null; target?: number | null };
+import { distance } from "./price-range";
+
+type Plan = { entry: number; range?: {lo:number;hi:number}|null; stop?: number | null; target?: number | null };
+
+/** Measure to the first edge reached from the current quote, not the midpoint. */
+export function entryPointer(plan:Plan, mark:number, project:(p:number)=>number|null, height:number) {
+  const low = plan.range?.lo ?? plan.entry, high = plan.range?.hi ?? plan.entry;
+  const top = project(high), bottom = project(low);
+  if (top == null || bottom == null || !(bottom < 0 || top > height)) return null;
+  const nearest = Math.min(high,Math.max(low,mark));
+  const pct = distance(nearest,mark);
+  const gap = pct ? " · "+pct : "";
+  return (bottom < 0 ? "↑ " : "↓ ") + (plan.range ? "Entry zone" : "Entry") + gap;
+}
 
 export function openingInterval(fromMs: number | null, plan: Plan, now = Date.now()) {
   const hours = fromMs == null ? 0 : (now - fromMs) / 3600000;
@@ -70,6 +83,10 @@ export function openingFrame(bars: readonly {h:number;l:number}[], plan:Plan): P
 export function framedScale(lo:number, hi:number, plan:Plan, mode:PositionFrame, levels:readonly {price:number;label:string}[]) {
   if (mode === "price") return { minValue:lo, maxValue:hi };
   const range = positionScale(lo, hi, mode === "full" ? plan : {...plan,target:null}, mode === "full");
+  if (plan.range) {
+    range.minValue = Math.min(range.minValue,plan.range.lo);
+    range.maxValue = Math.max(range.maxValue,plan.range.hi);
+  }
   for (const l of levels) {
     if (mode !== "full" && !/^entry\b/i.test(l.label)) continue;
     range.minValue = Math.min(range.minValue,l.price);
