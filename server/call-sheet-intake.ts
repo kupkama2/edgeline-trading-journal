@@ -90,15 +90,24 @@ async function noteEdit(id: string, post: IntakePost, now: Date): Promise<boolea
 }
 
 const EVIDENCE_WAIT_MS = 2000;
-/** The history is a record only: a write that fails or hangs never holds up a post, or a stop in it, nor has it read again. */
+let evidenceStuck = false;
+/**
+ * The history is a record only: a write that fails or hangs never holds up a post, or a stop in it, nor has it read
+ * again. One that hangs keeps its database connection, so nothing more is written until it is through.
+ */
 async function keepEvidence(id: string, key: string, body: string): Promise<void> {
+  if (evidenceStuck) return;
   let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error("too slow")), EVIDENCE_WAIT_MS); });
-  try {
-    await Promise.race([callSheetStore.appendEvidence(id, key, body), late]);
-  } catch (err: any) {
-    console.error(`[intake] history of ${id} not kept: ${String(err?.code ?? err?.name ?? "error")}`);
-  } finally { clearTimeout(timer); }
+  const write = (async () => callSheetStore.appendEvidence(id, key, body))()
+    .then(() => "kept", (err: any) => String(err?.code ?? err?.name ?? "error"));
+  const late = new Promise<string>((done) => { timer = setTimeout(done, EVIDENCE_WAIT_MS, "too slow"); });
+  const how = await Promise.race([write, late]);
+  clearTimeout(timer);
+  if (how === "too slow") {
+    evidenceStuck = true;
+    void write.then(() => { evidenceStuck = false; });
+  }
+  if (how !== "kept") console.error(`[intake] history of ${id} not kept: ${how}`);
 }
 
 /**
@@ -111,7 +120,7 @@ export async function ingestPost(post: IntakePost, now = new Date(), lookedBack 
     // Capture even a short edit or a replacement image that won't requeue
     // the live post. A retried delivery keeps its first receipt time.
     // Discord signs its links anew every day; the same post is still one receipt.
-    const same = JSON.stringify(post).replace(/(https:\/\/(?:cdn|media)\.discordapp\.(?:com|net)\/[^"\s?\\]*)\?[^"\s\\]*/g, "$1");
+    const same = JSON.stringify(post).replace(/(https:\/\/(?:cdn|media)\.discordapp\.(?:com|net)\/[^"\s?\\]*)\?[^"\s\\<>()]*/g, "$1");
     const digest = createHash("sha256").update(same).digest("hex");
     await keepEvidence(id, "receipt:" + digest,
       JSON.stringify({ post, receivedAt: now.toISOString(), lookedBack }));

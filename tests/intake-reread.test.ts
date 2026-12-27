@@ -79,17 +79,25 @@ describe.skipIf(!process.env.DATABASE_URL)("a post seen again", () => {
     expect(await trades()).toMatchObject([{ stop:95 }]);
     expect(await store.postsWaiting()).toHaveLength(0);
   });
-  it.each([["fails", () => Promise.reject(new Error("no table"))], ["hangs", () => new Promise<void>(() => {})]])(
-    "stores, reads and trades a post once when the history %s", async (_, write) => {
-    const history = vi.spyOn(store, "appendEvidence").mockImplementation(write);
+  it("stores, reads and trades a post once when its history fails or hangs, and lets one hanging write do", async () => {
+    let free = () => {};
+    const history = vi.spyOn(store, "appendEvidence").mockRejectedValue(new Error("no table"));
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       await read(post(), long());
       expect(history).toHaveBeenCalledTimes(2);
-      expect(asked).toHaveLength(1);
-      expect(await trades()).toHaveLength(1);
+      history.mockClear().mockImplementation(() => new Promise<void>((done) => { free = done; }));
+      await read(post({messageId:"m2",text:"ETH long"}), long({instrument:"ETH"}));
+      expect(history).toHaveBeenCalledTimes(1);
+      expect(asked).toHaveLength(2);
+      expect(await trades()).toHaveLength(2);
       expect(await store.postsWaiting()).toHaveLength(0);
-    } finally { history.mockRestore(); error.mockRestore(); }
+      free();
+      await new Promise(setImmediate);
+      history.mockResolvedValue(undefined);
+      await intake.ingestPost(post({messageId:"m3"}));
+      expect(history).toHaveBeenCalledTimes(2);
+    } finally { free(); history.mockRestore(); error.mockRestore(); }
   }, 15000);
   it("keeps one receipt of a post whose Discord links were only signed again", async () => {
     const {sql} = await import("../server/db");
@@ -475,6 +483,10 @@ describe.skipIf(!process.env.DATABASE_URL)("a post seen again", () => {
       expect(await (await replay(true,true)).json()).toMatchObject({original:{kind:"noise"},opus:{kind:"trade"}});
       expect(await stamp()).toBe(before);
       expect(answers).toHaveLength(0);
+      // A chart Opus cannot open is not paid for, also when asked for by its id.
+      await store.set("posts","discord__b",JSON.stringify({...post({messageId:"b",postedAt:now,text:"https://www.tradingview.com/chart/ABcd1234/"}),
+        receivedAt:now,status:"noise",coach:COACH,result:{kind:"noise",writes:0}}),now);
+      expect((await fetch(base+"replay",{method:"POST",headers,body:JSON.stringify({id:"discord__b",confirm:true})})).status).toBe(404);
       // Failed attempts count toward the day's hundred too, and past it nothing reaches the model.
       for (let i = 1; i < 100; i++) expect((await replay(true, true)).status).toBe(502);
       answers.push([long()]);
