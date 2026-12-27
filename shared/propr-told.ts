@@ -3,7 +3,7 @@
  * Pure, so the wording is tested. The texts are Telegram's HTML: whatever comes from outside goes through `esc`.
  */
 import { MINUS, fmtFees, fmtMoney } from "./metrics";
-import { PROPR_RULES, livePart, stopRisk, type LivePosition, type LiveTrade, type ProprLive } from "./propr-live";
+import { PROPR_RULES, challengeEnds, livePart, stopRisk, type LivePosition, type LiveTrade, type ProprLive } from "./propr-live";
 
 export const esc = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const px = (x: number): string => String(Number(x.toPrecision(6)));
@@ -175,13 +175,15 @@ export function performanceText(d: ProprLive, names: Names, readAt: number, now:
     .sort((a, b) => b.x.pnl - a.x.pnl);
   const mean = (list: LiveTrade[]) => tally(list).r / list.length;
   const { day, total, size } = d;
+  const ends = challengeEnds(size, total ?? 0, day ?? null);
   return joined([
     [...head(d), ...ageOf(readAt, now)],
     day == null || total == null || !(size > 0)
       ? []
       : [
           `Target ${fmtMoney(total)} of ${fmtFees(size * PROPR_RULES.target)}`,
-          `Room today ${fmtFees(Math.max(0, size * PROPR_RULES.day + Math.min(0, day)))} · in all ${fmtFees(Math.max(0, size * PROPR_RULES.total + Math.min(0, total)))}`,
+          // The day's room is never more than the room in all: where the limit in all comes first, that is the one.
+          `Room today ${fmtFees((ends.daily ?? ends.fail).room)} · in all ${fmtFees(ends.fail.room)}`,
         ],
     ended.length
       ? [

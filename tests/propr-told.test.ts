@@ -58,7 +58,7 @@ describe("the Propr account in words", () => {
   it("adds the results up in all, by coach and against the challenge's limits", () => {
     const d = doc({ day: -50, trades: [ended("a", 200, H), ended("b", -100, 2 * H), ended("c", 50, 9 * 24 * H, { source: "coach-b" }), trade({ id: "never", state: "done", filledAt: undefined, closedAt: NOW, pnl: 0 })] });
     const text = performanceText(d, names, NOW, NOW);
-    expect(text).toContain("Target +$313 of $2,500.00\nRoom today $700.00 · in all $1,500.00");
+    expect(text).toContain("Target +$313 of $2,500.00\nRoom today $710.88 · in all $1,812.50");
     expect(text).toContain("Closed +$150 · +1.5R · 3 trades\n7 days +$100 · +1.0R · 2 trades\nWon 67% · average win +1.3R · loss −1.0R");
     expect(text).toContain("<b>By coach</b>\nAnn &lt;A&amp;B&gt; +$100 · +1.0R · 2 trades\nBen +$50.00 · +0.5R · 1 trade");
     expect(historyText(doc({ trades: [ended("z", -0.3, H)] }), names)).toContain("−$0.30 · 0.0R");
