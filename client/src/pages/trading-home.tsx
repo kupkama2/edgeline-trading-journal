@@ -1,6 +1,6 @@
 import { waitingPlans, stopRisk, waitingSetId } from "@/lib/waiting-plans";
 import { usePositionBars, warmRow } from "@/lib/position-bars";
-import { TradeDrawer } from "@/components/trade-drawer";
+import { TradeExpansion } from "@/components/trade-expansion";
 import { groupExits } from "@/lib/group-exits";
 import { tradeGrid } from "@/components/trade-line";
 import { homePosition } from "@/lib/home-position";
@@ -116,7 +116,7 @@ function BookRows({ rows, orders, loading, partial }: { rows: Row[]; orders?: bo
                     <span className="font-medium" title={orders ? "Estimated risk if all entries fill, before costs" : "Estimated result at the current stop, before costs"}><Risk row={r} partial={partial || loading}/></span>
                   </button>
                   {active && (
-                    <TradeDrawer symbol={r.market} side={r.side} source={r.source} facts={<span>Risk <Risk row={r} partial={partial || loading}/></span>} onClose={() => setPicked(undefined)}>
+                    <TradeExpansion symbol={r.market} onClose={() => setPicked(undefined)}>
                     <div className="space-y-2">
                       <Suspense fallback={<div className="h-96 animate-pulse bg-secondary"/>}>
                         <TradeTerminalChart personal focus symbol={r.market} binancePair={r.href.startsWith("/terminal/")} height={390} testId="home-chart"
@@ -134,15 +134,13 @@ function BookRows({ rows, orders, loading, partial }: { rows: Row[]; orders?: bo
                         {orders && r.entries?.map((e,i) => <span key={e.key}>Entry{r.entries!.length > 1 && " " + (i+1)} <EntryGap entry={e.price} mark={r.mark}/></span>)}
                         {r.average != null && <span title="Average entry if all of them fill">Avg {number(r.average)}</span>}
                         {r.exits?.map(e => <span key={e.key}>{isStop(e.kind) ? "Stop" : "Target"} {distance(e.price, r.mark) ?? "—"}{!orders && e.size != null && r.size != null && e.size < r.size * (1 - 1e-9) ? ` · ${number(e.size)} of ${number(r.size)}` : ""}</span>)}
-                        {orders ? null : <><b className={tone(r.pnl)}>{r.pnl == null ? "—" : fmtMoney(r.pnl)}</b>
-                          <b className={tone(r.r)}>{r.r == null ? "—" : fmtR(r.r)}</b></>}
                         {size != null && <span>Size {number(size)}</span>}
                         <Link className={`${link} ml-auto text-foreground`} href={r.href}>
                           {r.href.startsWith("/terminal") ? "Open Terminal" : r.href === "/calls/propr" ? "Open Propr" : "View trade"} <ArrowUpRight size={14}/>
                         </Link>
                       </div>
                     </div>
-                    </TradeDrawer>
+                    </TradeExpansion>
                   )}
                 </div>
               );

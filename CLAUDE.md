@@ -40,7 +40,9 @@ The owner's standing rules for every screen:
 - **One line per item in a list**: who, what, which way, the one figure that
   matters. No notes, no badges that restate the figure.
 - **No buttons on list rows.** Clicking the item opens its own page; the
-  settings and actions (mark done, hide, stop, target) live there.
+  settings and actions (mark done, hide, stop, target) live there. In V5 a
+  trade or waiting setup opens its chart directly below its row instead, with
+  the actions below the chart; clicking the row again closes it.
 - **Design, not decoration.** Give lists visual structure (alignment, a
   small bar or marker) instead of more text.
 - **Colour has one meaning each**: green/red for up/down and money, orange
