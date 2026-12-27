@@ -69,7 +69,7 @@ export function IntakeHealth({ beat }: {beat?: string}) {
           {!!data.candidates.length && (running ? <button className={button} onClick={() => stop.current=true}>Stop after this post</button> :
             <button type="button" className={button} disabled={!next.length} onClick={replay}>{next.length ? "Compare next " + next.length : !data.available ? "Replay unavailable or limit reached" : "Batch complete"}</button>)}
         </div>
-        {!!data.missingMedia && <p role="status" className="text-muted-foreground">{data.missingMedia} skipped · missing text or static chart</p>}
+        {!!data.missingMedia && <p role="status" className="text-muted-foreground">{data.missingMedia} skipped · chart or text missing</p>}
         {!data.candidates.length && !data.missingMedia && <p role="status" className="text-amber-500">{data.week?.saved === 0
           ? "No valid Discord posts in the last 7 days. Check the reader and channel mapping. Scheduled call summaries cannot be replayed."
           : "No eligible posts. Replay requires an unedited Discord original with a saved call, trade or noise classification."}</p>}

@@ -49,6 +49,11 @@ it("distinguishes no Discord history from edited, unread and older eligible post
   ],now)).toMatchObject({posts:2,week:{saved:3,edited:1,eligible:1},candidates:["old"]});
 });
 
+it("leaves out an archived post when Opus would not get all its pictures", () => {
+  const imageUrls = Array.from({length:5},(_,i) => "https://example.org/" + i + ".png");
+  const many = {...post,imageUrls};
+  expect(report([{id:"a",post:{...many,status:"archived"}},{id:"b",post:many}],now)).toMatchObject({candidates:["b"],missingMedia:1});
+});
 it("passes a URL-only static share to Opus as an image and skips unreadable link-only posts before billing", async () => {
   create.mockClear();
   create.mockResolvedValue({stop_reason:"end_turn",content:[{type:"text",text:'{"kind":"noise"}'}]});

@@ -89,6 +89,18 @@ async function noteEdit(id: string, post: IntakePost, now: Date): Promise<boolea
   return true;
 }
 
+const EVIDENCE_WAIT_MS = 2000;
+/** The history is a record only: a write that fails or hangs never holds up a post, or a stop in it, nor has it read again. */
+async function keepEvidence(id: string, key: string, body: string): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error("too slow")), EVIDENCE_WAIT_MS); });
+  try {
+    await Promise.race([callSheetStore.appendEvidence(id, key, body), late]);
+  } catch (err: any) {
+    console.error(`[intake] history of ${id} not kept: ${String(err?.code ?? err?.name ?? "error")}`);
+  } finally { clearTimeout(timer); }
+}
+
 /**
  * Store a post once. Returns whether it was new. The heartbeat moves either way, so a re-sent post still says the channel is alive.
  * `lookedBack`: an older message fetched again only to see whether it was edited.
@@ -98,8 +110,10 @@ export async function ingestPost(post: IntakePost, now = new Date(), lookedBack 
   if (post.source !== "youtube") {
     // Capture even a short edit or a replacement image that won't requeue
     // the live post. A retried delivery keeps its first receipt time.
-    const digest = createHash("sha256").update(JSON.stringify(post)).digest("hex");
-    await callSheetStore.appendEvidence(id, "receipt:" + digest,
+    // Discord signs its links anew every day; the same post is still one receipt.
+    const same = JSON.stringify(post).replace(/(https:\/\/(?:cdn|media)\.discordapp\.(?:com|net)\/[^"\s?\\]*)\?[^"\s\\]*/g, "$1");
+    const digest = createHash("sha256").update(same).digest("hex");
+    await keepEvidence(id, "receipt:" + digest,
       JSON.stringify({ post, receivedAt: now.toISOString(), lookedBack }));
   }
   await changeIntakeMeta((m) => withHeartbeat(m, post), now);
@@ -244,7 +258,7 @@ export function parsePending(limit = 25, now = Date.now()): Promise<number> {
         // Preserve the actual interpretation even if a newer revision wins
         // the version check. This entry is evidence, never proof of a write.
         if (post.source !== "youtube") {
-          await callSheetStore.appendEvidence(id, "read:" + randomUUID(), JSON.stringify({
+          await keepEvidence(id, "read:" + randomUUID(), JSON.stringify({
             version, post, finishedAt: new Date().toISOString(),
             attempts: "attempts" in read ? read.attempts : [],
             usage: "usage" in read ? read.usage.slice(post.usage?.length ?? 0) : [],

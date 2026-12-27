@@ -24,9 +24,12 @@ async function recent(now: number): Promise<Row[]> {
 const eligible = (p: StoredPost) => !p.reworded && !p.editedAt && !p.missingImages && (["noise","archived"].includes(p.status) && p.result?.kind === "noise"
   || ["parsed","archived"].includes(p.status) && !!p.reading && ["call","trade"].includes(p.result?.kind ?? ""));
 
+/** Nothing to read, or an archived post whose first reader saw a picture that Opus would not get. */
+const unfit = (p: StoredPost) => { const e = evidence(p); return e.missing || (p.status === "archived" && !e.whole); };
+
 export function report(rows: Row[], now: number): IntakeReport {
   const saved = rows.filter(r => eligible(r.post));
-  const candidates = saved.filter(r => !evidence(r.post).missing);
+  const candidates = saved.filter(r => !unfit(r.post));
   const today = rows.map(r => r.post).filter(p => time(p) >= now - DAY);
   const measured = today.filter(p => p.usage?.length);
   const usage = measured.flatMap(p => p.usage ?? []);
@@ -91,7 +94,7 @@ export function registerIntakeReport(app: Express) {
     try {
       const rows = await recent(Date.now());
       const row = rows.find(r => r.id === req.body.id && eligible(r.post));
-      if (!row || evidence(row.post).missing) return res.sendStatus(404);
+      if (!row || unfit(row.post)) return res.sendStatus(404);
       const roster = JSON.parse((await store.get("meta","sources"))?.body ?? "{}").sources ?? {};
       const files = await store.list("brain");
       budget.used++;

@@ -24,22 +24,27 @@ function picture(raw: string, attachment: boolean): string | null {
 }
 
 export function evidence(post: Pick<IntakePost, "text" | "imageUrls" | "links">) {
-  const images = new Set<string>();
+  const images = new Map<string, string>();
   const skipped = new Set<string>();
   const add = (raw: string, attachment: boolean) => {
     const url = picture(raw, attachment);
-    if (url) images.add(url);
-    else skipped.add(raw);
+    if (!url) { skipped.add(raw); return; }
+    // Discord serves one file from two hosts, signed differently.
+    const u = new URL(url);
+    const file = discord.has(u.hostname) ? u.pathname : url;
+    if (!images.has(file)) images.set(file, url);
   };
   post.imageUrls.forEach(s => add(s, true));
+  // Every picture of the post itself goes along.
+  const whole = images.size <= 4 && !skipped.size;
   for (const raw of [...post.links, ...(post.text.match(webLinks) ?? [])]) {
     const link = trimLink(raw);
     if (!post.imageUrls.includes(link)) add(link, false);
   }
-  const urls = Array.from(images).slice(0, 4);
+  const urls = Array.from(images.values()).slice(0, 4);
   const omitted = images.size - urls.length;
   const text = post.text.replace(webLinks, "").replace(/[\s<>()[\],.!]+/g, "");
-  return { urls, sent: urls.length, skipped: skipped.size, omitted, missing: !text && !urls.length };
+  return { urls, sent: urls.length, skipped: skipped.size, omitted, whole, missing: !text && !urls.length };
 }
 
 const management = /\b(?:sl|tp\d*|stop(?:s|ped| loss)?|targets?|breakeven|break even|trim(?:med)?|clos(?:e|ed|ing)|cancel(?:led|ed)?|took profits?|scaled? out)\b/i;
