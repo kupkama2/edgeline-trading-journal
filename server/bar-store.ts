@@ -29,6 +29,11 @@ import { Turn } from "./read-turn";
 /** One read from the venue: the bars with open times from `from` to `to`. `turn`: its place in the venue's queue. */
 export type BarRead = (from: number, to: number, allowLateStart: boolean, maxBars: number, turn: Turn) => Promise<CandleRead>;
 
+/** How far behind a series may be and still be drawn at once while it catches up. */
+const STALE_MS = 10 * 60_000;
+/** The same for what is read beside a chart, as long as no bar has closed since: only the forming one is behind. */
+const BESIDE_STALE_MS = 60 * 60_000;
+
 /** How long a series is current before the next ask tops it up. */
 const FRESH_MS: Record<string, number> = { "1m": 15_000, "5m": 30_000, "15m": 60_000, "1h": 2 * 60_000, "4h": 5 * 60_000, "1d": 10 * 60_000 };
 export const PER_SERIES = 3_000;
@@ -191,10 +196,13 @@ export async function liveBars(
   const covered = s.syncedAt > 0 && s.from <= from;
   const fresh = covered && now - s.syncedAt < (FRESH_MS[interval] ?? 60_000);
   if (fresh) return cut(s, from, to, maxBars);
-  if (covered && opts.staleOk && now - s.syncedAt < 10 * 60_000) {
+  // A market's other timeframes wait longest in the venue's queue, for a read that mostly brings nothing but the forming bar.
+  const noneClosed = turn.lane === "beside" && Math.floor(now / bar) === Math.floor(s.syncedAt / bar);
+  if (covered && opts.staleOk && now - s.syncedAt < (noneClosed ? BESIDE_STALE_MS : STALE_MS)) {
     // Drawn now from what is held; the series catches up behind it for the next ask.
     // Whoever asked has their answer and may go; the read is still wanted.
-    const behind = new Turn(turn.lane);
+    // Of a market's other timeframes, one somebody still waits for goes first.
+    const behind = new Turn(noneClosed ? "ahead" : turn.lane);
     if (s.busy) s.turn?.join(behind);
     else void run(key, s, from, now, read, opts.allowLateStart ?? false, chart, behind).catch(() => {});
     return cut(s, from, to, maxBars);

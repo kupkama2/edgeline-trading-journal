@@ -63,3 +63,47 @@ it("does not lose the refresh of a market opened while its bars were being read 
   expect(held()).toBe(2);
   stop();
 });
+
+it("reads a timeframe again when it goes from beside the chart to being the chart", async () => {
+  const leave4h = putOnScreen("SOL", "4h", "hyperliquid");
+  void queryClient.prefetchQuery(query());
+  await settle();
+  sent[0].answer(1);
+  await settle();
+  leave = putOnScreen("SOL", "15m", "hyperliquid");
+  leave4h();
+  // What is held stays up meanwhile.
+  expect(held()).toBe(1);
+  await settle();
+  expect(sent.map((s) => s.why)).toEqual(["beside", "chart"]);
+  sent[1].answer(2);
+  await settle();
+  expect(held()).toBe(2);
+  // Read as the chart: gone back to, it is not asked for again.
+  leave();
+  leave = putOnScreen("SOL", "15m", "hyperliquid");
+  await settle();
+  expect(sent).toHaveLength(2);
+});
+
+it("reads it again on coming back when the chart was left before that answer was in", async () => {
+  const keep = putOnScreen("SOL", "4h", "hyperliquid");
+  void queryClient.prefetchQuery(query());
+  await settle();
+  sent[0].answer(1);
+  await settle();
+  const away = putOnScreen("SOL", "15m", "hyperliquid");
+  const stop = new QueryObserver(queryClient, query()).subscribe(() => {});
+  await settle();
+  stop();
+  away();
+  await settle();
+  expect(sent[1].signal?.aborted).toBe(true);
+  leave = putOnScreen("SOL", "15m", "hyperliquid");
+  await settle();
+  expect(sent.map((s) => s.why)).toEqual(["beside", "chart", "chart"]);
+  sent[2].answer(3);
+  await settle();
+  expect(held()).toBe(3);
+  keep();
+});
