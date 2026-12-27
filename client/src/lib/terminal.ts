@@ -411,18 +411,18 @@ const NO_TAIL: Map<number, Candle> = new Map();
  * `held`: the history is still the market shown before, so the new market's live bars are kept off it.
  * `foldMs`: the bars are wanted folded into a longer timeframe (lib/timeframes.ts); `interval` is the feed's.
  */
-export function useLiveKlines(symbol: string | null, interval: string, history: Candle[], feed: Feed = "binance", held = false, foldMs: number | null = null): { candles: Candle[]; live: boolean } {
+export function useLiveKlines(symbol: string | null, interval: string, history: Candle[], feed: Feed = "binance", held = false, foldMs: number | null = null): { candles: Candle[]; live: boolean; tick:number } {
   useOnScreen(symbol, interval, feed);
   // The live bars with the stream they came from: another market's are not this one's price, not even for the one
   // drawing between a switch and the new stream.
   const stream = `${feed}:${symbol}:${interval}`;
-  const [kept, setKept] = useState({ of: stream, bars: NO_TAIL });
+  const [kept, setKept] = useState({ of: stream, bars: NO_TAIL, tick:0 });
   const tail = kept.of === stream ? kept.bars : NO_TAIL;
   const [live, setLive] = useState(false);
   const every = useRef(200);
   every.current = liveEveryMs(foldMs ?? feedBarMs(interval));
   useEffect(() => {
-    setKept({ of: stream, bars: NO_TAIL });
+    setKept({ of: stream, bars: NO_TAIL, tick:0 });
     setLive(false);
     // The Call Sheet's delayed source has no stream: its bars arrive with the history's own refetch.
     if (!symbol || feed === "sheet") return;
@@ -431,7 +431,7 @@ export function useLiveKlines(symbol: string | null, interval: string, history: 
     const pending = new Map<number, Candle>();
     let shown = new Map<number, Candle>();
     let timer: ReturnType<typeof setTimeout> | null = null;
-    let since = 0;
+    let since = 0, received = 0;
     const flush = () => {
       timer = null;
       if (pending.size === 0) return;
@@ -446,7 +446,7 @@ export function useLiveKlines(symbol: string | null, interval: string, history: 
       // Only the last few bars live here; history is the server's.
       for (const key of Array.from(next.keys()).sort((a, b) => a - b).slice(0, -5)) next.delete(key);
       shown = next;
-      setKept({ of: stream, bars: next });
+      setKept({ of: stream, bars: next, tick:received });
     };
     const close = keepStream({
       url: feed === "hyperliquid" ? HL_WS : `${KLINE_WS}/ws/${symbol.toLowerCase()}@kline_${interval}`,
@@ -470,6 +470,7 @@ export function useLiveKlines(symbol: string | null, interval: string, history: 
           const bar: Candle = { t: Number(k.t), o: Number(k.o), h: Number(k.h), l: Number(k.l), c: Number(k.c), v: Number(k.v), ...(k.V != null ? { tb: Number(k.V) } : {}) };
           const was = pending.get(bar.t) ?? shown.get(bar.t);
           if (was && was.o === bar.o && was.h === bar.h && was.l === bar.l && was.c === bar.c && was.v === bar.v) return;
+          if (bar.t >= Math.max(...shown.keys(),...pending.keys())) received = Date.now();
           pending.set(bar.t, bar);
           if (!since) since = performance.now();
           if (!timer) timer = setTimeout(flush, every.current);
@@ -506,7 +507,7 @@ export function useLiveKlines(symbol: string | null, interval: string, history: 
     const fresh = Array.from(tail.values()).sort((a, b) => a.t - b.t);
     return foldMs ? foldWithLive(history, settled, fresh, foldMs) : withLiveBars(history, fresh);
   }, [history, settled, tail, held, foldMs]);
-  return { candles, live };
+  return { candles, live, tick:live && kept.of===stream && !held && Math.max(...tail.keys()) >= (history.at(-1)?.t ?? Infinity) ? kept.tick : 0 };
 }
 
 export function useReviewTrade() {

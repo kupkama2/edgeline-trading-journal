@@ -147,7 +147,7 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
   const [statusOpen, setStatusOpen] = useState(false);
   const [location, navigate] = useLocation();
   const trading = focus && !!session?.admin;
-  const terminal = trading && (location === "/terminal" || location.startsWith("/terminal/"));
+  const terminal = trading && (location === "/terminal" || location === "/continuations" || location.startsWith("/terminal/"));
   const navKey = trading ? scopedKey("edgeline.nav.v5") : undefined;
   const [fixed, setFixed] = useState(() => {
     try { return !!navKey && localStorage.getItem(navKey + ".fixed") === "1"; } catch { return false; }

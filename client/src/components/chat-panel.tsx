@@ -163,7 +163,7 @@ function SetUpRow({ s }: { s: ChatSetup }) {
   const [, navigate] = useLocation();
   const go = (v: { entry: number; stop: number; target: number | null }) => {
     if (!setUpTrade({ coin: s.coin, side: s.side, ...v, from: "chat" })) return;
-    if (!/^#\/terminal/.test(window.location.hash)) navigate("/terminal");
+    if (!/^#\/(terminal|continuations)/.test(window.location.hash)) navigate("/terminal");
   };
   const btn = "inline-flex items-center gap-1 rounded bg-primary px-1.5 py-0.5 font-sans text-[11px] font-medium text-white hover:bg-primary/90";
   return (
@@ -385,7 +385,7 @@ export default function ChatPanel({ onFold, onBusy, headExtra }: { onFold: () =>
             if (made && fill) {
               const v = fill.version === "mine" && made.mine ? made.mine : { entry: made.entry, stop: made.stop, target: made.targets[0] ?? null };
               const risk = { hl: typeof fill.hyperliquid === "number" ? fill.hyperliquid : undefined, ownit: typeof fill.ownit === "number" ? fill.ownit : undefined };
-              if (setUpTrade({ coin: made.coin, side: made.side, ...v, from: "chat", risk, arm: true }) && !/^#\/terminal/.test(window.location.hash)) navigate("/terminal");
+              if (setUpTrade({ coin: made.coin, side: made.side, ...v, from: "chat", risk, arm: true }) && !/^#\/(terminal|continuations)/.test(window.location.hash)) navigate("/terminal");
             }
           }
           // Lines, boxes and notes it was asked to draw: added to the trader's drawings once the server took them.
