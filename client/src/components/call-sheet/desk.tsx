@@ -1,4 +1,5 @@
 import { TradeLine, tradeButton } from "@/components/trade-line";
+import { coachSetup } from "@/lib/call-progress";
 import { AuditButton } from "./audit";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { EntryGap, TradeRange } from "@/components/trade-range";
@@ -7,7 +8,7 @@ import { Fragment, useMemo, useState } from "react";
 import { downColor, upColor } from "@/lib/chart-theme";
 import { CARRY_DAYS, INST_NAME, biasText, coachName, coachShort, lastPrice, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
 import { coachRoles, deskAhead, deskDaily, deskSignals, postedRR, tradingViewSymbol, type AheadBlock } from "@shared/call-sheet-desk";
-import { entryAway, entryRange, postedMark, tradeStart } from "@shared/call-sheet-trades";
+import { isInferred, entryAway, entryRange, postedMark, tradeStart } from "@shared/call-sheet-trades";
 import { type CallSheet } from "@/lib/call-sheet";
 import CallChart, { type ChartLevel, type ChartMark } from "./call-chart";
 import { BiasBadge, CARD, CHIP, CallLink, CoachTag, CopyForTv, LABEL, TerminalLink, LeadLine, LevelLadder, MINI, Plan, ResultR, SideBadge, StatusBadge, chartLevels, fmtDay, fmtWhen, triggerLevel } from "./bits";
@@ -39,10 +40,12 @@ function TradingViewLink({ k, src }: { k: string; src?: string }) {
 }
 
 /** A coach's live trade to copy: entry, stop and target exactly as posted, drawn on the price they belong to. */
-function SignalCard({ ctx, t, isNew, open, onToggle }: { ctx: CallCtx; t: CoachTrade; isNew: boolean; open: boolean; onToggle: () => void }) {
+function SignalCard({ ctx, t:sheet, isNew, open, onToggle }: { ctx: CallCtx; t: CoachTrade; isNew: boolean; open: boolean; onToggle: () => void }) {
   const focus = useLayout().version === "v5";
+  const t = focus ? coachSetup(sheet) : sheet;
   const k = t.instrument || "";
   const rr = postedRR(t);
+  const modeled = (["entry","stop","target"] as const).some(key=>isInferred(t,key));
   const px = lastPrice(ctx.candles, k);
   // How far price is from the limit, as one number.
   const range = entryRange(t);
@@ -70,7 +73,7 @@ function SignalCard({ ctx, t, isNew, open, onToggle }: { ctx: CallCtx; t: CoachT
           source={<>{isNew && <span className="text-primary">New</span>}<CoachTag ctx={ctx} id={t.source} short /></>}
           range={!open && <TradeRange order={range && px != null ? Math.min(range.hi, Math.max(range.lo, px)) : t.entry} mark={px} stop={t.stop} target={t.target} short={t.side === "short"} />}
           amount={<EntryGap entry={t.entry} mark={px} zone={range} />}
-          result={rr ? <b title="Planned reward to risk">{rr.toFixed(1)}R</b> : "—"}
+          result={rr ? <b title={modeled ? "Inferred level · modeled reward to risk" : "Planned reward to risk"}>{modeled && "≈ "}{rr.toFixed(1)}R</b> : "—"}
         /> : <>
         {isNew && <span className="h-1.5 w-1.5 rounded-full bg-primary" title="New" />}
         <CoachTag ctx={ctx} id={t.source} short />

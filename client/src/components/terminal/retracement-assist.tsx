@@ -4,7 +4,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { num } from "@/components/trade-shared";
 import { useToast } from "@/hooks/use-toast";
 import { currentList, marketsOf, useWatchlists, type ListMarket } from "@/lib/watchlists";
-import { approach, evidence, canNotify, distanceToDeep, guidesFromChart, reachedDeep, reactions, type Guide, type Reaction } from "@shared/drawing-continuations";
+import { setupSnapshot, reactionReason, approach, evidence, canNotify, distanceToDeep, guidesFromChart, reachedDeep, reactions, type Guide, type Reaction } from "@shared/drawing-continuations";
 import { ContinuationHistory, ContinuationScan } from "./continuation-scan";
 import type { Candle } from "@/lib/terminal";
 import { tfMs } from "@/lib/timeframes";
@@ -211,6 +211,19 @@ export function useRetracementAssist(market:string, interval:string, recent:Cand
       cancel();
     },
   } : undefined;
+  // Evaluate extra drawings only on submission. A missing drawing or a
+  // stale chart must not block an order or attach another market's context.
+  function setupAt(entry:number,side:Direction) {
+    if (!ready || hide || owner!==market || (snapshot && chart.symbol!==snapshot.symbol)) return;
+    try {
+      const current = inspect ? guides : json ? guidesFromChart(json,bars,interval,ms) : [];
+      const ref=active?.reference;
+      return setupSnapshot(entry,side,current,active && view && (!active.drawing || current.some(g=>g.id===active.drawing)) ? {
+        side:active.side,leg:view.leg,mean:view.mean,range:active.range,
+        higherTf:ref && ref.ms>ms ? ref.interval : undefined,
+      }:undefined);
+    } catch { return; }
+  }
   const control = <Popover open={open} onOpenChange={v => {cancel(); setOpen(v);}}>
     <PopoverTrigger asChild>
       <button type="button" className={action+" text-[11px] "+(active ? "bg-secondary text-foreground" : "text-muted-foreground")}
@@ -244,11 +257,12 @@ export function useRetracementAssist(market:string, interval:string, recent:Cand
             <span className="text-muted-foreground">{date(r.t)}</span>
           </button>)}
         </div>}
-        {!choices.length && !idea && <p className="px-2 text-muted-foreground">{guides.length ? "No fresh reaction in the last 120 bars." : "No supported drawings in loaded candles."}</p>}
-        {existing.length>0 && <details className="px-2 text-muted-foreground">
+        {!choices.length && !idea && <p className="px-2 text-muted-foreground">{guides.length ? "No fresh setup · see drawings below" : "No supported drawings in loaded candles."}</p>}
+        {existing.length>0 && <details open={!choices.length && !idea} className="px-2 text-muted-foreground">
           <summary className="cursor-pointer">Recognized drawings · {existing.length}</summary>
           {existing.map(g=><div key={g.id} className="flex items-center justify-between gap-2 py-1">
-            <span>{g.fib ? "Fib" : g.range ? "≈ Profile" : g.name}</span>
+            <span>{g.fib ? "Fib" : g.range ? "≈ Profile" : g.name}
+              <span className="block text-[11px]">{reactionReason(g.id,matches,choices,idea?.side,idea?.origin?.t)}</span></span>
             <span>{g.fib ? num(g.fib.from)+" → "+num(g.fib.to) : g.range ? date(g.range.from)+" → "+date(g.range.to) : g.curve ? date(g.since) : num(g.price)}</span>
           </div>)}
         </details>}
@@ -303,5 +317,5 @@ export function useRetracementAssist(market:string, interval:string, recent:Cand
       </>}
     </PopoverContent>
   </Popover>;
-  return { control, picker, view, onDrawings, onHistory };
+  return { control, picker, view, onDrawings, onHistory, setupAt };
 }

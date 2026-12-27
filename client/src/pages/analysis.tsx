@@ -204,7 +204,8 @@ export default function Analysis({ embedded = false, overview = false }: { embed
   const { denom } = useDenom();
   const { data: trades = [], isLoading } = useStatTrades();
   const { data: tags = [] } = useMistakeTags();
-  const scoped = useStyleScopedTrades(trades);
+  const filtered = useStyleScopedTrades(trades);
+  const scoped = useMemo(()=>overview ? filtered.filter(t=>!t.paper) : filtered,[filtered,overview]);
   const [, navigate] = useLocation();
   const [tab, setTab] = useState<TabId>("hour");
   const [importOpen, setImportOpen] = useState(false);

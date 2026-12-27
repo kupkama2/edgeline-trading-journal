@@ -482,9 +482,9 @@ export interface Running {
   netR: number | null;
   tracked: number;
 }
-/** Trades opened or closed in the last day and a half, and anything open heard of this week. */
+/** Keep open calls discoverable regardless of age. */
 export function runningTrades(ctx: CallCtx): Running {
-  const base = ctx.trades.filter((t) => !isHidden(ctx, t.source) && (ctx.now - tradeTime(t) <= DAY_AND_HALF || (t.status === "open" && ctx.now - tradeTime(t) <= WEEK)));
+  const base = ctx.trades.filter((t) => !isHidden(ctx, t.source) && (ctx.now - tradeTime(t) <= DAY_AND_HALF || t.status === "open"));
   const hidden = base.filter((t) => isUntracked(ctx, t));
   const list = base.filter((t) => !isUntracked(ctx, t));
   const thin = list.filter((t) => t.status === "open" && !isNum(t.entry));

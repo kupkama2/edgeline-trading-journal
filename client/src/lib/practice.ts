@@ -2,11 +2,11 @@ import { gradeOf, GRADE_META, MIN_GRADED, type Axis } from "@shared/grades";
 import type { Trade } from "@shared/schema";
 import type { Candle } from "@/components/chart/bits";
 
-type Setup = Pick<Trade, "direction" | "entryPrice" | "initialStop" | "initialTarget">;
+type Setup = Pick<Trade, "direction" | "entryPrice" | "initialStop" | "initialTarget"> & Partial<Pick<Trade,"targetSource">>;
 export function practicePlan(t: Setup) {
   const sign = t.direction === "short" ? -1 : 1;
   const entry = t.entryPrice, stop = t.initialStop, target = t.initialTarget;
-  if (!stop || !target || ![entry,stop,target].every(x => Number.isFinite(x) && x > 0)) return null;
+  if (t.targetSource === "default" || !stop || !target || ![entry,stop,target].every(x => Number.isFinite(x) && x > 0)) return null;
   const risk = sign * (entry - stop);
   return risk > 0 && sign * (target - entry) > 0 ? {entry,stop,target,risk,sign} : null;
 }

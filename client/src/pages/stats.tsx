@@ -1,29 +1,10 @@
 import { Practice } from "@/components/chart/practice";
 import { useLayout } from "@/lib/layout";
-/**
- * Everything the log adds up to, on one tab.
- *
- * Dashboard and Analysis were two nav items asking the same question from
- * different angles, and the split forced a choice before you knew which half
- * held the answer — so both were visited every time. They are one page now,
- * with a switch between the two halves:
- *
- *   Edge     — what the record is worth: equity, the distribution behind the
- *              expectancy, how far trades travelled, the slices, the
- *              simulation, the trades you skipped.
- *   Habits   — what you did with it: management against the untouched plan,
- *              exit quality, what the demons cost, the XP and the weekly
- *              review.
- *
- * The two halves keep their own files; this is the shell that owns the page
- * title, the book switcher and the switch. Both halves render lazily — only
- * the visible one is mounted, so the heavy charts on the other side cost
- * nothing until asked for.
- */
+import { EvidenceList, SetupGroups } from "@/components/trade-evidence";
 import { useStatTrades } from "@/lib/stat-trades";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useRoute } from "wouter";
-import { BarChart3, Repeat } from "lucide-react";
+import { BarChart3, Repeat, Crosshair, ListChecks } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatsOverview } from "@/components/stats-overview";
 import { StatsFilters } from "@/components/stats-filters";
@@ -46,7 +27,13 @@ const HALVES = [
   { id: "habits", label: "Habits", icon: Repeat },
 ] as const;
 
-type Half = (typeof HALVES)[number]["id"];
+const sections = [
+  { id: "performance", label: "Performance", icon: BarChart3 },
+  { id: "edge", label: "Edge", icon: Crosshair },
+  { id: "execution", label: "Execution", icon: ListChecks },
+  { id: "habits", label: "Discipline", icon: Repeat },
+] as const;
+type Half = (typeof sections)[number]["id"];
 
 export default function Stats() {
   const focus = useLayout().version === "v5";
@@ -55,13 +42,15 @@ export default function Stats() {
   // /analysis silently shows whichever half was last looked at.
   const [onDashboard] = useRoute("/dashboard");
   const [onAnalysis] = useRoute("/analysis");
-  const [half, setHalf] = useState<Half>(onDashboard ? "habits" : "edge");
+  const [half, setHalf] = useState<Half>(onDashboard ? "habits" : focus && !onAnalysis ? "performance" : "edge");
+  const current = focus || half==="edge" || half==="habits" ? half : "edge";
   useEffect(() => {
     if (onDashboard) setHalf("habits");
     else if (onAnalysis) setHalf("edge");
   }, [onDashboard, onAnalysis]);
   const { data: trades = [], isLoading } = useStatTrades();
-  const scoped = useStyleScopedTrades(trades);
+  const filtered = useStyleScopedTrades(trades);
+  const scoped = useMemo(()=>focus ? filtered.filter(t=>!t.paper) : filtered,[focus,filtered]);
   const n = closedTrades(scoped).length;
   const { data: tags = [] } = useMistakeTags();
   const review = useReviewPressure();
@@ -71,11 +60,11 @@ export default function Stats() {
    * the loss and tilt guards all went on reading last quarter.
    */
   const { setView, view, spans } = useChapters();
-  // The stats open on the whole record, every chapter: one click narrows them to the current one.
+  // V5 inherits the chapter from Home. Keep guard scope intact on exit.
   useEffect(() => {
-    setView({ kind: "all" });
+    if (!focus) setView({ kind: "all" });
     return () => setView(CURRENT);
-  }, [setView]);
+  }, [setView, focus]);
 
   // The Stats link sits below the order book on Home, often a full screen down.
   useEffect(() => {
@@ -93,21 +82,21 @@ export default function Stats() {
 
   const tabs = (
       <div
-        className="inline-flex rounded-lg border border-border bg-secondary/30 p-0.5"
+        className="inline-flex max-w-full flex-wrap rounded-lg border border-border bg-secondary/30 p-0.5"
         role="tablist"
-        aria-label="Which half of the stats"
+        aria-label="Statistics section"
       >
-        {HALVES.map(({ id, label, icon: Icon }) => (
+        {(focus ? sections : HALVES).map(({ id, label, icon: Icon }) => (
           <button
             key={id}
             role="tab"
-            aria-selected={half === id}
+            aria-selected={current === id}
             onClick={() => setHalf(id)}
             // A pointer on its way to Habits starts the fetch before the click.
             onPointerEnter={id === "habits" ? () => void loadDashboard().catch(() => {}) : undefined}
             data-testid={`tab-stats-${id}`}
             className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-              half === id
+              current === id
                 ? "bg-background text-foreground shadow-sm"
                 : "text-muted-foreground hover:text-foreground"
             }`}
@@ -167,20 +156,29 @@ export default function Stats() {
         </div>
       </div>}
 
-      {/* The answer first, whichever half is open: the cards under the switch are its evidence. */}
-      {focus ? isLoading ? <Skeleton className="h-72 w-full" /> : <StatsOverview trades={scoped} tags={tags} /> : <StatsAnswerCard trades={scoped} tags={tags} />}
-
-      {tabs}
-
-      {half === "edge" && <PlacementCard trades={scoped} />}
-
-      {half === "edge" ? (
-        <Analysis embedded overview={focus} />
-      ) : (
-        <Suspense fallback={<Skeleton className="h-64 w-full" />}>
-          <Dashboard embedded />
-        </Suspense>
-      )}
+      {focus && tabs}
+      {focus && isLoading ? <Skeleton className="h-72 w-full" /> : focus ? <>
+        {current === "performance" && <>
+          <StatsOverview trades={scoped} tags={tags} />
+          <details className="rounded-lg border bg-card px-4 py-3">
+            <summary className="cursor-pointer text-sm font-medium hover:text-primary">Closed trades · {n}</summary>
+            <EvidenceList trades={closedTrades(scoped)} />
+          </details>
+        </>}
+        {current === "edge" && <><SetupGroups trades={scoped}/><Analysis embedded overview /></>}
+        {current === "execution" && <>
+          <PlacementCard trades={scoped} />
+          {!scoped.some(t=>t.status==="closed" && t.initialStop!=null && t.exitPrice!=null && !t.contract?.trim()) &&
+            <p className="text-sm text-muted-foreground">No eligible closed trades with recorded risk in this view.</p>}
+        </>}
+      </> : <>
+        <StatsAnswerCard trades={scoped} tags={tags} />
+        {tabs}
+        {current === "edge" && <><PlacementCard trades={scoped} /><Analysis embedded /></>}
+      </>}
+      {current === "habits" && <Suspense fallback={<Skeleton className="h-64 w-full" />}>
+        <Dashboard embedded />
+      </Suspense>}
     </div>
   );
 }

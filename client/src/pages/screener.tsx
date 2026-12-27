@@ -317,15 +317,13 @@ export default function ScreenerPage() {
               }}
             />}
           </div>
+          {run && Date.now() - Date.parse(run.at) > 75 * 60000 && <div role="status" data-testid="screener-stale" className="my-1 inline-flex rounded-md bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-500">
+            Scan {ageLabel(Date.now() - Date.parse(run.at))} old{status?.running ? " · Updating…" : " · Showing last results"}
+          </div>}
           <p className="text-[12px] text-muted-foreground" data-testid="screener-asof">
             {run ? (
               <>
                 Data as of <span className="font-mono text-foreground">{fmtPrague(run.at)}</span> Prague · bars to {new Date(run.barsTo).toISOString().slice(11, 16)}Z · {run.universe} coins · read in {(run.tookMs / 1000).toFixed(0)}s {viewOnly && " · the latest scan, to look at"}
-                {Date.now() - new Date(run.at).getTime() > 75 * 60_000 && !status?.running && (
-                  <span className="ml-1 text-amber-500" data-testid="screener-stale">
-                    · {ageLabel(Date.now() - new Date(run.at).getTime())} old
-                  </span>
-                )}
                 {run.breadth != null && " "}
                 {run.breadth != null && (
                   <span

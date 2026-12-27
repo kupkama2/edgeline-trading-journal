@@ -81,7 +81,7 @@ export function chartLevels(trade: TradeWithTags, draft?: LevelDraft): Level[] {
     draft && k in draft ? ((draft[k] as number | null) ?? null) : saved;
   const tps = draft?.extraTargets ?? parseExtraTargets(trade.extraTargets);
   const entry = said("entryPrice", trade.entryPrice);
-  const target = said("initialTarget", trade.initialTarget);
+  const target = said("initialTarget", trade.targetSource === "default" ? null : trade.initialTarget);
   const exit = said("exitPrice", trade.exitPrice);
   /*
    * Two stops, and which one the line is depends on who is asking.

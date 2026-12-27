@@ -18,6 +18,8 @@ import { COACH_RISK_MAX, COACH_RISK_MIN, LEVEL_CONFIDENCE, callConfidence, coach
 import { usePublicMode } from "@/lib/public-mode";
 import { coachColor, saveCallDoc } from "@/lib/call-sheet";
 import { ConfMark, SideWord, fmtCallTime, rText, tone } from "./record-bits";
+import { upColor, downColor } from "@/lib/chart-theme";
+import { paperBox } from "@shared/call-audit";
 import { TradeUnfold, type SectionProps } from "./traders";
 
 const TradeTerminalChart = lazy(() => import("@/components/coach-chart").then((m) => ({ default: m.TradeTerminalChart })));
@@ -215,6 +217,7 @@ export default function PilotSection({ sheet, arg, go }: Omit<SectionProps, "go"
     const r = p.state === "done" ? (wasFilled(p) ? p.r ?? null : null) : p.state === "open" ? liveR(p, d.marks[p.instrument]) : null;
     const way = WAYS.find(([id]) => id === wayOf(p))!;
     const call = ctx.trades.find((x) => x.id === p.id);
+    const box = paperBox(p);
     return (
       <div key={p.id} className="border-b border-border/50">
       <button type="button" onClick={() => setShown((x) => (x === p.id ? null : p.id))} aria-expanded={shown === p.id} className={focus ? tradeButton : `flex w-full items-center gap-3 px-1 py-1.5 text-left text-sm tabular-nums hover:bg-secondary/50`} data-testid={`pilot-row-${p.id}`}>
@@ -240,21 +243,26 @@ export default function PilotSection({ sheet, arg, go }: Omit<SectionProps, "go"
         <TradeExpansion symbol={p.instrument} onClose={() => setShown(null)}>
         <div className="space-y-2 pb-3" data-testid={`pilot-chart-${p.id}`}>
           {call && !p.strategy ? (
-            <TradeUnfold ctx={ctx} t={call} go={go} />
+            <TradeUnfold ctx={ctx} t={call} go={go} ours={focus ? { paper:true, box } : undefined} belowChart={focus ? <Reasons p={p} sheet={sheet} /> : null} />
           ) : (
             <Suspense fallback={<div style={{ height: 420 }} className="rounded-md border border-dashed border-border" />}>
               <TradeTerminalChart
                 symbol={p.instrument}
-                levels={[]}
+                focus={focus} personal={!focus}
+                levels={focus && box ? [
+                  {price:box.entry,title:box.ahead ? "Order" : "Entry",color:"#94a3b8",keep:true},
+                  ...(box.stop == null ? [] : [{price:box.stop,title:"SL",color:downColor(),keep:true}]),
+                  ...(box.target == null ? [] : [{price:box.target,title:"TP",color:upColor(),keep:true}]),
+                ] : []}
                 height={420}
                 from={p.filledAt ?? p.seenAt}
-                position={{ from: p.filledAt ?? p.seenAt, to: p.closedAt ?? null, entry: p.entry, stop: p.state === "done" ? p.stop0 : p.stop, target: p.target }}
+                position={box ? { from: box.from / 1000, to: p.closedAt ?? null, ahead:box.ahead, entry:box.entry, stop:box.stop, target:box.target, riskUnit:box.riskUnit } : null}
                 fallback={<p className="px-1 text-xs text-muted-foreground">No chart for this market.</p>}
                 testId="pilot-chart"
               />
             </Suspense>
           )}
-          <Reasons p={p} sheet={sheet} />
+          {(!focus || !call || p.strategy) && <Reasons p={p} sheet={sheet} />}
           {(p.strategy || !call) && (
             <p className="px-1 text-right">
               <button type="button" onClick={() => (p.strategy ? go("symbols", p.instrument) : go("traders", `trade:${p.id}`))} className="text-xs text-sky-400 underline-offset-2 hover:underline" data-testid="pilot-open">

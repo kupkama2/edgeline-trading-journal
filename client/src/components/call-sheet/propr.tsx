@@ -448,7 +448,7 @@ export const TradeRow = memo(function TradeRow({ t, mid, pos, paper, scale, shee
           <Suspense fallback={<div style={{ height: 420 }} className="rounded-md border border-dashed border-border" />}>
             <TradeTerminalChart
               symbol={t.instrument}
-              focus={focus} management={manage}
+              focus={focus} personal={!focus || hand} management={manage}
               levels={focus && t.state!=="done" ? [
                 { price:(entryNow ?? t.ticket.entry) + gap, title:"Entry", color:"#94a3b8", keep:true },
                 ...(shownStop == null ? [] : [{ price:shownStop + gap, title:"SL", color:downColor(), keep:true }]),
@@ -456,7 +456,7 @@ export const TradeRow = memo(function TradeRow({ t, mid, pos, paper, scale, shee
               ] : []}
               height={420}
               from={from}
-              position={{ from, riskUnit:venue && venue.qty>0 ? t.ticket.risk/venue.qty : undefined, to: t.closedAt ? t.closedAt / 1000 : null, entry: (entryNow ?? t.ticket.entry) + gap, stop: t.state === "done" ? t.ticket.stop + gap : shownStop == null ? null : shownStop + gap, target: t.state === "done" ? (t.ticket.target == null ? null : t.ticket.target + gap) : shownTarget == null ? null : shownTarget + gap }}
+              position={t.state === "done" && !t.filledAt ? null : { from, ahead:t.state === "resting", riskUnit:venue && venue.qty>0 ? t.ticket.risk/venue.qty : undefined, to: t.closedAt ? t.closedAt / 1000 : null, entry: (entryNow ?? t.ticket.entry) + gap, stop: t.state === "done" ? t.ticket.stop + gap : shownStop == null ? null : shownStop + gap, target: t.state === "done" ? (t.ticket.target == null ? null : t.ticket.target + gap) : shownTarget == null ? null : shownTarget + gap }}
               fallback={<p className="px-1 text-xs text-muted-foreground">No chart for this market.</p>}
               testId="propr-chart"
             />

@@ -1,4 +1,4 @@
-import { withOwn } from "@shared/call-sheet-trades";
+import { withSheetEdits } from "./call-progress";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "./queryClient";
@@ -206,7 +206,7 @@ export function useCallSheet(bars: "all" | "last" | "none" = "all"): CallSheet {
     return changed ? out : docs;
   }, [candleDocs, live.data]);
   // The reader's own levels laid over every trade once per change of the trades, not once a minute.
-  const trades = useMemo(() => (sheet.data?.trades ?? []).map(withOwn), [sheet.data?.trades]);
+  const trades = useMemo(() => (sheet.data?.trades ?? []).map(withSheetEdits), [sheet.data?.trades]);
   const ctx = useMemo<CallCtx>(() => {
     const d = sheet.data;
     const meta = d?.meta ?? {};

@@ -40,7 +40,26 @@ export interface FibLeg {
 /** Where the entry came from: a position drawn on the chart, the AI's or the chat's setup, typed, or a peg. */
 export type EntryFrom = "drawn" | "ai" | "chat" | "typed" | "pegged" | "watch";
 
+/** Observation at order submission. Never reclassified after a later fill. */
+export type SetupSnapshot = {
+  ratio: ".786" | ".66" | ".618" | null;
+  touch: "untested" | "tested" | null;
+  avwap: boolean;
+  profile: boolean;
+  higherTf: string | null;
+};
+
+function cleanSetup(raw: unknown): SetupSnapshot | undefined {
+  const x = raw as Partial<SetupSnapshot> | null;
+  if (!x || typeof x.avwap !== "boolean" || typeof x.profile !== "boolean") return;
+  const ratio = x.ratio === ".786" || x.ratio === ".66" || x.ratio === ".618" ? x.ratio : null;
+  const touch = ratio && (x.touch === "untested" || x.touch === "tested") ? x.touch : null;
+  return {ratio, touch, avwap:x.avwap, profile:x.profile,
+    higherTf:typeof x.higherTf === "string" && /^\d{1,3}[mhdw]$/.test(x.higherTf) ? x.higherTf : null};
+}
+
 export interface EntryContext {
+  setup?: SetupSnapshot;
   v: 1;
   /** When it was placed (ISO). */
   at: string;
@@ -117,6 +136,7 @@ export function levelsAt(price: number, levels: EntryLevel[], tol: number): Entr
 }
 
 export interface EntryContextIn {
+  setup?: SetupSnapshot;
   market: string;
   tf: string | null;
   side: "long" | "short";
@@ -147,6 +167,7 @@ export function buildEntryContext(c: EntryContextIn): EntryContext {
   const exitOn = (p: number | null) => (p != null && pos(p) ? levelsAt(p, all, onTolerance(p, c.tick))[0] ?? null : null);
   return {
     v: 1,
+    setup:cleanSetup(c.setup),
     at: c.at ?? new Date().toISOString(),
     market: c.market,
     tf: c.tf,
@@ -202,6 +223,7 @@ export function cleanEntryContext(x: unknown): EntryContext | null {
   if (!o || typeof o !== "object" || !pos(o.entry) || !pos(o.stop) || (o.side !== "long" && o.side !== "short")) return null;
   return {
     v: 1,
+    setup:cleanSetup(o.setup),
     at: str(o.at, 40) ?? new Date().toISOString(),
     market: str(o.market, 40) ?? "",
     tf: str(o.tf, 12),
@@ -287,6 +309,7 @@ export function levelsFromChart(c: {
 
 /** The chart at one moment, as the ticket asks for it when it sends. */
 export interface ChartNow {
+  setupAt?:(entry:number,side:"long"|"short")=>SetupSnapshot | undefined;
   tf: string | null;
   levels: EntryLevel[];
   fibs: FibLeg[];
