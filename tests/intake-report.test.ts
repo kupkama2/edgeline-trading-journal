@@ -79,6 +79,8 @@ it("measures publication from the post, excluding noise and empty writes", async
     for (const patch of [{editedAt:at(-1)},{queuedAt:at(-1)},{receivedAt:at(-5000)},{model:"claude-opus-5-5"}]) {
       expect(shadowCandidate({...post,...patch},now)).toBe(false);
     }
+    const imageUrls = Array.from({length:5},(_,i) => "https://example.org/" + i + ".png");
+    expect(shadowCandidate({...post,imageUrls,status:"archived"},now)).toBe(false);
     vi.stubEnv("CALL_SHEET_DIRECT_OPUS","on");
     expect(shadowCandidate(post,now)).toBe(false);
   } finally { vi.unstubAllEnvs(); }

@@ -1,4 +1,5 @@
 import { coachInterval } from "@shared/coach-interval";
+import { tfMs } from "@/lib/timeframes";
 import { distantTarget, openingInterval } from "@/lib/position-frame";
 import { positionFeed } from "@/lib/position-bars";
 /**
@@ -422,7 +423,8 @@ export function TradeTerminalChart({
   const [full, setFull] = useState(false);
   const original = chartTimeframe;
   const [tf, setTf] = useState<Tf>(() => {
-    if (original) return original;
+    // His interval, unless the trade began before its bars do (600 come back).
+    if (original && (fromMs == null || Date.now() - fromMs < 550 * tfMs(original)!)) return original;
     if (active) return openingInterval(active.ahead ? null : fromMs, active);
     const days = fromMs == null ? 0 : (Date.now() - fromMs) / 86_400_000;
     return days < 5 ? "15m" : days < 20 ? "1h" : days < 80 ? "4h" : "1d";

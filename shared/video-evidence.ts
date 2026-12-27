@@ -35,4 +35,7 @@ export function clockTime(seconds: number) {
 export const publication = z.object({
   title: z.string().trim().min(1).max(180),
   review: reviewFile,
-}).strict().refine(v => /^(?:yt_[\w-]{11}|(?:dc|local)_[\w.-]{1,160})$/.test(v.review.source));
+}).strict()
+  // Postgres can't read these back, and one such row would take the whole list down.
+  .refine(v => ![v.title, v.review.source, ...v.review.moments.flatMap(m => [m.instrument, m.note])].some(s => /\0|\p{Surrogate}/u.test(s)))
+  .refine(v => /^(?:yt_[\w-]{11}|(?:dc|local)_[\w.-]{1,160})$/.test(v.review.source));

@@ -21,6 +21,8 @@ it("preserves clip-relative provenance and refuses invented chart times",()=>{
   expect(()=>parseSegment(raw,600,19,[0,20])).toThrow();
   expect(()=>parseSegment(raw,600,40,[0])).toThrow();
   expect(publication.safeParse({review:{...review,duration:20},title:"Example"}).success).toBe(false);
+  expect(publication.safeParse({review,title:"Example \u{1F4C8}"}).success).toBe(true);
+  for (const title of ["a\0b","a\ud83d"]) expect(publication.safeParse({review,title}).success).toBe(false);
 });
 it("keeps media and credentials on their respective paths",async()=>{
   vi.stubEnv("EDGELINE_URL","https://journal.example");
