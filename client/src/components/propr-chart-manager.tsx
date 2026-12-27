@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { DeskAct, DeskCheck } from "@shared/propr-desk";
 import { fmtMoney, fmtR } from "@shared/metrics";
 import { matchesReview, previewChange, riskText, trailOnce, type Adjustment, type ManagedPosition } from "@/lib/propr-position";
 import { apiRequest } from "@/lib/queryClient";
-import { actButton, clearSaid, plain, useProprSend } from "./propr-act";
+import { PROPR_DESK, PROPR_LIVE, actButton, clearSaid, plain, useProprSend } from "./propr-act";
 import { num } from "./trade-shared";
 import type { LevelField } from "./chart-levels";
 
@@ -14,6 +14,8 @@ const snapshot = (p: ManagedPosition) => JSON.stringify([p.position, p.id, p.sid
 
 /** How long an accepted change may take to show at the exchange before the controls come back. */
 const SHOWS_MS = 75_000;
+/** Where each position was last sent from: kept beside the page, as the answers are. */
+const sentFrom = new Map<string, string>();
 
 /** Venue prices throughout. Convert only at the chart boundary. Dragging never sends a request. */
 export function useChartManager(p: ManagedPosition | undefined, bars: readonly { h: number; l: number }[]) {
@@ -24,19 +26,26 @@ export function useChartManager(p: ManagedPosition | undefined, bars: readonly {
   const card = "chart " + base;
   const { busy, done, error, send } = useProprSend(card);
   const [late, setLate] = useState(false);
-  const seen = useRef("");
+  const qc = useQueryClient();
   // Released lines are drawn anew, also where the release was refused.
   const [released, setReleased] = useState(0);
   // Accepted, but refused by Propr since, or rounded to the level already there: the levels never change, so say so.
   useEffect(() => {
     if (!done) return;
-    const timer = setTimeout(() => {
+    let gone = false;
+    const timer = setTimeout(async () => {
+      // Read once more first: a page in the background has not been asking.
+      await Promise.allSettled([PROPR_DESK, PROPR_LIVE].map((queryKey) => qc.refetchQueries({ queryKey })));
+      if (gone) return;
       clearSaid(card);
       setDraft(undefined);
       setLate(true);
     }, SHOWS_MS);
-    return () => clearTimeout(timer);
-  }, [card, done]);
+    return () => {
+      gone = true;
+      clearTimeout(timer);
+    };
+  }, [card, done, qc]);
   useEffect(() => {
     setExpired(false);
     if (!p) return;
@@ -46,10 +55,12 @@ export function useChartManager(p: ManagedPosition | undefined, bars: readonly {
   useEffect(() => {
     setDraft(undefined);
     setLate(false);
-    if (!base) return;
+    if (!p) return;
     // The levels changed, so the answer has been seen: the same levels later are a new start.
-    if (seen.current && seen.current !== card) clearSaid(seen.current);
-    seen.current = card;
+    const from = sentFrom.get(p.position);
+    if (!from || from === card) return;
+    clearSaid(from);
+    sentFrom.delete(p.position);
   }, [base]);
   const kind = d?.kind ?? "stop";
   const value = Number(d?.raw);
@@ -87,6 +98,7 @@ export function useChartManager(p: ManagedPosition | undefined, bars: readonly {
       void check.refetch();
       return;
     }
+    sentFrom.set(p.position, card);
     void send(act, check.data);
   };
   const panel = (

@@ -509,7 +509,8 @@ function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }
   const mine = new Set(open.map((t) => posOf(t)?.id));
   // The whole account, as Propr has it: what no trade here follows is shown beside those that are.
   const { data: desk, error: deskErr, dataUpdatedAt: deskAt, isPaused: deskPaused } = useQuery<Desk>({ queryKey: PROPR_DESK, refetchInterval: 30_000 });
-  const known = !!desk && !deskErr && !deskPaused && !unread;
+  const read = !!desk && !deskErr && !deskPaused;
+  const known = read && !unread;
   // Kept between two reads, so a row left as it was is not drawn anew.
   const exposures = useMemo(() => new Map(open.map((t) => {
     // Its own part, where the position is shared or the account cannot be read.
@@ -520,7 +521,8 @@ function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }
     return [t.id, { venue, risk:deskRisk(venue,desk!), management:managedPosition(venue,desk!,d.trades,d.at,deskAt) }];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }) as [string, { risk: number | null; venue?: DeskPosition; management?: ManagedPosition }][]), [d, desk, known, deskAt]);
-  const risks = known ? desk!.positions.map(p => deskRisk(p,desk!)) : open.map(t => exposures.get(t.id)!.risk);
+  // Of the whole account, or not known: a position no trade here follows counts too.
+  const risks = read ? desk!.positions.map(p => deskRisk(p,desk!)) : [null];
   const [adding, setAdding] = useState(false);
   const others = (desk?.positions ?? []).filter((p) => !p.trade && !mine.has(p.id));
   // Without that read, at least what the sender saw last.

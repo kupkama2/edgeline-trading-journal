@@ -1,5 +1,5 @@
 import { isHand, type Desk, type DeskPosition, type DeskCheck } from "@shared/propr-desk";
-import { cutWaits, type LivePosition, type LiveTrade } from "@shared/propr-live";
+import { cutWaits, ownEntry, ownQty, type LivePosition, type LiveTrade } from "@shared/propr-live";
 import { fmtAmount } from "@shared/metrics";
 import { stopRisk } from "./waiting-plans";
 
@@ -14,7 +14,8 @@ export function deskRisk(p: DeskPosition, desk: Desk) {
 /** The same for a trade's own part, from the record: one that shares its position, or with the account's own list out of reach. */
 export function ownRisk(t: LiveTrade, part: LivePosition | undefined) {
   const qty = part?.qty ?? t.qty;
-  const entry = t.fill ?? t.ticket.entry;
+  // Over all it got in at: `fill` is only the first of them.
+  const entry = ownQty(t) != null ? ownEntry(t) : t.fill ?? t.ticket.entry;
   return qty && qty > 0 && t.stop > 0 && entry > 0 ? (t.ticket.side === "short" ? -1 : 1) * (entry - t.stop) * qty : null;
 }
 
@@ -22,7 +23,8 @@ export function ownRisk(t: LiveTrade, part: LivePosition | undefined) {
 export function replaces(t: LiveTrade, kind: Adjustment): string {
   const says = [
     kind === "stop" && !isHand(t.id) && t.mine?.stop == null && (t.soft ? "Replaces " + t.soft.tf + " close exit" : "Replaces coach stop"),
-    kind !== "target" && (t.rest ?? 0) > 0 && "Waiting entries cancelled",
+    // Only a zone's later parts go. What is left of one order filled in part stays, and may still fill.
+    kind !== "target" && !!t.rungs?.length && (t.rest ?? 0) > 0 && "Waiting zone parts cancelled",
   ];
   return says.filter(Boolean).join(" · ");
 }

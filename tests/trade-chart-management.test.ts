@@ -53,13 +53,19 @@ describe("exchange risk and edits", () => {
     expect(ownRisk({ ...t, stop: 102 }, part(1))).toBe(-1);
     expect(ownRisk({ ...t, stop: 105, ticket: { ...t.ticket, side: "short" } }, part(2))).toBe(8);
     expect(ownRisk(t, undefined)).toBeNull();
+    // A zone filled in parts: 1 at 101, 1 at 99, 1 at 97. The first fill alone would say 18.
+    const did = Object.fromEntries([101, 99, 97].map((px, i) => ["e" + i, { q: 1, px, oid: "o" + i }]));
+    expect(ownRisk({ ...t, did }, part(3))).toBe(12);
   });
   it("says what the owner's own stop puts out of force",()=>{
     const soft = { tf: "4h", price: 96, hard: 95 } as unknown as LiveTrade["soft"];
     expect(replaces(trade, "stop")).toBe("Replaces coach stop");
     expect(replaces({ ...trade, soft }, "stop")).toBe("Replaces 4h close exit");
-    expect(replaces({ ...trade, soft, rest: 40 }, "stop")).toBe("Replaces 4h close exit · Waiting entries cancelled");
-    expect(replaces({ ...trade, rest: 40 }, "cut")).toBe("Waiting entries cancelled");
+    const rungs = [{ id: "r", stop: "s" }];
+    expect(replaces({ ...trade, soft, rungs, rest: 40 }, "stop")).toBe("Replaces 4h close exit · Waiting zone parts cancelled");
+    expect(replaces({ ...trade, rungs, rest: 40 }, "cut")).toBe("Waiting zone parts cancelled");
+    // One order filled in part: the rest of it is not cancelled, so nothing is claimed.
+    expect(replaces({ ...trade, rest: 40 }, "cut")).toBe("");
     expect(replaces({ ...trade, mine: { stop: 97 } }, "stop")).toBe("");
     expect(replaces({ ...trade, id: "me:1" }, "stop")).toBe("");
     expect(replaces({ ...trade, soft }, "target")).toBe("");
