@@ -23,7 +23,7 @@ export const PROPR_LIMITS = {
   margin: 0.5,
   /** A call the coach is already in is his trade as it began for this long; after it, only if he has not touched it since. */
   staleOpenMs: 15 * 60_000,
-  /** Any call, by its age. */
+  /** Any call without a time it is good for, by its age (`tooOld`). */
   staleWaitMs: 7 * 24 * 3600_000,
   /** A waiting call's order goes out when price is this near, and comes back when it is `leave` away: near enough that a spike finds it there. */
   near: 0.1,
@@ -164,6 +164,9 @@ export function saidSec(t: CoachTrade): number | null {
 }
 /** Past the time the call was good for, where it has one. */
 export const expired = (t: CoachTrade, nowMs: number): boolean => typeof t.expiresAt === "string" && Date.parse(t.expiresAt) < nowMs;
+/** Too old to get in on: a waiting call past the time it is good for, as on the paper pilot; any other a week after it was given (`postedMs`). */
+export const tooOld = (t: CoachTrade | null, postedMs: number, nowMs: number): boolean =>
+  t?.status === "planned" && Number.isFinite(Date.parse(String(t.expiresAt ?? ""))) ? expired(t, nowMs) : nowMs - postedMs > PROPR_LIMITS.staleWaitMs;
 /** A waiting call whose entry price is still far away: nothing to send yet. */
 export const waitsFar = (t: CoachTrade, mid: number): boolean => t.status === "planned" && typeof t.entry === "number" && Math.abs(t.entry - mid) > PROPR_LIMITS.near * mid;
 /** The coach has moved his stop or taken some off: the trade that is left is not the one he entered. */
@@ -456,7 +459,7 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   if (posted == null) return no("no time on the call");
   const waiting = t.status === "planned";
   const age = nowMs - posted * 1000;
-  if (age > PROPR_LIMITS.staleWaitMs || (waiting && expired(t, nowMs))) return no("seen too late");
+  if (tooOld(t, posted * 1000, nowMs)) return no("seen too late");
   if (!waiting && age > PROPR_LIMITS.staleOpenMs && touched(t, nowMs)) return no("he has changed it since");
 
   if (!waiting && nowMs - Math.max(posted * 1000, inAt ?? 0) > SCALP_MS && lowTf(t, plan.entry, plan.stop)) return no("seen too late");

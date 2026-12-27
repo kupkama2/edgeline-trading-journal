@@ -2,7 +2,7 @@ import type { CoachTrade } from "./call-sheet-view";
 import type { ParsedPost, StoredPost } from "./call-sheet-intake";
 import { pilotPlan, pilotTakes, type PilotDoc } from "./pilot";
 import type { ProprLive } from "./propr-live";
-import { PROPR_LIMITS, saidSec } from "./propr";
+import { saidSec, tooOld } from "./propr";
 
 export type Revision = { at: string; text: string; images: number };
 export type SourcePost = Pick<StoredPost, "author" | "coach" | "attribution" | "channelName" | "postedAt" | "text" | "url" | "model" | "parsedAt" | "result" | "source" | "editedAt"> & {
@@ -101,6 +101,6 @@ export function proprOutcome(id: string, t: CoachTrade | undefined, doc: ProprLi
   const posted = t && saidSec(t);
   const detail = !doc ? "No live record available" : !enabled || !doc.on ? doc.halted || "Automation is currently off"
     : t?.wallet ? "Wallet calls are excluded" : t && posted == null ? "Missing post time"
-    : posted != null && now - posted * 1000 >= PROPR_LIMITS.staleWaitMs ? "Outside the current entry window" : "No saved decision or waiting reason";
+    : posted != null && tooOld(t!, posted * 1000, now) ? "Outside the current entry window" : "No saved decision or waiting reason";
   return { status: "No record", detail };
 }

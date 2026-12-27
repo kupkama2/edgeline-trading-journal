@@ -21,8 +21,8 @@ import { ownOf, postedAtSec } from "@shared/call-sheet-trades";
 import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
-import { BAND_BARS, CLOSE_FROM, CLOSE_MS, COACH_MAX, COACH_MIN, NO_PLAN, RAN, clearCall, coachShare, closesTf, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, ladderZone, movedClose, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprBook, type ProprMarket, type ProprTicket } from "@shared/propr";
-import { LIVE_LIMITS, ROOM_TRIES, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, noRoom, num, orderSide, outOrder, partRisk, partsAgain, results, stopOrder, targetOrder, wantedStop, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder, zoneWorked } from "@shared/propr-live";
+import { BAND_BARS, CLOSE_FROM, CLOSE_MS, COACH_MAX, COACH_MIN, NO_PLAN, RAN, clearCall, coachShare, closesTf, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, ladderZone, movedClose, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, tooOld, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprBook, type ProprMarket, type ProprTicket } from "@shared/propr";
+import { LIVE_LIMITS, ROOM_TRIES, TIMED_OUT, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, noRoom, num, orderSide, outOrder, partRisk, partsAgain, results, stopOrder, targetOrder, wantedStop, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder, zoneWorked } from "@shared/propr-live";
 import { deskNonce, handCall, isHand } from "@shared/propr-desk";
 import { callConfidence, firstOf, pilotPlan, wasFilled, type PilotDoc } from "@shared/pilot";
 import { callSheetStore } from "./storage";
@@ -748,6 +748,8 @@ const CUT_WAIT_MS = 30_000;
 const strayTries = new Map<string, number>();
 /** How old an order must be before it counts as one nobody follows. */
 const STRAY_AGE_MS = 3 * 60_000;
+/** And how old it may be: a waiting call is good for weeks at most. */
+const STRAY_MS = 60 * 86_400_000;
 /** When this server began (ms). For its first minutes the one it replaces may still be making passes. */
 let began = Date.now();
 export const setBegan = (ms: number): void => void (began = ms);
@@ -981,7 +983,7 @@ async function pass(now: number): Promise<void> {
   // What the paper pilot has seen of a waiting call's condition, for the calls this record does not know it of yet.
   // The owner's condition that does not read is never met: an order resting for such a call is taken back.
   const unsure = (c: CoachTrade | undefined) => !!c && c.status === "planned" && (!!c.condBad || proprHeld(c) || (!!triggerOf(c) && !doc.triggered?.[c.id]) || firstOpen(doc, c));
-  if (Array.from(calls.values()).some((c) => unsure(c) && now - (saidSec(c) ?? 0) * 1000 < PROPR_LIMITS.staleWaitMs)) {
+  if (Array.from(calls.values()).some((c) => unsure(c) && !tooOld(c, (saidSec(c) ?? 0) * 1000, now))) {
     const row = await callSheetStore.get("meta", "pilot");
     const paper = row ? (JSON.parse(row.body) as PilotDoc) : null;
     // The paper pilot counts a touch: its word is not taken for a call that waits for a candle to close.
@@ -1160,7 +1162,7 @@ async function pass(now: number): Promise<void> {
   for (const o of strays) {
     const ms = ulidMs(o.intentId);
     // One just sent may be followed by the other server of a deploy, whose record is newer: left alone at first.
-    if (ms == null || now - ms < STRAY_AGE_MS || now - ms > PROPR_LIMITS.staleWaitMs) continue;
+    if (ms == null || now - ms < STRAY_AGE_MS || now - ms > STRAY_MS) continue;
     if (!Array.from(calls.keys()).some((id) => ENTRY_NAMES.some((part) => idOf(account, ms, id, part) === o.intentId))) continue;
     strayTries.set(o.orderId, (strayTries.get(o.orderId) ?? 0) + 1);
     try {
@@ -1207,6 +1209,8 @@ async function pass(now: number): Promise<void> {
   // Taken back only because price left: the call still stands, and goes out again when price is near.
   const back = new Set(doc.trades.filter((t) => t.state === "done" && AGAIN.includes(t.how ?? "") && !t.filledAt && !t.quit && !isHand(t.id)).map((t) => t.id));
   if (now - began > LOST_MS) for (const t of doc.trades) if (t.state === "done" && t.how === "cancelled" && !t.filledAt && LOST[t.id] === t.at) back.add(t.id);
+  // Taken back for its age, and still good by its own time: the coach gave it longer since, or it went by its age alone.
+  for (const t of doc.trades) if (t.state === "done" && t.how === TIMED_OUT && !t.filledAt && !t.quit && calls.get(t.id)?.status === "planned" && !tooOld(calls.get(t.id)!, t.posted, now)) back.add(t.id);
   if (back.size) {
     for (const t of doc.trades) if (back.has(t.id) && t.how === "did not fill") (doc.unfilled ??= {})[t.id] = (doc.unfilled[t.id] ?? 0) + 1;
     doc.trades = doc.trades.filter((t) => !back.has(t.id));
@@ -1238,7 +1242,7 @@ async function pass(now: number): Promise<void> {
     const seen = new Set(doc.decisions.map((d) => d.id));
     const fresh = Array.from(calls.values())
       .map((c) => ({ c, posted: saidSec(c) }))
-      .filter((x): x is { c: CoachTrade; posted: number } => x.posted != null && (x.c.status === "planned" || x.c.status === "open" || x.posted >= doc.from) && x.c.wallet !== true && !seen.has(x.c.id) && now - x.posted * 1000 < PROPR_LIMITS.staleWaitMs)
+      .filter((x): x is { c: CoachTrade; posted: number } => x.posted != null && (x.c.status === "planned" || x.c.status === "open" || x.posted >= doc.from) && x.c.wallet !== true && !seen.has(x.c.id) && !tooOld(x.c, x.posted * 1000, now))
       // The newest first: there is room for a few at once.
       .sort((a, b) => b.posted - a.posted);
     for (const c of levels?.fresh ?? []) fresh.push({ c, posted: postedAtSec(c)! });

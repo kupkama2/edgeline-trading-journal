@@ -943,6 +943,33 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       expect(fake.on).toEqual([]);
     }
   });
+  it("lets an order wait until its call's own time, a week or not, and sends it again when that was given later", async () => {
+    await begin();
+    const week = { postedAt: iso(now() - 8 * 86_400_000) };
+    const good = { ...week, expiresAt: iso(now() + 5 * 86_400_000) };
+    const out = () => fake.entries.filter((o) => o.base === "ABC" && o.status === "open");
+    await put(fresh(good));
+    for (let i = 0; i < 3; i++) await tick();
+    expect(out()).toHaveLength(1);
+    // No time of its own: a week.
+    await put(fresh(week));
+    for (let i = 0; i < 3; i++) await tick();
+    expect(out()).toHaveLength(0);
+    expect((await doc()).trades.map((t) => [t.state, t.how])).toEqual([["done", "not filled in time"]]);
+    await put(fresh({ ...good, expiresAt: iso(now() - 1000) }));
+    for (let i = 0; i < 3; i++) await tick();
+    expect(out()).toHaveLength(0);
+    await put(fresh(good));
+    for (let i = 0; i < 3; i++) await tick();
+    expect(out()).toHaveLength(1);
+    expect((await doc()).trades.map((t) => t.state)).toEqual(["resting"]);
+    // Taken back by the owner's hand, it does not return for this.
+    const d = await doc();
+    fake.orders = [];
+    await store.set("meta", "proprLive", JSON.stringify({ ...d, trades: d.trades.map((t) => ({ ...t, state: "done", how: "not filled in time", quit: true, closedAt: now(), sends: [] })) }), iso(Date.now()));
+    for (let i = 0; i < 3; i++) await tick();
+    expect(out()).toHaveLength(0);
+  });
   it("does not take the word of that test for another account", async () => {
     await begin();
     await store.set("meta", "proprLive", JSON.stringify({ ...(await doc()), on: false, account: "old", testBoth: { at: iso(NOW), state: "passed", steps: [] } }), iso(NOW));

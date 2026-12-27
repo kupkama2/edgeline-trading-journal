@@ -25,6 +25,11 @@ describe("propr: which calls it takes", () => {
   it("refuses what is late, gone, or not crypto", () => {
     expect(judge(trade({ postedAt: ago(8 * 24 * 60) })).why).toBe("seen too late");
     expect(judge(trade({ expiresAt: ago(1) })).why).toBe("seen too late");
+    // A waiting call is good until its own time, as on the paper pilot; one the coach is in is not.
+    const long = { postedAt: ago(8 * 24 * 60), expiresAt: ago(-60) };
+    expect(judge(trade(long)).ticket).toBeTruthy();
+    expect(judge(trade({ ...long, status: "open" })).why).toBe("seen too late");
+    expect(judge(trade({ ...long, expiresAt: "soon" })).why).toBe("seen too late");
     expect(judge(trade({ inferred: ["setup", "side"] })).why).toBe("not a call he made");
     expect(judge(trade({ status: "open" }), { ...market, mid: 102 }).why).toBe("price has left the entry");
     expect(judge(trade(), { ...market, mid: 94 }).why).toBe("price is past the stop");
