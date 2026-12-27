@@ -251,12 +251,13 @@ export function TradeChart({
      keyed on the object would be no memo at all. */
   const dTps = draft?.extraTargets;
   const dTpsKey = dTps ? dTps.join(",") : "";
+  const v5 = useLayout().version === "v5";
   const fillMarks = useMemo(() => {
     return fillHistory(trade).map(({fill:f,avgEntry,left})=>{
       const kind = f.kind === "add" ? "add" as const : "partial" as const;
       const desc = (kind === "add" ? "Add" : "Trim") + " @ " + num(f.price) +
         " · avg " + num(avgEntry) + (left != null ? " · " + Math.round(100*left) + "% left" : "");
-      return { kind, time:Date.parse(f.time), size:f.size, desc };
+      return { kind, time:Date.parse(f.time), size:f.size, pct:trade.size > 0 ? (f.size / trade.size) * 100 : null, desc };
     });
   }, [trade]);
   const levels = useMemo<Level[]>(() => chartLevels(trade, draft), [
@@ -467,7 +468,7 @@ export function TradeChart({
           events={replaying ? replay.shown : undefined}
         />
       )}
-      {!replaying && fillMarks.length > 0 && <details className="mt-2 text-xs">
+      {v5 && !replaying && fillMarks.length > 0 && <details className="mt-2 text-xs">
         <summary className="cursor-pointer py-1 text-muted-foreground">Adds and trims · {fillMarks.length}</summary>
         <ol className="divide-y tabular-nums">{fillMarks.map((f,i)=><li className="flex flex-wrap gap-x-3 py-1.5" key={i}>
           <time className="text-muted-foreground">{new Date(f.time).toLocaleString()}</time><span>{f.desc}</span>
@@ -2612,6 +2613,8 @@ export function Candles({
        */
       const exitBar = exitMs != null ? snap(exitMs) : null;
       const byBar = new Map<number, Set<string>>();
+      // V3 and V4: a buy and a sell on one bar apart, each with its share of the opening position.
+      const parts = new Map<string, { time: number; kind: "add" | "partial"; pct: number | null }>();
       for (const f of fills ?? []) {
         if (f.time > drawnUntil || f.time < candles[0].t) continue;
         const time = snap(f.time);
@@ -2624,8 +2627,18 @@ export function Candles({
         const kinds = byBar.get(time) ?? new Set<string>();
         kinds.add(f.kind);
         byBar.set(time,kinds);
+        const had = parts.get(`${time}:${f.kind}`);
+        const pct = f.pct ?? null;
+        if (had) had.pct = had.pct != null && pct != null ? had.pct + pct : null;
+        else parts.set(`${time}:${f.kind}`, { time, kind: f.kind, pct });
       }
-      for (const [time,kinds] of byBar) {
+      const pctText = (p: number | null) => (p == null ? "" : p < 1 ? `${p.toFixed(1)}%` : `${Math.round(p)}%`);
+      if (!focusLayout) for (const m of parts.values()) {
+        // A buy is green and points up, a sell red and points down: a take on a long is a sell, an add a buy.
+        const buy = (m.kind === "add") === long;
+        marks.push({ time: m.time as UTCTimestamp, position: buy ? "belowBar" : "aboveBar", shape: buy ? "arrowUp" : "arrowDown", color: buy ? "#22c55e" : "#ef4444", text: pctText(m.pct) });
+      }
+      else for (const [time,kinds] of byBar) {
         const buy = kinds.has("add") === long;
         marks.push({ time:time as UTCTimestamp, position:buy ? "belowBar" : "aboveBar",
           shape:"circle",color:kinds.size>1 ? colors.text : buy ? "#22c55e" : "#ef4444",text:"" });

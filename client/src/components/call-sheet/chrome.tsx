@@ -1,6 +1,7 @@
 import { TradeLine, tradeButton } from "@/components/trade-line";
-import { callProgress, coachReturn, coachSetup } from "@/lib/call-progress";
+import { callProgress, coachReturn, listedSetup } from "@/lib/call-progress";
 import { TradeRange } from "@/components/trade-range";
+import { readingLate } from "@/lib/coach-reading";
 import { useLayout } from "@/lib/layout";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
@@ -329,7 +330,7 @@ export function NewsCard({ sheet, page, go }: { sheet: CallSheet; page: CallPage
   const main = useMemo(() => newsByThing(news.main), [news]);
   const rest = useMemo(() => newsByThing(news.rest), [news]);
   const scanned = page.feed?.lastRunAt ? feedMs(page.feed.lastRunAt) : 0;
-  const overdue = !scanned || ctx.now - scanned > 60 * 60_000;
+  const overdue = readingLate(sheet.data?.meta, ctx.now);
   const checked = page.feed?.lastRunAt ? `Checked ${fmtWhen(feedMs(page.feed.lastRunAt))}` : "";
   const focus = useLayout().version === "v5";
   if (focus && !main.length && !rest.length) return <>
@@ -540,7 +541,7 @@ const ROWS = "mt-1 grid grid-flow-row-dense gap-x-8 pr-5 lg:grid-cols-2 rounded-
 export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: CallPage; go: Go }) {
   const focus = useLayout().version === "v5";
   const { ctx } = sheet;
-  const run = useMemo(() => runningTrades(ctx), [ctx]);
+  const run = useMemo(() => runningTrades(ctx, focus), [ctx, focus]);
   // A click unfolds the trade under its row, a second click folds it back: the list stays where it is.
   const u = useUnfold();
   const open = (t: CoachTrade) => u.toggle(t.id);
@@ -555,12 +556,20 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
   }, [run]);
   // A few trades get their chart each; many become a grid of small tiles.
   const [preview, setPreview] = useState(false);
-  const charts = focus ? preview : live.length <= CHART_MAX;
   const older = (t: CoachTrade) => ctx.now - tradeTime(t) > 7 * 86400000;
   const shown = live.filter(t => !older(t));
   const aging = live.filter(older);
+  const charts = focus ? preview : shown.length <= CHART_MAX;
+  const planOf = (t: CoachTrade) => (focus ? listedSetup(t) : t);
+  /** What a trade stands at, in R: with what he took off counted in where V5 can estimate it. */
+  const rOf = (t: CoachTrade) => {
+    if (tradeHorizon(t) === "hold") return null;
+    const plan = planOf(t);
+    const p = livePnl(plan, ctx.candles);
+    return (focus && plan !== t && p ? coachReturn(t, p.px).estimate?.total : null) ?? p?.R ?? null;
+  };
   const figure = (t: CoachTrade) => {
-    const plan = coachSetup(t);
+    const plan = planOf(t);
     const p = livePnl(plan, ctx.candles);
     if (!p) return { txt: "–", cls: "text-muted-foreground" };
     const flat = tradeHorizon(t) === "hold" || p.R == null ? Math.abs(p.d) / (plan.entry as number) < 0.0005 : Math.abs(p.R) < 0.005;
@@ -568,9 +577,9 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
     // A holding has no stop to measure R from: how far it has moved since the entry, in percent.
     const pct = () => (flat ? "0.0%" : `${p.d >= 0 ? "+" : "−"}${((Math.abs(p.d) / (plan.entry as number)) * 100).toFixed(1)}%`);
     if (tradeHorizon(t) === "hold" || p.R == null) return { txt: pct(), cls };
-    const { estimate } = coachReturn(t,p.px);
+    const estimate = focus && plan !== t ? coachReturn(t,p.px).estimate : null;
     if (estimate) return {txt: "≈" + fmtR(estimate.total), cls: estimate.total >= 0 ? "text-gain" : "text-loss"};
-    return { txt: fmtR(p.R) + " move", cls };
+    return { txt: fmtR(p.R), cls };
   };
   /** Where the trade stands between its stop (−1R) and its target (or +3R), as a bar: entry tick, a fill to now, a dot. */
   const bar = (t: CoachTrade) => {
@@ -628,16 +637,21 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
       writeFolded(next);
       return next;
     });
-  const groupHead = (key: string, title: string, count: number) => (
+  const netOf = (list: CoachTrade[]) => {
+    const rs = list.map(rOf).filter((r): r is number => typeof r === "number");
+    return rs.length ? rs.reduce((a, r) => a + r, 0) : null;
+  };
+  const net = focus ? netOf(live) : run.netR;
+  const groupHead = (key: string, title: string, count: number, net: number | null) => (
     <button type="button" onClick={() => fold(key)} aria-expanded={!folded.has(key)} className={`${LABEL} mt-3 flex w-full items-center gap-1.5 text-left hover:text-foreground`} data-testid={`running-fold-${key}`}>
       <ChevronRight className={`h-3 w-3 transition-transform ${folded.has(key) ? "" : "rotate-90"}`} />
       {title} <span className="font-normal tabular-nums">{count}</span>
-
+      {net != null && <span className={`font-normal tabular-nums ${net >= 0 ? "text-gain" : "text-loss"}`}>{fmtR(net)}</span>}
     </button>
   );
   /** One line: side, symbol, whose, a slim bar, the figure. Hiding it from this list is on its own page. */
   const row = (t: CoachTrade, hidden = false) => {
-    const plan = focus ? coachSetup(t) : t;
+    const plan = planOf(t);
     const f = figure(t);
     const h = tradeHorizon(t);
     const status = focus ? t.filledBy === "you" || t.keptOpen ? "Mine" : callProgress(plan).state.split(" · ")[0] : "";
@@ -672,7 +686,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
     );
   };
   const card = (sheet: CoachTrade) => {
-    const t = focus ? coachSetup(sheet) : sheet;
+    const t = planOf(sheet);
     const k = t.instrument || "";
     const lines = (
       [
@@ -703,6 +717,12 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
         <h2 className="text-base font-semibold">Open trades</h2>
         <span className="text-xs text-muted-foreground">
           {live.length + run.thin.length}
+          {net != null && (
+            <>
+              {" · net "}
+              <b className={net >= 0 ? "text-gain" : "text-loss"}>{fmtR(net)}</b>
+            </>
+          )}
         </span>
         {focus && live.length > 0 && <button type="button" className="ml-auto rounded-md border border-border px-3 py-1 text-xs hover:bg-secondary" onClick={() => setPreview(!preview)}>{preview ? "List" : "Charts"}</button>}
       </div>
@@ -710,7 +730,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
         <>
           {groups.map(([m, list]) => (
             <div key={m} data-testid={`running-${m}`}>
-              {groupHead(m, MARKET_GROUP[m], list.length)}
+              {groupHead(m, MARKET_GROUP[m], list.length, focus && groups.length === 1 ? null : netOf(list))}
               {!folded.has(m) && (charts ? <div className="mt-1.5 grid grid-flow-row-dense gap-3 lg:grid-cols-2 2xl:grid-cols-3">{list.flatMap((t) => [card(t), unfold(t)])}</div> : <div className={focus ? "mt-1 min-w-0" : ROWS}>{list.flatMap((t) => [row(t), unfold(t)])}</div>)}
             </div>
           ))}
@@ -721,7 +741,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
           {run.hidden.length > 0 && (
             <div data-testid="running-hidden">
               {/* Folded until opened: hidden trades are out of the way, not gone. */}
-              {groupHead("hidden", "Hidden", run.hidden.length)}
+              {groupHead("hidden", "Hidden", run.hidden.length, null)}
               {!folded.has("hidden") && <div className={focus ? "mt-1 min-w-0" : ROWS}>{run.hidden.flatMap((t) => [row(t, true), unfold(t)])}</div>}
             </div>
           )}

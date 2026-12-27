@@ -2,11 +2,13 @@ import { expect, it } from "vitest";
 import { trade } from "./helpers";
 import { entryPointer, framedScale } from "@/lib/position-frame";
 import { practicePlan } from "@/lib/practice";
-import { withSheetEdits, coachSetup, callProgress, coachReturn, cleanCommentary } from "@/lib/call-progress";
+import { withSheetEdits, listedSetup, coachSetup, callProgress, coachReturn, cleanCommentary } from "@/lib/call-progress";
 import { originalItem } from "@shared/call-sheet-stats";
 import { runningTrades } from "@shared/call-sheet-desk";
 import { paperBox, proprOutcome } from "@shared/call-audit";
 import { setupSnapshot, reactionReason } from "@shared/drawing-continuations";
+import { livePnl } from "@shared/call-sheet-trades";
+import { readingLate } from "@/lib/coach-reading";
 import { cleanEntryContext, buildEntryContext } from "@shared/entry-context";
 import { chartLevels } from "@/components/chart-levels";
 import { fillHistory } from "@shared/fills";
@@ -29,7 +31,8 @@ it("does not attribute commentary from another post, coach, market or ambiguous 
 });
 it("keeps an older open call available but excludes old closed records",()=>{
   const ctx={now:Date.parse(at)+14*86400000,trades:[call,{...call,id:"b",status:"closed",closedAt:at}],candles:{},hidden:new Set<string>(),untracked:{coaches:new Set<string>(),trades:new Set<string>()},sources:{},tiers:{},calls:[]};
-  expect(runningTrades(ctx).rich.map(t=>t.id)).toEqual(["a"]);
+  expect(runningTrades(ctx,true).rich.map(t=>t.id)).toEqual(["a"]);
+  expect(runningTrades(ctx).rich).toEqual([]);
 });
 it("uses the first stop and original shares, separately from price movement",()=>{
   expect(coachReturn({...call,events:[take]},106)).toEqual({move:3,estimate:{banked:1,floating:1.5,total:2.5}});
@@ -103,4 +106,20 @@ it("drills into exactly the trades behind a factor",()=>{
   const trades=Array.from({length:10},(_,i)=>trade({id:i+1,symbol:i<5?"ABC":"XYZ"}));
   const f=statsAnswer(trades).working.find(f=>f.id==="symbol:ABC")!;
   expect(factorTrades(trades,f)).toEqual(trades.slice(0,5));
+});
+it("measures a call the owner filled or kept open as the owner has it, and any other as the coach posted it",()=>{
+  const candles={XYZ:{t:[1],c:[106]}} as never;
+  const planned=withSheetEdits({...call,status:"planned",stop:98,own:{filledAt:at}});
+  expect(livePnl(coachSetup(planned),candles)).toBeNull();
+  expect(livePnl(listedSetup(planned),candles)?.R).toBe(3);
+  const kept={...call,stop:98,keptOpen:"closed"};
+  expect(listedSetup(kept)).toBe(kept);
+  expect(listedSetup(withSheetEdits({...call,own:{entry:103,stop:94}})).entry).toBe(100);
+});
+it("calls the reading late only when both the scan and the intake are",()=>{
+  const now=Date.parse(at), ago=(h:number)=>new Date(now-h*3600000).toISOString();
+  expect(readingLate({feed:{lastRunAt:ago(1.2)}},now)).toBe(false);
+  expect(readingLate({feed:{lastRunAt:ago(3)}},now)).toBe(true);
+  expect(readingLate({feed:{lastRunAt:ago(3)},intake:{updatedAt:ago(0.1)}},now)).toBe(false);
+  expect(readingLate({},now)).toBe(true);
 });

@@ -60,11 +60,11 @@ export default function Stats() {
    * the loss and tilt guards all went on reading last quarter.
    */
   const { setView, view, spans } = useChapters();
-  // V5 inherits the chapter from Home. Keep guard scope intact on exit.
+  // The stats open on the whole record, every chapter: one click narrows them to the current one.
   useEffect(() => {
-    if (!focus) setView({ kind: "all" });
+    setView({ kind: "all" });
     return () => setView(CURRENT);
-  }, [setView, focus]);
+  }, [setView]);
 
   // The Stats link sits below the order book on Home, often a full screen down.
   useEffect(() => {

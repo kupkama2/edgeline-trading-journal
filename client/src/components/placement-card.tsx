@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "wouter";
 import { EvidenceList } from "./trade-evidence";
 import { pairedResult } from "@/lib/trade-evidence";
 import { Card } from "@/components/ui/card";
@@ -126,7 +127,7 @@ export function PlacementCard({ trades }: { trades: TradeWithTags[] }) {
   const waiting = hold.size ? closed.filter((t) => !t.replay && !hold.has(t.id)).length : pending;
 
   const exits = useMemo(() => ({ target: exitsApart(rows, "target"), stop: exitsApart(rows, "stop") }), [rows]);
-  const examples = rows.filter(r=>r.f.how===review);
+  const examples = folded ? rows.filter(r=>r.f.how===review) : review ? exits[review].list : [];
   const excluded = useMemo(()=>folded ? closed.filter(t=>t.replay && !pairedResult(t)) : [],[closed,folded]);
   const openCount = excluded.filter(t=>parseReplay(t.replay)?.how==="open").length;
   if (!p && !pending && !(folded && excluded.length)) return null;
@@ -162,16 +163,22 @@ export function PlacementCard({ trades }: { trades: TradeWithTags[] }) {
               const delta = target ? p.managed.winnersActual-p.managed.winnersHeld : p.managed.losersActual-p.managed.losersHeld;
               const n = target ? p.winners.n : p.stops.n;
               const { list: { length: count }, better, worse } = exits[kind];
-              return <button type="button" key={kind} aria-expanded={review === kind} disabled={!n}
+              return <button type="button" key={kind} aria-expanded={review === kind} disabled={folded ? !n : !count}
                 onClick={() => setReview(review === kind ? null : kind)}
                 className="rounded-lg border border-border bg-secondary/30 p-3 text-left enabled:hover:bg-secondary aria-expanded:border-primary">
                 <span className="block text-xs text-muted-foreground">{target ? "Target hit first" : "Stop hit first"} · {n}</span>
                 <span className="my-1 block text-lg font-semibold">{n ? <R v={delta}/> : "—"} <span className="text-xs font-normal text-muted-foreground">vs replay</span></span>
-                <span className="text-xs">{worse} worse · {better} better{n>count && " · "+(n-count)+" within 0.1R"}{n > 0 && (review === kind ? " ▴" : " ▾")}</span>
+                <span className="text-xs">{worse} worse · {better} better{folded && n>count && " · "+(n-count)+" within 0.1R"}{(folded ? n : count) > 0 && (review === kind ? " ▴" : " ▾")}</span>
               </button>;
             })}
           </div>
-          {review && examples.length > 0 && <EvidenceList key={review} comparison trades={examples.map(r=>r.trade)}/>}
+          {!folded && review && examples.length > 0 && <div className="max-h-64 overflow-auto text-xs tabular-nums">
+            {examples.map(({trade,actual,f}) => <Link key={trade.id} href={"/trade/"+trade.id} className="flex flex-wrap items-center gap-2 border-t border-border py-2 hover:bg-secondary">
+              <strong>{trade.symbol}</strong><span>{trade.direction}</span><span className="text-muted-foreground">{trade.entryTime.slice(0,10)}</span>
+              <span className="ml-auto">Replay <R v={f.held}/> · Actual <R v={actual}/> ↗</span>
+            </Link>)}
+          </div>}
+          {folded && review && examples.length > 0 && <EvidenceList key={review} comparison trades={examples.map(r=>r.trade)}/>}
           {!folded && <p className="text-xs text-muted-foreground">Simulated from candles · Missing or invalid targets use 2R. Totals include unresolved plans at the last replay price.</p>}
           <Fold id="stats.placement.stops" title="Stop width, break-even and exits" defaultOpen={!folded}>
             <div className="mt-3 space-y-4">

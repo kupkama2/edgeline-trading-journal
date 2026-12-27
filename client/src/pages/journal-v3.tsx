@@ -128,6 +128,12 @@ export default function JournalV3() {
     }
   }, [path, focus]);
   const selected = picked != null && order.includes(picked) ? picked : focus ? null : (order[0] ?? null);
+  // A trade picked while it waits, such as one just logged: its folded group opens, or it could not show.
+  useEffect(() => {
+    if (focus && picked != null && pending.some((t) => t.id === picked)) setWaiting(true);
+    // Only as it is picked or arrives: folded again by hand, it stays folded.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus, picked, pending.some((t) => t.id === picked)]);
   const toggle = (id: number) => setPicked(focus && id === selected ? null : id);
   const selectedTrade = selected == null ? null : (scoped.find((t) => t.id === selected) ?? null);
   const unreviewedIds = useMemo(() => new Set(unreviewed.map((t) => t.id)), [unreviewed]);
@@ -225,9 +231,10 @@ export default function JournalV3() {
                   </button>
                 </>
               )}
-              {focus ? selectedTrade.status === "closed" && <button type="button" className="text-primary hover:underline" onClick={()=>editTrade(selectedTrade)}>Edit record</button> : <Link href={`/trade/${selectedTrade.id}`} className="text-sky-400 underline-offset-2 hover:underline" data-testid="pane-open">
+              {focus && selectedTrade.status === "closed" && <button type="button" className="mr-3 text-primary hover:underline" onClick={()=>editTrade(selectedTrade)}>Edit record</button>}
+              <Link href={`/trade/${selectedTrade.id}`} className="text-sky-400 underline-offset-2 hover:underline" data-testid="pane-open">
                 Open the trade
-              </Link>}
+              </Link>
             </span>
           </div>
   );

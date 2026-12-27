@@ -757,16 +757,16 @@ function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?:
     const ends = [open ? null : Math.floor(t1 / 1000), ex?.stopHit ?? null, ex?.tgtHit ?? null].filter((x): x is number => x != null);
     return {
       from: Math.floor(t0 / 1000),
-      // Touches are observations. Only a recorded close ends a V5 box.
-      to: focus ? closedSec : ends.length ? Math.min(...ends) : null,
+      // The owner's rule: the box ends where price hit the target or the stop, with the most it could have made fainter behind.
+      to: ends.length ? Math.min(...ends) : null,
       entry, range, riskUnit,
       stop: num(stop) ? stop : null,
       target: num(target) ? target : null,
-      best: !focus && ex && ex.fav > 0 && ex.favAt ? { price: entry + dir * ex.fav, at: ex.favAt } : null,
+      best: ex && ex.fav > 0 && ex.favAt ? { price: entry + dir * ex.fav, at: ex.favAt } : null,
       stops: path.length > 1 ? path : undefined,
       tags: tags.length ? tags : undefined,
     };
-  }, [t, focus, automatic, closedSec, range?.lo, range?.hi, dir, t0, t1, open, ex?.stopHit, ex?.tgtHit, ex?.fav, ex?.favAt, path, tags, got]);
+  }, [t, focus, automatic, range?.lo, range?.hi, dir, t0, t1, open, ex?.stopHit, ex?.tgtHit, ex?.fav, ex?.favAt, path, tags, got]);
   const stopInferred = isInferred(t, "stop") && !num(own.stop);
   const targetInferred = isInferred(t, "target") && !num(own.target);
   const edit = useMemo(
@@ -784,10 +784,15 @@ function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?:
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [compact, boxed, open, t.status, t.stop, t.target, own.stop, own.target, t.id, stopInferred, targetInferred, JSON.stringify(t.own ?? null), stopMoved],
   );
-  // Daily items blend several posts. Only drawings stored on this trade
+  // Daily items blend several posts. In V5 only drawings stored on this trade
   // belong on its chart, even when the daily item has the same post ID.
-  const drawings = useMemo(() => toChartDrawings(parseDrawings(t.drawings), coachColor(ctx, t.source), upColor(), downColor()), [t.drawings, t.source, ctx.sources]);
+  const drawn = !focus && found?.call.date === t.date ? found?.item.drawings : undefined;
+  const drawings = useMemo(() => toChartDrawings([...parseDrawings(t.drawings), ...parseDrawings(drawn)], coachColor(ctx, t.source), upColor(), downColor()), [t.drawings, drawn, t.source, ctx.sources]);
   const plan = Array.isArray(found?.item.plan) ? found.item.plan.map(v=>cleanCommentary(String(v))) : [];
+  const callLink = safeLink(found?.call.link);
+  const callLevels = (found?.item.levels ?? []).filter((l) => typeof l.price === "number").length;
+  // The call's levels on this symbol and the trade itself, ready to paste into the TradingView indicator.
+  const tvLevels = focus ? [] : (found?.item.levels ?? []).map((l) => ({ ...l, src: t.source, lvStale: false, lvDate: found?.call.date ?? "" }));
   // With the Terminal, its chart: one chart everywhere. The sheet's own stays for an account without it, or a market no feed has.
   const terminal = useQuery<{ terminal?: boolean }>({ queryKey: ["/api/session"] }).data?.terminal === true;
   const lead = tradeLead(t);
@@ -848,11 +853,14 @@ function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?:
         {lookup ? isPublic ? " · Private" : audit.isError ? " · Record unavailable" : audit.isFetching ? " · Loading…" : !outcome ? " · No linked record" :
           " · "+outcome.status+" · "+outcome.detail+(outcome.resultR == null ? "" : " · "+fmtR(outcome.resultR))
           : got?.ahead ? " · Waiting" : got?.to ? " · Closed" : got ? " · Open" : " · Unfilled"}
-      </> : personal ? "My sheet edits and drawings · No linked broker fills" : <>
+      </> : personal ? <>
+        {p?.R != null && <><b className={tone(p.R)}>{fmtR(p.R)}</b> · </>}My sheet edits and drawings · No linked broker fills
+        {!!ours && !isPublic && <> · <button type="button" className="text-primary hover:underline" onClick={() => go("traders", `trade:${t.id}`)}>Correct on the call's page</button></>}
+      </> : <>
         <b>{reading.unread ? "Condition unclear" : reading.conditional ? "Conditional" : t.status === "planned" ? "Waiting" : stLbl}</b>
         {reading.label && " · "+reading.label}
         {!t.postId && <span className="text-muted-foreground"> · Source unverified</span>}
-        {(sheet.filledBy === "you" || sheet.keptOpen) && <span className="text-muted-foreground"> · Your changes in Mine</span>}
+        {(sheet.filledBy === "you" || sheet.keptOpen || sheet.closedBy) && <span className="text-muted-foreground"> · Your changes in Mine</span>}
         {reading.conditional && (reading.trigger || reading.check) && " · "+cleanCommentary(reading.trigger || reading.check)}
       </>}
     </div>
@@ -904,7 +912,7 @@ function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?:
       extra={
         <>
           {layers}
-          {!automatic && <CopyForTv ctx={ctx} symbol={k} levels={[]} trades={[personal ? t : original]} title={coachName(ctx, t.source)} />}
+          {!automatic && <CopyForTv ctx={ctx} symbol={k} levels={tvLevels} trades={[personal ? t : original]} title={coachName(ctx, t.source)} />}
           {bare && !compact && actions}
         </>
       }
@@ -941,7 +949,7 @@ function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?:
           extra={
             <>
               {layers}
-              {!automatic && <CopyForTv ctx={ctx} symbol={k} levels={[]} trades={[personal ? t : original]} title={coachName(ctx, t.source)} />}
+              {!automatic && <CopyForTv ctx={ctx} symbol={k} levels={tvLevels} trades={[personal ? t : original]} title={coachName(ctx, t.source)} />}
               {bare && !compact && actions}
             </>
           }
@@ -1126,7 +1134,34 @@ function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?:
           </div>
         )}
       </Card>
-      {found && !automatic && <details className="border-t pt-2 text-sm" data-testid="card-trade-call">
+      {found && !focus && (
+        <Card className="space-y-2 p-4" data-testid="card-trade-call">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-sm font-semibold">The call</h2>
+            <span className="text-xs text-muted-foreground">
+              {fmtCallDate(found.call.date)}
+              {callLink && (
+                <>
+                  {" · "}
+                  <a href={callLink} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-primary hover:underline">
+                    source
+                    <ArrowUpRight className="h-3 w-3" />
+                  </a>
+                </>
+              )}
+            </span>
+          </div>
+          {found.call.headline && <p className="text-sm font-medium leading-relaxed">{found.call.headline}</p>}
+          <BiasBadge bias={found.item.bias} />
+          <Plan context={found.item.context} plan={plan} lead={found.item.lead} />
+          {callLevels > 0 && (
+            <button type="button" onClick={() => go("symbols", k)} className="text-xs font-medium text-primary hover:underline">
+              {callLevels} {callLevels === 1 ? "level" : "levels"} from this call on the {k} chart →
+            </button>
+          )}
+        </Card>
+      )}
+      {focus && found && !automatic && <details className="border-t pt-2 text-sm" data-testid="card-trade-call">
         <summary className="cursor-pointer text-xs text-muted-foreground">Related commentary · {fmtCallDate(found.call.date)} · Same market</summary>
         <div className="mt-2 space-y-2">
           <BiasBadge bias={found.item.bias} />
