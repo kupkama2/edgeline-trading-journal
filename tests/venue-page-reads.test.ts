@@ -28,6 +28,8 @@ vi.mock("../server/screener", () => ({
 vi.mock("../server/storage", () => ({
   callSheetGen: { docs: 0, candles: 0 },
   callSheetStore: { get: async () => null, set: async () => {} },
+  // No list of the venue's coins in the database: the first is waited for.
+  hyperliquid: { list: async () => [] },
 }));
 vi.mock("../server/candles", () => ({ readCandlesAt: async () => ({ candles: [] }) }));
 
@@ -199,6 +201,7 @@ describe("a read that is over is asked again when it is due", () => {
     expect(asked).toEqual(["meta", "meta"]);
     await vi.advanceTimersByTimeAsync(60 * MIN);
     expect(await prices.hyperliquidCoin("ETH")).toBe("ETH");
+    await vi.advanceTimersByTimeAsync(0);
     expect(asked).toEqual(["meta", "meta", "meta"]);
   });
 });
