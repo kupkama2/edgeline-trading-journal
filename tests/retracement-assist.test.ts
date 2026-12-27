@@ -42,6 +42,16 @@ describe("first continuation after the chosen move", () => {
     expect(leg.to).toBe(110);
   });
 
+  it("counts a level the candle of the new high closed through, on either side", () => {
+    const close = (b: ReturnType<typeof bars>, c: number) => [...b.slice(0,-1),{...b[b.length-1],c},{...b[b.length-1],t:240000,l:c,h:c,c}];
+    const long = firstPullback(close(bars([[100,102],[103,110],[103.6,120]]),104),0,"long")!;
+    expect(long).toMatchObject({state:"touched",to:120});
+    expect(long.levels.map(l => l.touch)).toEqual([180000,180000]);
+    const short = firstPullback(close(bars([[108,110],[100,107],[90,106]]).map(b => ({...b,c:b.l})),104),0,"short")!;
+    expect(short).toMatchObject({state:"touched",to:90});
+    expect(short.levels.map(l => l.touch)).toEqual([null,180000]);
+  });
+
   it("does not claim a fresh pullback after a break, gap or unknowable intrabar order", () => {
     for (const [end,state] of [[[99,104],"invalidated"],[[101,102],"ambiguous"],[[102,111],"ambiguous"]] as const) {
       expect(firstPullback([...start,{...start[2],t:240000,l:end[0],h:end[1]}],0,"long")!.state).toBe(state);

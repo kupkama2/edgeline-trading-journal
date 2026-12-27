@@ -65,9 +65,18 @@ export function firstPullback(bars: Candle[], index: number, side: Direction) {
   const beyond = (a: number, b: number) => long ? a > b : a < b;
   const from = back(start);
   let end = start;
-  let state: RetraceState = "forming";
+  let state = "forming" as RetraceState;
   let shallow: number | null = null, deep: number | null = null;
   const at = (ratio: number) => fibPriceAt({from, to:tip(end)},ratio);
+  // A candle that made the new extreme and then closed through a level traded that level after the extreme.
+  const extend = (b: Bar) => {
+    end = b;
+    state = "untested";
+    if (beyond(b.c,at(.66))) return;
+    shallow = b.t;
+    state = "touched";
+    if (!beyond(b.c,at(.786))) deep = b.t;
+  };
   // Only a completed candle can extend the leg. The forming candle can
   // consume a level. Once .66 is reached the swing cannot reset on a later high.
   for (let i=index+1; i<bars.length; i++) {
@@ -76,12 +85,12 @@ export function firstPullback(bars: Candle[], index: number, side: Direction) {
     const extendsLeg = beyond(tip(b),tip(end));
     if (shallow != null && extendsLeg) { state = "complete"; break; }
     if (end === start) {
-      if (extendsLeg && i < bars.length-1) { end = b; state = "untested"; }
+      if (extendsLeg && i < bars.length-1) extend(b);
       continue;
     }
     if (shallow == null && extendsLeg) {
       if (!beyond(back(b),at(.66))) { state = "ambiguous"; break; }
-      if (i < bars.length-1) end = b;
+      if (i < bars.length-1) extend(b);
       continue;
     }
     if (!beyond(back(b),at(.66))) {
