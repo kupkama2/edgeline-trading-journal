@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
+import { TradeExpansion } from "@/components/trade-expansion";
 import { parseTypedNumber } from "@shared/loose-number";
 import { coachName, fmtCallDist, fmtCallPrice, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
 import { entryText, livePnl, needsReview, ownLevelsPatch, ownOf, reviewPatch, reviewReasons, suggestStops } from "@shared/call-sheet-trades";
@@ -15,7 +16,12 @@ const newest = (a: CoachTrade, b: CoachTrade) => String(b.openedAt ?? b.date ?? 
  * words, their levels or the day before the entry, or typed), then keep tracking it or let it go. A trade let go
  * leaves the running trades and the charts but stays in the coach's record.
  */
-export default function ReviewQueue({ ctx, onOpen }: { ctx: CallCtx; onOpen: (id: string) => void }) {
+export default function ReviewQueue({ ctx, onOpen, inlineChart }: {
+  ctx: CallCtx;
+  onOpen: (id: string) => void;
+  inlineChart?: (t: CoachTrade) => ReactNode;
+}) {
+  const [chartId, setChartId] = useState<string | null>(null);
   const [scope, setScope] = useState<"unsure" | "all">("unsure");
   const [skipped, setSkipped] = useState<Set<string>>(new Set());
   const [typed, setTyped] = useState("");
@@ -162,11 +168,18 @@ export default function ReviewQueue({ ctx, onOpen }: { ctx: CallCtx; onOpen: (id
               }} className={MINI} data-testid="button-review-skip">
               Skip for now
             </button>
-            <button type="button" onClick={() => onOpen(t.id)} className={MINI}>
-              Open chart ↗
-            </button>
+            {inlineChart ? (
+              <button type="button" aria-expanded={chartId === t.id} onClick={() => setChartId(chartId === t.id ? null : t.id)} className={MINI}>
+                {chartId === t.id ? "Hide chart" : "Show chart"}
+              </button>
+            ) : <button type="button" onClick={() => onOpen(t.id)} className={MINI}>Open chart ↗</button>}
             {msg && <span className={`text-[11px] ${msg.startsWith("Couldn't") ? "text-loss" : "text-muted-foreground"}`}>{msg}</span>}
           </div>
+          {inlineChart && chartId === t.id && (
+            <TradeExpansion key={t.id} symbol={t.instrument} onClose={() => setChartId(null)}>
+              {inlineChart(t)}
+            </TradeExpansion>
+          )}
         </div>
       )}
     </section>

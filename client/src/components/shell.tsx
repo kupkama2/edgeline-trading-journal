@@ -192,7 +192,7 @@ function LayoutSwitch({ always = false }: { always?: boolean }) {
     { id: "v2", title: "Tabs across the top, the journal for home" },
     { id: "v3", title: "A sidebar, and a Today page for home" },
     { id: "v4", title: "The sidebar stays, in Graphite" },
-    { id: "v5", title: "Graphite · trading workspace and trade drawer" },
+    { id: "v5", title: "Graphite · trading workspace and inline trade charts" },
   ];
   if (version === "v5") return <ThemePicker layouts={<>
     <DropdownMenuLabel>Layout</DropdownMenuLabel>

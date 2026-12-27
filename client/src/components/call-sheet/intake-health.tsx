@@ -69,7 +69,8 @@ export function IntakeHealth({ beat }: {beat?: string}) {
           {!!data.candidates.length && (running ? <button className={button} onClick={() => stop.current=true}>Stop after this post</button> :
             <button type="button" className={button} disabled={!next.length} onClick={replay}>{next.length ? "Compare next " + next.length : !data.available ? "Replay unavailable or limit reached" : "Batch complete"}</button>)}
         </div>
-        {!data.candidates.length && <p role="status" className="text-amber-500">{data.week?.saved === 0
+        {!!data.missingMedia && <p role="status" className="text-muted-foreground">{data.missingMedia} skipped · chart or text missing</p>}
+        {!data.candidates.length && !data.missingMedia && <p role="status" className="text-amber-500">{data.week?.saved === 0
           ? "No valid Discord posts in the last 7 days. Check the reader and channel mapping. Scheduled call summaries cannot be replayed."
           : "No eligible posts. Replay requires an unedited Discord original with a saved call, trade or noise classification."}</p>}
         {failed.length > 0 && <p role="alert">{failed.length} failed · excluded from totals. Check API access and image expiry.</p>}
@@ -79,6 +80,11 @@ export function IntakeHealth({ beat }: {beat?: string}) {
           <p className="text-muted-foreground">Context is reconstructed from earlier messages. Grades last until you leave the page. A difference alone doesn’t establish an error.</p>
           {results.map(r => <details key={r.id} className="border-t border-border pt-2">
             <summary className="cursor-pointer break-words hover:text-primary">{r.coach ?? "Unknown"} · {new Date(r.postedAt).toLocaleString()} · {r.original.kind} → {r.opus.kind} · {r.changes.join(", ") || "Fields agree"} · {ms(r.elapsed)}</summary>
+            {r.media && <p className="mt-2 text-muted-foreground">
+              {r.media.sent ? `Opus · ${r.media.sent} image${r.media.sent === 1 ? "" : "s"} sent` : "Opus · text only"}
+              {!!r.media.skipped && ` · ${r.media.skipped} links left unopened`}
+              {!!r.media.omitted && ` · ${r.media.omitted} over image limit`}
+            </p>}
             <p className="my-2 whitespace-pre-wrap break-words">{r.text || "Image only"}</p>
             <div className="grid gap-2 md:grid-cols-2">
               {[[r.original.model,r.original.reading],[ "Opus 5.5",r.opus]].map(([label,reading],i) =>
