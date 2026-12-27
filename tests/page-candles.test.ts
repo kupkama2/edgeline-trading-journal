@@ -17,6 +17,7 @@ const kept = new Map<string, string>();
 const written: string[] = [];
 vi.mock("../server/storage", () => ({
   callSheetGen: { docs: 0, candles: 0 },
+  hyperliquid: { list: async () => [] },
   callSheetStore: {
     get: async (_c: string, id: string) => (kept.has(id) ? { body: kept.get(id) } : null),
     set: async (_c: string, id: string, body: string) => {

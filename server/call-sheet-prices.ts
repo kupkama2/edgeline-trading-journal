@@ -8,7 +8,7 @@
  * page and the level scoring already read. Where each symbol comes from is
  * decided in shared/call-sheet.ts.
  */
-import { callSheetGen, callSheetStore } from "./storage";
+import { callSheetGen, callSheetStore, hyperliquid as universe } from "./storage";
 import { fetchAllMids, hlInfo, readHlCandles } from "./hyperliquid";
 import { readCandlesAt } from "./candles";
 import { notifyAll } from "./events";
@@ -35,22 +35,32 @@ const parse = <T>(raw: string | undefined | null): T | null => {
   }
 };
 
-/** Hyperliquid's own perps, by name: asked once an hour, since a listing is rare. */
+/**
+ * Hyperliquid's own perps, by name: asked once an hour, since a listing is rare. An older list stands while the next
+ * is on its way, and a server that just started takes the one the database keeps for the symbol picker.
+ */
 let hlCoins: { at: number; names: Set<string> } = { at: 0, names: new Set() };
 let hlFailAt = 0;
 /** The one read of the list on its way, and its place in the venue's queue. */
 let hlAsking: { run: Promise<void>; turn: Turn } | null = null;
 /**
- * `turn`: the place in the venue's queue of the read that waits for the list. Every price read here waits for it, and
- * behind everything it waited out a screener run before a chart someone had opened drew. Asked once for all who wait,
- * where the most urgent of them would.
+ * `turn`: the place in the venue's queue of a read that has to wait for the list, because there is none yet. Every
+ * price read here would, so it is asked once for all of them, where the most urgent would. With a list at hand nobody
+ * waits, and the next one is asked behind everything: waiting for it held the page's live prices for minutes.
  */
 async function hyperliquidCoins(now: number, turn: Turn): Promise<Set<string>> {
   if ((now - hlCoins.at < 3600_000 && hlCoins.names.size) || now - hlFailAt < 60_000) return hlCoins.names;
-  if (hlAsking) hlAsking.turn.join(turn);
-  else {
+  if (!hlCoins.names.size) {
+    const kept = await universe.list().catch(() => []);
+    // Its age is not known here: taken as old, so the venue is asked now. A list that came meanwhile is newer.
+    if (!hlCoins.names.size) hlCoins = { at: 0, names: new Set(kept.filter((c) => !c.dex && !c.delisted).map((c) => c.name.toUpperCase())) };
+  }
+  const have = hlCoins.names.size > 0;
+  if (hlAsking) {
+    if (!have) hlAsking.turn.join(turn);
+  } else {
     // A turn of its own: whoever joins moves this read up, not the caller's other reads.
-    const own = new Turn(turn.lane);
+    const own = new Turn(have ? "background" : turn.lane);
     const run = hlInfo({ type: "meta" }, 12_000, { lane: own })
       .then((raw) => {
         const meta = raw as { universe?: { name?: string; isDelisted?: boolean }[] } | null;
@@ -62,7 +72,7 @@ async function hyperliquidCoins(now: number, turn: Turn): Promise<Set<string>> {
       .finally(() => (hlAsking = null));
     hlAsking = { run, turn: own };
   }
-  await hlAsking.run;
+  if (!have) await hlAsking.run;
   return hlCoins.names;
 }
 
@@ -168,7 +178,7 @@ export let lastPriceRun: { at: string; done: number; failed: string[] } | null =
 export function refreshCallSheetPrices(now = Date.now(), turn = new Turn()): Promise<{ done: number; failed: string[] }> {
   if (running) {
     running.turn.join(turn);
-    // The venue's coin list too, when the run still waits for it.
+    // The venue's coin list too, when the run waits for the first one.
     hlAsking?.turn.join(turn);
     return running.run;
   }
@@ -236,8 +246,7 @@ const midsOf = (dex: string, now: number): Promise<Record<string, number>> => {
 export async function livePrices(symbols: string[], now = Date.now()): Promise<{ at: number; last: Record<string, number> }> {
   if (!callSheetPricesEnabled()) return { at: now, last: {} };
   const registry = parse<SymbolRegistry>((await callSheetStore.get("meta", "symbols").catch(() => null))?.body) ?? {};
-  // Asked as before, without the tries again a refusal gets in the other lanes: a poll every few seconds does not wait on an outage.
-  // The page that polls has a chart open too, and that read moves the list up.
+  // Without the tries again a refusal gets in the other lanes: a poll every few seconds does not wait on an outage.
   const coins = await hyperliquidCoins(now, new Turn("background"));
   const last: Record<string, number> = {};
   await Promise.all(

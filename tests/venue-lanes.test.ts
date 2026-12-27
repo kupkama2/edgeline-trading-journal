@@ -18,6 +18,7 @@ vi.mock("../server/hyperliquid", async (real) => ({
     await holdList;
     return { universe };
   },
+  fetchAllMids: async () => ({ SOL: 100, ETH: 100, NEWCOIN: 100, GONE: 100, ELSEWHERE: 100 }),
   hyperliquidAssets: async () => universe.map((u) => ({ ...u, dex: null, delisted: false })),
   readHlCandles: async (coin: string, _tf: string, from: number, to: number, _max: number, turn?: Turn) => {
     reads.push({ coin, turn });
@@ -115,6 +116,54 @@ describe.skipIf(!process.env.DATABASE_URL)("whose place each read takes in the v
   });
 
   describe("the Call Sheet's prices", () => {
+    /** The venue's list as the database keeps it: none, or these. */
+    const keepList = async (names: { name: string; delisted?: boolean; dex?: string }[]) => {
+      const { db, hyperliquid } = await import("../server/storage");
+      await db.delete((await import("../shared/schema")).hyperliquidSymbols);
+      await hyperliquid.replace(names.map((n) => ({ maxLeverage: null, delisted: false, ...n })));
+    };
+    beforeEach(() => keepList([]));
+    afterAll(() => keepList([]));
+
+    it("do not keep the page's live prices waiting for the venue's coin list once there was one", async () => {
+      vi.resetModules();
+      const hour = 61 * 60_000;
+      const { livePrices } = await import("../server/call-sheet-prices");
+      const t = Date.now();
+      expect((await livePrices(["SOL", "ETH"], t)).last).toEqual({ SOL: 100, ETH: 100 });
+      expect(asks).toEqual([{ type: "meta", lane: "background" }]);
+      const list = holdMeta();
+      try {
+        universe.push({ name: "NEWCOIN" });
+        // The next one is on its way, asked once for all, and the prices come.
+        expect((await livePrices(["SOL", "ETH"], t + hour)).last).toEqual({ SOL: 100, ETH: 100 });
+        expect((await livePrices(["SOL", "ETH"], t + hour + 15_000)).last).toEqual({ SOL: 100, ETH: 100 });
+        expect(asks).toHaveLength(2);
+        list();
+        await until(() => holdList === null);
+        await vi.waitFor(async () => expect((await livePrices(["NEWCOIN"], t + hour + 30_000)).last).toEqual({ NEWCOIN: 100 }));
+        expect(asks).toHaveLength(2);
+      } finally {
+        list();
+        universe.pop();
+      }
+    });
+
+    it("take the list the database keeps on a server that just started, without what is delisted or on another book", async () => {
+      await keepList([{ name: "SOL" }, { name: "GONE", delisted: true }, { name: "ELSEWHERE", dex: "other" }]);
+      vi.resetModules();
+      const list = holdMeta();
+      try {
+        const { livePrices, hyperliquidCoin } = await import("../server/call-sheet-prices");
+        expect((await livePrices(["SOL", "GONE", "ELSEWHERE"])).last).toEqual({ SOL: 100 });
+        expect(await hyperliquidCoin("SOL", Date.now(), new (await import("../server/read-turn")).Turn("chart"))).toBe("SOL");
+        expect(asks).toEqual([{ type: "meta", lane: "background" }]);
+        expect(metaTurn?.lane).toBe("background");
+      } finally {
+        list();
+      }
+    });
+
     const start = async (beforeRun = () => {}, begun = () => reads.length === 1) => {
       vi.resetModules();
       const { callSheetStore } = await import("../server/storage");
