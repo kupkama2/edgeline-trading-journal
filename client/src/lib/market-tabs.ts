@@ -77,6 +77,7 @@ export function namedPair(tabs: MarketTab[], first: MarketTab, second: MarketTab
   // Past the cap the oldest go, never the one on screen.
   while (rest.length > 10) {
     const oldest = rest.find(t => tabId(t) !== active);
+    if (!oldest) break;
     rest = rest.filter(t => t !== oldest);
   }
   const existing = (m: MarketTab) => tabs.find(t => tabId(t) === tabId(m))?.interval ?? m.interval;

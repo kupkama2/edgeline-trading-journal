@@ -1184,7 +1184,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
       snap?.from != null && snap.to != null ? `On screen: ${day(snap.from)} to ${day(snap.to)} UTC` : "",
       `Read on this timeframe: ${readLine(charted, interval, readTimeframe(candles))}`,
       atr ? `Daily ATR band: ${px(atr.lo)} – ${px(atr.hi)}${atr.reachedHi ? " (high reached)" : ""}${atr.reachedLo ? " (low reached)" : ""}` : "",
-      chartLines.length && !hlSymbol ? `Order lines:\n${chartLines.map((l) => `- ${l.label} ${px(l.price)}`).join("\n")}` : "No order ticket filled in.",
+      hlSymbol ? "" : chartLines.length ? `Order lines:\n${chartLines.map((l) => `- ${l.label} ${px(l.price)}`).join("\n")}` : "No order ticket filled in.",
       near.length ? `Levels on the chart, nearest first:\n${near.map((l) => `- ${l.title || (l.box ? "box" : "level")} ${px(l.price)}${l.priceHigh != null ? `–${px(l.priceHigh)}` : ""}${l.src && !["atr", "daily", "read"].includes(l.src) ? ` (${coach.all.find((c) => c.id === l.src)?.name ?? l.src}${l.about?.inferred ? ", inferred" : l.about?.fromChart ? ", from his chart" : ""})` : ""}${l.about?.note ? `: ${l.about.note.slice(0, 160)}` : ""}`).join("\n")}` : "",
       coach.marks.length ? `Coaches' running trades:\n${coach.marks.map((m) => `- ${m.text} from ${px(m.price)}`).join("\n")}` : "",
       said.length ? `What the coaches say on this market:\n${said.join("\n")}` : "",
