@@ -38,8 +38,12 @@ const KINDS = new Set(["support", "resistance", "target", "pivot", "zone"]);
 /** A call document's items from this message. The day's own link stands for them only when none names its own: beside one that does, an item without a link could be from any post. */
 function ownItems(c: CallDoc, id: string) {
   const items = list(c.items);
-  return items.some((i) => "link" in i || "postId" in i) ? items.filter((i) => from(i, id)) : from({ link: c.link }, id) ? items : [];
+  return items.some((i) => [i.link, (i as { postId?: unknown }).postId].some((x) => typeof x === "string")) ? items.filter((i) => from(i, id)) : from({ link: c.link }, id) ? items : [];
 }
+
+/** Whether anything saved points to this message, also a day's call whose items cannot be told apart. */
+export const isLinked = (id: string, calls: CallDoc[], trades: CoachTrade[]): boolean =>
+  calls.some((c) => from({ link: c.link }, id) || list(c.items).some((i) => from(i, id))) || trades.some((t) => from(t, id));
 
 /** What was saved from this one message, in the shape a parsed post has. Null when nothing links to it, empty when what does cannot be put in that shape. */
 export function readingOf(id: string, calls: CallDoc[], trades: CoachTrade[]): StoredPost["reading"] | null {
@@ -52,6 +56,7 @@ export function readingOf(id: string, calls: CallDoc[], trades: CoachTrade[]): S
   const taken = trades.filter((t) => from(t, id)).map((t) => {
     // A price worked out for him is not one he gave.
     const given = (k: "entry" | "stop" | "target") => (isInferred(t, k) ? undefined : price(t[k]));
+    // The edges of a range are his, however its middle was come by.
     const zone = Array.isArray(t.entryZone) && t.entryZone.length === 2 ? t.entryZone.map(price) : [];
     return {
       instrument: t.instrument, side: t.side ?? t.direction, status: t.status, entry: zone[0] ?? given("entry"), entryHigh: zone[1],

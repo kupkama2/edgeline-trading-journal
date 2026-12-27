@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { readingOf } from "../shared/post-archive";
+import { isLinked, readingOf } from "../shared/post-archive";
 import { report } from "../server/intake-report";
 
 // Made-up posts and a made-up coach throughout.
@@ -33,11 +33,14 @@ describe("what was saved from one message", () => {
     expect(readingOf(B, [], [{ ...trade, events: [{ link: link(B) }] }])).toBeNull();
   });
   it("goes by the post an item names, and by the message in a link, not its thread", () => {
-    const eth = { ...call.items[0], instrument: "ETH", postId: `discord__${B}` };
+    const eth = { instrument: "ETH", bias: "bullish", postId: `discord__${B}` };
     expect(readingOf(A, [{ ...call, items: [{ ...call.items[0], link: link(A) }, eth] }], [])!.items.map((i) => i.instrument)).toEqual(["BTC"]);
     // The day's link speaks for its items only when none has its own.
     expect(readingOf(A, [{ ...call, items: [{ instrument: "BTC" }, eth] }], [])).toBeNull();
-    expect(readingOf(A, [{ ...call, items: [{ instrument: "BTC" }] }], [])!.items).toHaveLength(1);
+    expect(isLinked(A, [{ ...call, items: [{ instrument: "BTC" }, eth] }], [])).toBe(true);
+    expect(isLinked(B, [{ ...call, items: [eth] }], [])).toBe(true);
+    expect(isLinked(A, [{ ...call, link: link(B), items: [eth] }], [{ ...trade, link: link(B) }])).toBe(false);
+    expect(readingOf(A, [{ ...call, items: [{ instrument: "BTC", postId: null }] } as any], [])!.items).toHaveLength(1);
     expect(readingOf(B, [{ ...call, items: [eth] }], [])!.items).toHaveLength(1);
     // A thread has the id of the message that opened it.
     const reply = { ...trade, link: `https://discord.com/channels/1/${A}/${B}` };
@@ -48,6 +51,9 @@ describe("what was saved from one message", () => {
     const read = readingOf(A, [{ id: "bad", items: {}, link: link(A) } as any, { id: "worse", items: [null], link: link(A) } as any], [{ ...trade, target: 130, inferred: ["stop"] }])!;
     expect(read.trades[0]).toMatchObject({ entry: 100, target: 130 });
     expect(read.trades[0].stop).toBeUndefined();
+    const worked = readingOf(A, [], [{ ...trade, side: undefined, direction: "long", inferred: ["entry"] }])!.trades[0];
+    expect([worked.side, worked.entry, worked.entryHigh]).toEqual(["long", 100, 110]);
+    expect(readingOf(A, [], [{ ...trade, entryZone: undefined, inferred: ["entry"] }])!.trades[0].entry).toBeUndefined();
     const levels = [{ kind: "support", price: 90, inferred: true }, { kind: "support", price: 91, confidence: "check" }, { kind: "support", price: 92 }];
     expect(readingOf(A, [{ ...call, items: [{ ...call.items[0], levels }] }], [])!.items[0].levels.map((l) => l.price)).toEqual([92]);
   });
@@ -181,12 +187,19 @@ describe.skipIf(!process.env.DATABASE_URL)("the archive door", () => {
 
   it("takes what a later pull adds and loses nothing it had", async () => {
     const pic = "https://cdn.example.com/a.png";
+    await ok({ posts: [post({ messageId: B, missingImages: 2 })] });
+    await ok({ posts: [post({ messageId: B, imageUrls: [pic] })] });
+    expect(await kept(B)).toMatchObject({ imageUrls: [pic], missingImages: 1 });
     await ok({ posts: [post({ missingImages: 1 })] });
     expect(await ok({ posts: [post({ imageUrls: [pic] })] })).toMatchObject({ stored: 1 });
     expect(await kept()).toMatchObject({ imageUrls: [pic] });
     expect((await kept()).missingImages).toBeUndefined();
     await ok({ posts: [post({ text: "BTC long 100, stop 90, target 130", missingImages: 2 })] });
-    expect(await kept()).toMatchObject({ text: "BTC long 100, stop 90, target 130", imageUrls: [pic], missingImages: 2 });
+    expect(await kept()).toMatchObject({ text: "BTC long 100, stop 90, target 130", imageUrls: [pic], missingImages: 1 });
+    // The whole of it at last.
+    await ok({ posts: [post({ imageUrls: [pic, pic + "?b"] })] });
+    expect((await kept()).imageUrls).toEqual([pic, pic + "?b"]);
+    expect((await kept()).missingImages).toBeUndefined();
     const editedAt = new Date().toISOString();
     expect(await ok({ posts: [post({ text: "BTC long 100, stop 80", editedAt })] })).toMatchObject({ stored: 1 });
     expect(await kept()).toMatchObject({ text: "BTC long 100, stop 80", editedAt });
@@ -195,11 +208,21 @@ describe.skipIf(!process.env.DATABASE_URL)("the archive door", () => {
   it("adds the reading when the call or trade is saved after the verdict", async () => {
     await ok({ posts: [post()] });
     const verdict = { verdicts: [{ messageId: A, kind: "trade" }] };
-    expect(await ok(verdict)).toMatchObject({ judged: 1, unlinked: [A] });
-    expect(await ok(verdict)).toMatchObject({ judged: 0, unlinked: [A] });
+    expect(await ok(verdict)).toMatchObject({ judged: 1, noReading: [A] });
+    expect(await ok(verdict)).toMatchObject({ judged: 0, noReading: [A] });
     await store.set("trades", "t1", JSON.stringify({ source: COACH, instrument: "BTC", side: "long", status: "open", entry: 100, link: link(A) }), when);
-    expect(await ok({ verdicts: [{ messageId: A, kind: "update" }] })).toMatchObject({ judged: 0, unlinked: [] });
-    expect(await ok(verdict)).toMatchObject({ judged: 1, unlinked: [] });
+    expect(await ok({ verdicts: [{ messageId: A, kind: "update" }] })).toMatchObject({ judged: 0, noReading: [] });
+    // One that cannot be put in the reading's shape is said, not passed over.
+    await ok({ posts: [post({ messageId: B })] });
+    await store.set("trades", "t2", JSON.stringify({ source: COACH, instrument: "BTC", side: "Long", link: link(B) }), when);
+    expect(await ok({ verdicts: [{ messageId: B, kind: "trade" }] })).toMatchObject({ judged: 1, noReading: [B] });
+    expect((await kept(B)).reading).toBeUndefined();
+    await store.set("trades", "t2", JSON.stringify({ source: COACH, instrument: "BTC", side: "long", link: link(B) }), when);
+    expect(await ok({ verdicts: [{ messageId: B, kind: "trade" }] })).toMatchObject({ judged: 1, noReading: [] });
+    // A day's call made from it, its items not told apart: still no noise.
+    await store.set("calls", "c1", JSON.stringify({ source: COACH, date: "2026-03-10", link: link("100000000000000004"), items: [{ instrument: "BTC" }, { instrument: "ETH", link: link(B) }] }), when);
+    expect(await ok({ posts: [post({ messageId: "100000000000000004" })], verdicts: [{ messageId: "100000000000000004", kind: "noise" }] })).toMatchObject({ judged: 0, unjudged: ["100000000000000004"] });
+    expect(await ok(verdict)).toMatchObject({ judged: 1, noReading: [] });
     expect(await kept()).toMatchObject({ result: { kind: "trade", writes: 1 }, reading: { trades: [{ entry: 100 }] } });
   });
 

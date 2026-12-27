@@ -471,9 +471,10 @@ presses Compare in Intake health, never turned into a call or trade, and not
 read if the intake sees the same message later. So a message that is archived
 and then not handled waits for the task's next run; the intake will not take
 it over. The server adds the saved call or trade that came from the message,
-for the comparison. `unlinked` in the answer lists messages called a call or
-trade that no saved one links to: save it with the message's link, then send
-the same verdict again. Never send these posts to
+for the comparison. `noReading` in the answer lists messages called a call or
+trade whose saved one could not be added: the trade, or the item in the day's
+call, needs this message's own link and the usual fields. Once it has them,
+sending the same verdict again adds it. The post is kept either way. Never send these posts to
 `/api/call-sheet/intake`: that door reads them and can open trades.
 
 #### The userscript: one pinned tab per channel

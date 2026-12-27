@@ -1,6 +1,6 @@
 import express, { type Express, type Request, type Response } from "express";
 import { coachForPost, postDocId, type ChannelMap, type CoachName, type StoredPost } from "@shared/call-sheet-intake";
-import { archiveSchema, readingOf, type ArchivedPost } from "@shared/post-archive";
+import { archiveSchema, isLinked, readingOf, type ArchivedPost } from "@shared/post-archive";
 import { bearerOnly } from "./bearer";
 import { callSheetStore as store } from "./storage";
 
@@ -31,14 +31,14 @@ async function keep({ coach, missingImages, ...post }: ArchivedPost, channels: C
   // the rest stays as it was, and so does when it first came.
   const reworded = Date.parse(post.editedAt ?? "") > Date.parse(old.editedAt ?? old.postedAt) && post.text !== old.text;
   const words = reworded || post.text.length > old.text.length;
-  const [was, is] = [old.missingImages ?? 0, missingImages ?? 0];
-  const more = post.imageUrls.length + is - old.imageUrls.length - was;
-  const pictures = more > 0 || (more === 0 && is < was);
-  if (!words && !pictures) return "same";
-  const { missingImages: _, ...rest } = old;
+  // The most pictures any pull saw, and the links of whichever kept more of them.
+  const had = old.imageUrls.length + (old.missingImages ?? 0);
+  const total = Math.max(had, post.imageUrls.length + (missingImages ?? 0));
+  if (!words && total === had && post.imageUrls.length <= old.imageUrls.length) return "same";
+  const imageUrls = post.imageUrls.length >= old.imageUrls.length ? post.imageUrls : old.imageUrls;
   const next: StoredPost = {
-    ...rest, ...(words ? { text: post.text, links: post.links, ...(reworded ? { editedAt: post.editedAt } : {}) } : {}),
-    imageUrls: pictures ? [...post.imageUrls, ...old.imageUrls.slice(post.imageUrls.length)] : old.imageUrls, ...((pictures ? is : was) ? { missingImages: pictures ? is : was } : {}),
+    ...old, ...(words ? { text: post.text, links: post.links, ...(reworded ? { editedAt: post.editedAt } : {}) } : {}),
+    imageUrls, missingImages: total - imageUrls.length || undefined,
   };
   return (await store.finishPost(id, row.version, JSON.stringify(next), now)) ? "stored" : "left";
 }
@@ -54,7 +54,7 @@ export function registerPostArchive(app: Express): void {
     try {
       const { posts, verdicts, model } = body.data;
       const now = new Date().toISOString();
-      const count = { stored: 0, same: 0, left: 0, judged: 0, unjudged: [] as string[], unlinked: [] as string[] };
+      const count = { stored: 0, same: 0, left: 0, judged: 0, unjudged: [] as string[], noReading: [] as string[] };
       if (posts.length) {
         const channels = parse<{ channels?: ChannelMap }>((await store.get("meta", "channels"))?.body)?.channels ?? {};
         const sources = parse<{ sources?: Record<string, CoachName> }>((await store.get("meta", "sources"))?.body)?.sources ?? {};
@@ -76,7 +76,7 @@ export function registerPostArchive(app: Express): void {
           const late = post?.result?.kind === v.kind && read && !post.reading;
           // The first word on a post stands: a later run sees the same message again and only knows it is handled.
           // One called noise that a saved call or trade links to is a contradiction, and is left without a verdict.
-          if (!row || post?.status !== "archived" || (post.result && !late) || (v.kind === "noise" && reading)) {
+          if (!row || post?.status !== "archived" || (post.result && !late) || (v.kind === "noise" && isLinked(v.messageId, calls, trades))) {
             if (!post?.result) count.unjudged.push(v.messageId);
             continue;
           }
@@ -85,7 +85,7 @@ export function registerPostArchive(app: Express): void {
             ...(reading && writes && read ? { reading } : {}),
             result: { kind: v.kind, writes },
           };
-          if (read && !reading) count.unlinked.push(v.messageId);
+          if (read && !writes) count.noReading.push(v.messageId);
           if (late && !writes) continue;
           if (await store.finishPost(id, row.version, JSON.stringify(judged), now)) count.judged++;
           else count.unjudged.push(v.messageId);
