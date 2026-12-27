@@ -83,7 +83,11 @@ export function firstPullback(bars: Candle[], index: number, side: Direction) {
     const b = bars[i];
     if (!beyond(back(b),from)) { state = "invalidated"; break; }
     const extendsLeg = beyond(tip(b),tip(end));
-    if (shallow != null && extendsLeg) { state = "complete"; break; }
+    if (shallow != null && extendsLeg) {
+      // A single bar both clearing the tip and reaching .786 cannot prove a .66-only run.
+      state = deep == null && !beyond(back(b),at(.786)) ? "ambiguous" : "complete";
+      break;
+    }
     if (end === start) {
       if (extendsLeg && i < bars.length-1) extend(b);
       continue;

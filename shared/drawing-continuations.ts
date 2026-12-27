@@ -1,0 +1,155 @@
+import { fibPriceAt } from "./entry-context";
+import type { Bar } from "./indicators";
+import { anchoredMean, firstPullback, rangeSnapshot, type Direction } from "./retracement-assist";
+
+type Candle = Bar & { v?: number };
+type Leg = NonNullable<ReturnType<typeof firstPullback>>;
+type Point = { time:number; price:number };
+type Drawing = {
+  id:string; kind:string; hidden?:boolean; points:Point[];
+  visibility?: Record<string,{on:boolean; from:number; to:number}>;
+  style?: {
+    reverse?:boolean; fibLevelsBasedOnLogScale?:boolean; vwapSource?:string;
+    levels?: {coeff:number; width?:number; visible:boolean}[];
+    vp?: {rowsLayout?:string; rows?:number; vaVolume?:number; extendRight?:boolean}
+      & Partial<Record<"val"|"poc"|"vah",{visible:boolean}>>;
+  };
+};
+export type Guide = {
+  id:string; name:string; since:number; price:number;
+  curve?:Map<number,number>; range?:NonNullable<ReturnType<typeof rangeSnapshot>>; fib?:{from:number; to:number};
+};
+
+function visible(d: Drawing, interval: string) {
+  const unit = ({m:"minutes",h:"hours",d:"days",w:"weeks"} as Record<string,string>)[interval.slice(-1)];
+  const v = d.visibility?.[unit];
+  const n = parseInt(interval);
+  return !d.hidden && (!v || (v.on && v.from <= n && n <= v.to));
+}
+
+// The chart exports seconds, candles use milliseconds. An off-grid anchor belongs
+// to the candle containing it, never the first available candle after a gap.
+export function guidesFromChart(json:string, bars:Candle[], interval:string, ms:number) {
+  const guides: Guide[] = [];
+  let drawings: Drawing[];
+  try { drawings = JSON.parse(json); } catch { return guides; }
+  const last = bars.at(-1)?.t;
+  if (!Array.isArray(drawings) || last == null || !ms) return guides;
+  const snap = (t:number) => bars.find(b => b.t <= t && t < b.t+ms)?.t;
+  const complete = (a:number,b:number) => {
+    const start = bars.findIndex(x=>x.t===Math.min(a,b));
+    const end = bars.findIndex(x=>x.t===Math.max(a,b));
+    return start>=0 && end>=start && (end-start)*ms===Math.abs(a-b);
+  };
+  const valid = (p:Point) => p && Number.isFinite(p.price) && p.price>0 && Number.isFinite(p.time) && p.time>0;
+  for (const d of drawings) {
+    if (!d || typeof d.id !== "string" || !visible(d,interval) || !Array.isArray(d.points)) continue;
+    const [a,b] = d.points, {id,style} = d;
+    if (!valid(a)) continue;
+    const t = a.time*1000;
+    if (t > last) continue;
+    if (d.kind === "horizontal-line" || d.kind === "horizontal-ray") {
+      guides.push({id,name:"Line",since:t,price:a.price});
+    } else if (d.kind === "anchored-vwap") {
+      if (style?.vwapSource && style.vwapSource !== "hlc3") continue;
+      const since = snap(t);
+      if (since == null || !complete(since,last)) continue;
+      const points = anchoredMean(bars,since);
+      const price = points.at(-1)?.v;
+      if (price != null) guides.push({id,name:"AVWAP",since,price,curve:new Map(points.map(p=>[p.t,p.v]))});
+    } else if (valid(b)) {
+      const end = b.time*1000;
+      const since = Math.max(t,end);
+      if (since >= last) continue;
+      if (d.kind === "fib-retracement" && a.price !== b.price && !style?.fibLevelsBasedOnLogScale) {
+        const fib = style?.reverse ? {from:b.price,to:a.price} : {from:a.price,to:b.price};
+        const levels = style?.levels;
+        // The soft pocket is drawn with many near-invisible shading steps.
+        for (const ratio of [.382,.5,.618,.66,.7275,.757,.786]) {
+          if (Array.isArray(levels) && !levels.some(l => l?.visible && l.coeff===ratio && (l.width??1)>=1)) continue;
+          guides.push({id,name:"Fib "+String(ratio).slice(1),since,price:fibPriceAt(fib,ratio),fib});
+        }
+      } else if (d.kind === "fixed-range-volume-profile") {
+        const vp = style?.vp;
+        if ((vp?.rowsLayout ?? "rows")!=="rows" || (vp?.rows??500)!==500 || (vp?.vaVolume??65)!==65 || vp?.extendRight) continue;
+        const from = snap(t), to = snap(end);
+        if (from==null || to==null || !complete(from,to)) continue;
+        const range = rangeSnapshot(bars,from,to,interval);
+        if (range) for (const key of ["val","poc","vah"] as const) {
+          if (vp?.[key]?.visible!==false) guides.push({id,name:"≈ "+key.toUpperCase(),since,price:range[key],range});
+        }
+      }
+    }
+  }
+  return guides;
+}
+
+export type Reaction = { side: Direction; index:number; t:number; guide:Guide; price:number; leg:Leg };
+// Only a closed candle can confirm a reaction. For AVWAP compare each close with
+// its own running value. Group overlapping drawings on the same wick as one move.
+export function reactions(bars:Candle[], guides:Guide[], count=120) {
+  const out:Reaction[] = [];
+  if (!guides.length) return out;
+  for (let i=bars.length-2;i>=Math.max(1,bars.length-1-count);i--) {
+    const b = bars[i], prev = bars[i-1];
+    const found = new Map<Direction,Reaction>();
+    for (const guide of guides) {
+      if (b.t <= guide.since) continue;
+      const price = guide.curve ? guide.curve.get(b.t) : guide.price;
+      const before = guide.curve ? guide.curve.get(prev.t) : guide.price;
+      if (price==null || before==null || b.l>price || b.h<price) continue;
+      const side = b.c>price && prev.c>before ? "long" : b.c<price && prev.c<before ? "short" : null;
+      if (!side) continue;
+      const prior = found.get(side);
+      const wick = side==="long" ? b.l : b.h;
+      if (prior && Math.abs(prior.price-wick)<=Math.abs(price-wick)) continue;
+      const leg = prior?.leg ?? firstPullback(bars,i,side);
+      if (leg) found.set(side,{side,index:i,t:b.t,guide,price,leg});
+    }
+    out.push(...found.values());
+  }
+  return out;
+}
+
+export function evidence(guides:Guide[], leg:Leg, price:number) {
+  return guides.filter(g => {
+    // Redrawing this exact leg in either direction is not independent evidence.
+    const f = g.fib;
+    if (f && ((f.from===leg.from && f.to===leg.to) || (f.from===leg.to && f.to===leg.from))) return false;
+    return Math.abs(g.price-price)<=price*.001;
+  });
+}
+
+export function distanceToDeep(leg:Leg, side:Direction, last:number) {
+  const level = leg.levels[0];
+  if (!["untested","touched"].includes(leg.state) || level.touch!=null || !(level.price>0)) return null;
+  const gap = (side==="long" ? last-level.price : level.price-last)/level.price;
+  return gap>0 && Number.isFinite(gap) ? gap : null;
+}
+
+export function freshBar(t:number, ms:number, now:number) {
+  return ms>0 && t<=now && now<t+ms;
+}
+
+export function approach(leg:Leg, side:Direction, last:number, hits:string[]) {
+  const gap = distanceToDeep(leg,side,last);
+  return hits.length>0 && gap!=null && gap<=.0025;
+}
+
+export function reviewResult(leg:Leg) {
+  const [deep,early] = leg.levels;
+  if (early.touch==null || leg.state==="ambiguous") return null;
+  if (deep.touch!=null) return ".786 tested";
+  if (leg.state==="complete") return ".66 only";
+  return leg.state==="invalidated" ? "Origin broken" : ".66 tested";
+}
+
+export function canNotify(bars:Candle[], leg:Leg, ms:number, tick:number, now:number) {
+  const last = bars.at(-1);
+  if (!last || !tick || tick>now || now-tick>30_000 || !freshBar(last.t,ms,now)) return false;
+  const start = bars.findIndex(b=>b.t===leg.start);
+  if (start<0) return false;
+  // A missing bar may already have consumed the level.
+  for (let i=start+1;i<bars.length;i++) if (bars[i].t!==bars[i-1].t+ms) return false;
+  return true;
+}

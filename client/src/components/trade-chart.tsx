@@ -540,7 +540,7 @@ export function Candles({
   bandMarkSize = 1,
   overBand,
   overCurves,
-  assistPick,
+  assistPick, assistDrawings, assistHistory,
   labelAll,
   rOnly,
   squeeze,
@@ -633,6 +633,8 @@ export function Candles({
   inspectFib?: boolean;
   /** Another timeframe's band laid over this chart, stepped onto its bars: `ms` is that timeframe's bar length. Bolder than the chart's own. */
   overBand?: { ms: number; points: BandPoint[]; label?: string } | null;
+  assistDrawings?: (symbol:string,json:string) => void;
+  assistHistory?: (older:Candle[]) => void;
   assistPick?: import("@/components/terminal/retracement-assist").AssistPick;
   /** Averages of other timeframes as they moved, each stepped onto this chart's bars and named on the price scale. */
   overCurves?: { color?: string; label: string; ms: number; dotted?: boolean; fade?: number; points: { t: number; v: number }[] }[] | null;
@@ -879,7 +881,7 @@ export function Candles({
   const hoverLvlRef = useRef<ContextLevel | null>(null);
   const hoverOff = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [hiddenOpen, setHiddenOpen] = useState(false);
-  const drawings = useChartDrawings(api.current, epoch, drawingsKey, () => bars());
+  const drawings = useChartDrawings(api.current, epoch, drawingsKey, () => bars(), assistDrawings);
   const drawingsRef = useRef(drawings);
   drawingsRef.current = drawings;
   useEffect(() => {
@@ -1000,6 +1002,9 @@ export function Candles({
   /** The bars as the chart holds them, for the overlays: their bar numbers are the chart's own. */
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const drawnBars = useMemo(() => bars(), [candles, olderN, visibleUntil]);
+  useEffect(() => {
+    assistHistory?.(olderRef.current);
+  },[assistHistory,olderN,interval,seriesKey,held]);
   // What is worked out over every bar (averages, the profile, flow) follows a tick a moment later, not on each one.
   const slowBars = useSlowBars(candles);
   // Every chart says when it is being moved, so what can wait (a live tick, see useLiveKlines) does.
