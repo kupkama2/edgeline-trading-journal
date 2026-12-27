@@ -8,6 +8,7 @@ import type { DrawingManager } from "lightweight-charts-drawing";
 import { chartKey, pickTf, shortcutList } from "@/lib/chart-keys";
 
 export type ChartKeysOpts = {
+  terminalTabs?: boolean;
   /** The timeframes the chart offers, as its row names them. */
   timeframes?: readonly string[];
   onTimeframe?: (tf: string) => void;
@@ -166,10 +167,10 @@ export function ChartKeys({ host, dm, opts }: { host: MutableRefObject<HTMLDivEl
         </div>
       )}
       {help && (
-        <div className="absolute left-1/2 top-3 z-[7] -translate-x-1/2 rounded border border-border bg-card/95 px-3 py-2 text-[12px] shadow-sm" onClick={() => setHelp(false)} data-testid="chart-keys-help">
-          {shortcutList(!!opts?.onLetter).map(([k, what]) => (
+        <div className="absolute left-1/2 top-3 z-20 max-h-[85%] w-80 max-w-full -translate-x-1/2 overflow-auto rounded border border-border bg-card/95 px-3 py-2 text-[12px] shadow-sm" onClick={() => setHelp(false)} data-testid="chart-keys-help">
+          {shortcutList(!!opts?.onLetter, opts?.terminalTabs).map(([k, what]) => (
             <div key={k} className="flex gap-3 leading-5">
-              <span className="w-24 shrink-0 font-mono text-muted-foreground">{k}</span>
+              <span className="w-28 shrink-0 font-mono text-muted-foreground">{k}</span>
               <span>{what}</span>
             </div>
           ))}

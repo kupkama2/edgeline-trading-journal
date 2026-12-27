@@ -37,6 +37,7 @@ export function ChartPane({
   trades,
   height,
   link,
+  comparison,
   index,
 }: {
   pane: PaneSetup;
@@ -48,9 +49,12 @@ export function ChartPane({
   height: number;
   /** The crosshair group shared with the main chart. */
   link: string;
+  comparison?: { symbol: string; feed: Feed };
   index: number;
 }) {
-  const { charted, feed } = usePaneMarket(pane, main);
+  // Paired tabs already resolved their venue. Resolving BTCUSDT as a new ticker would append USDT twice.
+  const resolved = usePaneMarket(pane, main);
+  const { charted, feed } = comparison ? { charted: comparison.symbol, feed: comparison.feed } : resolved;
   const baseTf = baseOf(pane.tf) ?? "15m";
   const fold = baseTf === pane.tf ? null : tfMs(pane.tf);
   const q = useTerminalCandles(charted, baseTf, feed);
@@ -63,6 +67,8 @@ export function ChartPane({
   const draftRef = useRef(draft);
   draftRef.current = draft;
   useEffect(() => setDraft(pane.symbol), [pane.symbol]);
+  const leaving = useRef<number>();
+  useEffect(() => () => window.clearTimeout(leaving.current), []);
   const commit = (v = draftRef.current) => {
     const s = v.trim().toUpperCase();
     if (s && s !== pane.symbol) onChange({ ...pane, symbol: s });
@@ -71,7 +77,7 @@ export function ChartPane({
   return (
     <div className="flex min-w-0 flex-col" data-testid={`terminal-pane-${index}`}>
       <div className="flex items-center gap-1 px-1 pb-1">
-        {pane.link ? (
+        {comparison || pane.link ? (
           <span className="w-28 truncate px-1 text-[12px] font-semibold" data-testid={`terminal-pane-symbol-${index}`}>
             {charted ?? "—"}
           </span>
@@ -93,7 +99,7 @@ export function ChartPane({
                 setDraft(v);
                 if (jump) commit(v);
               }}
-              onBlur={() => setTimeout(() => commit(), 200)}
+              onBlur={() => { leaving.current = window.setTimeout(() => commit(), 200); }}
               className="h-6 border-0 bg-transparent px-1 text-[12px] font-semibold uppercase shadow-none focus-visible:ring-0"
               testId={`terminal-pane-symbol-${index}`}
             />
@@ -111,7 +117,7 @@ export function ChartPane({
             ))}
           </SelectContent>
         </Select>
-        <button
+        {comparison ? <span className="truncate text-[11px] text-muted-foreground">{feed === "sheet" ? "Delayed · 15m" : feed} · Compare</span> : <button
           type="button"
           onClick={() => onChange({ ...pane, link: !pane.link, symbol: pane.link ? pane.symbol : (main.charted ?? pane.symbol).replace(/(USDT|USDC)$/, "").replace(/^.*:/, "") || pane.symbol })}
           aria-pressed={pane.link}
@@ -120,7 +126,7 @@ export function ChartPane({
           data-testid={`terminal-pane-link-${index}`}
         >
           <Link2 className="h-3.5 w-3.5" />
-        </button>
+        </button>}
       </div>
       {candles.length === 0 ? (
         <p className="flex items-center justify-center text-[12px] text-muted-foreground" style={{ height }}>

@@ -215,11 +215,13 @@ export const Watchlist = memo(function Watchlist({
   markets,
   onOpen,
   onFold,
+  handle,
   peek = false,
   className = "",
 }: Props & {
   /** The arrow in the corner: folds the list, or keeps it when it is only peeking. */
   onFold: () => void;
+  handle?: React.ReactNode;
   peek?: boolean;
 }) {
   const w = useWatchlists();
@@ -378,6 +380,7 @@ export const Watchlist = memo(function Watchlist({
     >
       <div className="absolute inset-0 flex flex-col">
         <div className="flex shrink-0 items-center gap-1 px-2.5 py-1 text-[12px] text-muted-foreground">
+          {handle}
           {naming === "list" || naming === "new" ? (
             <NameField
               value={naming === "new" ? "" : list.name}

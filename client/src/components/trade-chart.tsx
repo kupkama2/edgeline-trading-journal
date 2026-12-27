@@ -1,3 +1,4 @@
+import { FibInspector } from "@/components/terminal/fib-inspector";
 import { stopTitle } from "@/lib/stop-title";
 import { openingRange, positionScale } from "@/lib/position-frame";
 import { useLayout } from "@/lib/layout";
@@ -533,6 +534,8 @@ export function Candles({
   contextMarks,
   onContextPick,
   band,
+  quietTrend = false,
+  inspectFib = false,
   bandMarkSize = 1,
   overBand,
   overCurves,
@@ -624,6 +627,8 @@ export function Candles({
   band?: boolean;
   /** How big the band's flip and pullback marks are drawn: 1 is normal, 0 leaves them out. */
   bandMarkSize?: number;
+  quietTrend?: boolean;
+  inspectFib?: boolean;
   /** Another timeframe's band laid over this chart, stepped onto its bars: `ms` is that timeframe's bar length. Bolder than the chart's own. */
   overBand?: { ms: number; points: BandPoint[]; label?: string } | null;
   /** Averages of other timeframes as they moved, each stepped onto this chart's bars and named on the price scale. */
@@ -1031,15 +1036,18 @@ export function Candles({
   bandRef.current = band;
   const markSizeRef = useRef(bandMarkSize);
   markSizeRef.current = bandMarkSize;
+  const quietRef = useRef(quietTrend);
+  quietRef.current = quietTrend;
   const drawBand = () => {
     const a = api.current;
     if (!a) return;
+    const strength = quietRef.current ? 0.62 : 1;
     const pts = bandRef.current ? trendBand(bars()) : [];
     const time = (t: number) => (t / 1000) as UTCTimestamp;
-    a.bandLines[0].setData(pts.map((p) => ({ time: time(p.t), value: p.e13, color: faded(bandColor(p.dir), p.dir ? 0.9 : 0.5) })));
-    a.bandLines[1].setData(pts.map((p) => ({ time: time(p.t), value: p.e25, color: faded(bandColor(p.dir), p.dir ? 0.45 : 0.25) })));
-    a.bandLines[2].setData(pts.map((p) => ({ time: time(p.t), value: p.e32, color: faded(bandColor(p.dir), p.dir ? 0.35 : 0.2) })));
-    a.bandFill.set(pts.map((p) => ({ time: time(p.t), a: p.e13, b: p.e32, color: faded(bandColor(p.dir), p.dir ? 0.12 : 0.04) })));
+    a.bandLines[0].setData(pts.map((p) => ({ time: time(p.t), value: p.e13, color: withAlpha(bandColor(p.dir), strength * (p.dir ? 0.9 : 0.5)) })));
+    a.bandLines[1].setData(pts.map((p) => ({ time: time(p.t), value: p.e25, color: withAlpha(bandColor(p.dir), strength * (p.dir ? 0.45 : 0.25)) })));
+    a.bandLines[2].setData(pts.map((p) => ({ time: time(p.t), value: p.e32, color: withAlpha(bandColor(p.dir), strength * (p.dir ? 0.35 : 0.2)) })));
+    a.bandFill.set(pts.map((p) => ({ time: time(p.t), a: p.e13, b: p.e32, color: withAlpha(bandColor(p.dir), strength * (p.dir ? 0.12 : 0.04)) })));
     // Its marks: an arrow where the trend flips, a dot where a pullback to the 13 held, a faint dot where it only touched.
     a.bandMarks.setMarkers(
       (bandRef.current && markSizeRef.current > 0 ? bandSignals(bars()) : []).map((m) => ({
@@ -1731,12 +1739,15 @@ export function Candles({
     if (!a) return;
     const l = looksRef.current;
     a.bandLines.forEach((s, i) => s.applyOptions(lineOpts([l.band13, l.band25, l.band32][i], false)));
-    structSeries.current?.lines.forEach((s, i) => s.applyOptions(lineOpts([l.ma100, l.ma200, l.ma300, l.h4][i])));
+    structSeries.current?.lines.forEach((s, i) => {
+      const look = [l.ma100, l.ma200, l.ma300, l.h4][i];
+      s.applyOptions(lineOpts({...look, opacity: look.opacity * (quietTrend ? 0.62 : 1)}));
+    });
     vwapSeries.current?.applyOptions(lineOpts(l.vwap));
     drawBand();
     drawOver();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [looks, epoch]);
+  }, [looks, epoch, quietTrend]);
 
   /*
    * Market flow. Open interest gets a pane of its own: the line, and under it
@@ -3003,6 +3014,7 @@ export function Candles({
 
   const body = (
     <div className="relative min-w-0 flex-1">
+      {inspectFib && drawings && <FibInspector dm={drawings} coin={rulesCoin}/>}
       {days && days.length > 0 && <DayStrip api={api as any} host={hostRef} candles={drawnBars} days={days} epoch={epoch} onHide={() => hiddenOnChart.hide({ id: DAYS_ID, label: "Daily bias" })} />}
       {hoverLvl &&
         (() => {

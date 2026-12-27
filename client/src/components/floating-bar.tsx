@@ -3,6 +3,7 @@
  * Drag it by its grip; where it sits is kept per account in this browser. Hidden while nothing is starred.
  */
 import { useEffect, useRef, useState } from "react";
+import { StudyButton } from "@/components/terminal/chart-controls";
 import { GripVertical } from "lucide-react";
 import { TOOLS } from "@/lib/draw-tools";
 import { useToolHost } from "@/lib/favorites";
@@ -29,7 +30,7 @@ export function FloatingBar({
   onInterval,
 }: {
   items: string[];
-  indicators: { key: string; label: string; on: boolean }[];
+  indicators: { key: string; label: string; description?: string; on: boolean }[];
   onIndicator: (key: string) => void;
   interval: string;
   onInterval: (tf: string) => void;
@@ -50,7 +51,7 @@ export function FloatingBar({
       const [kind, key] = [id.slice(0, id.indexOf(":")), id.slice(id.indexOf(":") + 1)];
       if (kind === "ind") {
         const ind = indicators.find((i) => i.key === key);
-        return ind && { id, kind, key, label: ind.label, on: ind.on };
+        return ind && { id, kind, key, label: ind.label, description: ind.description, on: ind.on };
       }
       if (kind === "tool") {
         const t = TOOLS.find((t) => t.kind === key);
@@ -112,7 +113,9 @@ export function FloatingBar({
       >
         <GripVertical className="h-3.5 w-3.5" />
       </span>
-      {shown.map((s) => (
+      {shown.map((s) => "description" in s && s.description ?
+        <StudyButton key={s.id} label={s.label} description={s.description} on={s.on}
+          testId={`floating-ind-${s.key}`} toggle={() => onIndicator(s.key)} /> : (
         <button
           key={s.id}
           type="button"
