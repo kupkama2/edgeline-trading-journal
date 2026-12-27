@@ -23,7 +23,7 @@ export const PROPR_LIMITS = {
   margin: 0.5,
   /** A call the coach is already in is his trade as it began for this long; after it, only if he has not touched it since. */
   staleOpenMs: 15 * 60_000,
-  /** Any call, by its age. */
+  /** Any call without a time it is good for, by its age (`tooOld`). */
   staleWaitMs: 7 * 24 * 3600_000,
   /** A waiting call's order goes out when price is this near, and comes back when it is `leave` away: near enough that a spike finds it there. */
   near: 0.1,
@@ -164,6 +164,35 @@ export function saidSec(t: CoachTrade): number | null {
 }
 /** Past the time the call was good for, where it has one. */
 export const expired = (t: CoachTrade, nowMs: number): boolean => typeof t.expiresAt === "string" && Date.parse(t.expiresAt) < nowMs;
+/**
+ * Too old to get in on: a waiting call past the time it is good for, as on the paper pilot; any other a week after it
+ * was given (`postedMs`), or after the coach got in (`inAt`) where he let it wait longer.
+ */
+export function tooOld(t: CoachTrade | null, postedMs: number, nowMs: number, inAt = 0): boolean {
+  const timed = !!t && Number.isFinite(Date.parse(String(t.expiresAt ?? "")));
+  if (timed && t.status === "planned") return expired(t, nowMs);
+  return nowMs - (timed ? Math.max(postedMs, inAt) : postedMs) > PROPR_LIMITS.staleWaitMs;
+}
+/**
+ * What ended a waiting plan before it was sent, on the candles since it was given: price at its entry, and then at its
+ * stop or target. A candle that shows entry and stop is the stop; its target counts from the candle after. With a
+ * condition (`g`), from the first candle that can have met it: not later than it was met.
+ */
+export function endedSince(all: { h: number; l: number; c: number }[], plan: { side: string; entry: number; stop: number; target?: number | null }, g: ReturnType<typeof triggerOf> = null): "stop" | "target" | null {
+  const long = plan.side === "long";
+  const met = g ? all.findIndex((b) => (g.dir === "above" ? (g.close ? b.c : b.h) >= g.price : (g.close ? b.c : b.l) <= g.price)) : 0;
+  const bars = all.slice(Math.max(0, met));
+  let inIt = false;
+  let was: { h: number; l: number } | null = null;
+  for (const b of bars) {
+    if (inIt && plan.target != null && (long ? b.h >= plan.target : b.l <= plan.target)) return "target";
+    // From whichever side, and between two candles as well.
+    inIt ||= Math.min(b.l, was?.l ?? b.l) <= plan.entry && Math.max(b.h, was?.h ?? b.h) >= plan.entry;
+    was = b;
+    if (inIt && (long ? b.l <= plan.stop : b.h >= plan.stop)) return "stop";
+  }
+  return null;
+}
 /** A waiting call whose entry price is still far away: nothing to send yet. */
 export const waitsFar = (t: CoachTrade, mid: number): boolean => t.status === "planned" && typeof t.entry === "number" && Math.abs(t.entry - mid) > PROPR_LIMITS.near * mid;
 /** The coach has moved his stop or taken some off: the trade that is left is not the one he entered. */
@@ -456,7 +485,7 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   if (posted == null) return no("no time on the call");
   const waiting = t.status === "planned";
   const age = nowMs - posted * 1000;
-  if (age > PROPR_LIMITS.staleWaitMs || (waiting && expired(t, nowMs))) return no("seen too late");
+  if (tooOld(t, posted * 1000, nowMs, inAt)) return no("seen too late");
   if (!waiting && age > PROPR_LIMITS.staleOpenMs && touched(t, nowMs)) return no("he has changed it since");
 
   if (!waiting && nowMs - Math.max(posted * 1000, inAt ?? 0) > SCALP_MS && lowTf(t, plan.entry, plan.stop)) return no("seen too late");

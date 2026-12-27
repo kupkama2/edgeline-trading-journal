@@ -21,8 +21,8 @@ import { ownOf, postedAtSec } from "@shared/call-sheet-trades";
 import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
-import { BAND_BARS, CLOSE_FROM, CLOSE_MS, COACH_MAX, COACH_MIN, NO_PLAN, RAN, clearCall, coachShare, closesTf, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, ladderZone, movedClose, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprBook, type ProprMarket, type ProprTicket } from "@shared/propr";
-import { LIVE_LIMITS, ROOM_TRIES, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, noRoom, num, orderSide, outOrder, partRisk, partsAgain, results, stopOrder, targetOrder, wantedStop, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder, zoneWorked } from "@shared/propr-live";
+import { BAND_BARS, CLOSE_FROM, CLOSE_MS, COACH_MAX, COACH_MIN, NO_PLAN, RAN, clearCall, coachShare, closesTf, endedSince, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, ladderZone, movedClose, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, tooOld, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprBook, type ProprMarket, type ProprTicket } from "@shared/propr";
+import { LIVE_LIMITS, ROOM_TRIES, TIMED_OUT, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, noRoom, num, orderSide, outOrder, partRisk, partsAgain, results, stopOrder, targetOrder, wantedStop, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder, zoneWorked } from "@shared/propr-live";
 import { deskNonce, handCall, isHand } from "@shared/propr-desk";
 import { callConfidence, firstOf, pilotPlan, wasFilled, type PilotDoc } from "@shared/pilot";
 import { callSheetStore } from "./storage";
@@ -378,7 +378,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
   // An order still on its way is waited for before another is thought of.
   if (t.sends.every(unwanted)) {
     const looking = t.sends.length > 0;
-    for (const s of liveSteps(t, c, entry, orders, pos, szDecimals, now, off, propr.leaving())) {
+    for (const s of liveSteps(t, c, entry, orders, pos, szDecimals, now, off, propr.leaving(), doc.inAt?.[t.id])) {
       const id = () => idOf(account, t.at, t.id, `more${++t.n}`);
       // One of them may still show, and is taken back then: the trade is not let go of before.
       if (s.do === "ended" && looking) break;
@@ -748,6 +748,8 @@ const CUT_WAIT_MS = 30_000;
 const strayTries = new Map<string, number>();
 /** How old an order must be before it counts as one nobody follows. */
 const STRAY_AGE_MS = 3 * 60_000;
+/** And how old it may be: a waiting call is good for weeks at most. */
+const STRAY_MS = 60 * 86_400_000;
 /** When this server began (ms). For its first minutes the one it replaces may still be making passes. */
 let began = Date.now();
 export const setBegan = (ms: number): void => void (began = ms);
@@ -930,6 +932,11 @@ async function pass(now: number): Promise<void> {
     if (c.status !== "planned") continue;
     // His own rule with when he set it: said again, even the same, it is met anew.
     const as = (JSON.stringify(triggerOf(c)) ?? "null") + (c.condBy === "you" ? ` ${ownOf(c).cond?.at ?? ""}` : c.condBad ? " unread" : "");
+    const plan = pilotPlan(c);
+    const nowAs = plan ? `${plan.side} ${plan.entry} ${plan.stop}` : "";
+    const wasAs = doc.planAs?.[c.id];
+    // Changed at some moment since the last look, which may be long ago: Propr was off, or the server.
+    if (wasAs?.as !== nowAs) (doc.planAs ??= {})[c.id] = { as: nowAs, at: wasAs ? doc.lookedAt ?? 0 : 0 };
     const was = doc.condAs?.[c.id];
     (doc.condAs ??= {})[c.id] = as;
     if (was != null && was !== as) {
@@ -948,6 +955,7 @@ async function pass(now: number): Promise<void> {
     if (calls.get(id)?.status === "planned") continue;
     if (watched && calls.get(id)?.status === "open") (doc.inAt ??= {})[id] = now;
     delete doc.condAs![id];
+    delete doc.planAs?.[id];
   }
   for (const id of calls.size ? Object.keys(doc.first ?? {}) : []) if (calls.get(id)?.status !== "planned") delete doc.first![id];
   for (const id of calls.size ? Object.keys(doc.inAt ?? {}) : []) if (calls.get(id)?.status !== "open") delete doc.inAt![id];
@@ -985,7 +993,7 @@ async function pass(now: number): Promise<void> {
     const row = await callSheetStore.get("meta", "pilot");
     const paper = row ? (JSON.parse(row.body) as PilotDoc) : null;
     // The paper pilot counts a touch: its word is not taken for a call that waits for a candle to close.
-    for (const p of paper?.positions ?? []) if (unsure(calls.get(p.id)) && doc.metAs?.[p.id] !== ANEW && calls.get(p.id)!.condBy !== "you" && !calls.get(p.id)!.condBad && !proprHeld(calls.get(p.id)!) && !triggerOf(calls.get(p.id)!)?.close && (wasFilled(p) || (p.state === "waiting" && p.via && p.via !== "trigger"))) (doc.triggered ??= {})[p.id] = now;
+    for (const p of paper?.positions ?? []) if (unsure(calls.get(p.id)) && now - (saidSec(calls.get(p.id)!) ?? 0) * 1000 < PROPR_LIMITS.staleWaitMs && doc.metAs?.[p.id] !== ANEW && calls.get(p.id)!.condBy !== "you" && !calls.get(p.id)!.condBad && !proprHeld(calls.get(p.id)!) && !triggerOf(calls.get(p.id)!)?.close && (wasFilled(p) || (p.state === "waiting" && p.via && p.via !== "trigger"))) (doc.triggered ??= {})[p.id] = now;
   }
   // What is on, to the stops in force: a resting order that could with it end the day past its limit is pulled.
   // Only when two of the loop's passes in a row say so: as an order fills or a trade is stopped, Propr's lists and the
@@ -1102,7 +1110,7 @@ async function pass(now: number): Promise<void> {
         t.room = t.room.filter((id) => !orders.some((o) => o.intentId === id && isLive(o)));
         const fits: number[] = [];
         let risk = t.rest ?? 0;
-        for (const i of partsAgain(t, his, orders.find((o) => o.intentId === idOf(account, t.at, t.id, "entry")) ?? null, orders, pos, t.sz ?? 0, now)) {
+        for (const i of partsAgain(t, his, orders.find((o) => o.intentId === idOf(account, t.at, t.id, "entry")) ?? null, orders, pos, t.sz ?? 0, now, doc.inAt?.[t.id])) {
           const more = partRisk(t, i);
           if (!dayHolds(doc.size, book, risk + more + 0.01)) break;
           fits.push(i);
@@ -1160,7 +1168,7 @@ async function pass(now: number): Promise<void> {
   for (const o of strays) {
     const ms = ulidMs(o.intentId);
     // One just sent may be followed by the other server of a deploy, whose record is newer: left alone at first.
-    if (ms == null || now - ms < STRAY_AGE_MS || now - ms > PROPR_LIMITS.staleWaitMs) continue;
+    if (ms == null || now - ms < STRAY_AGE_MS || now - ms > STRAY_MS) continue;
     if (!Array.from(calls.keys()).some((id) => ENTRY_NAMES.some((part) => idOf(account, ms, id, part) === o.intentId))) continue;
     strayTries.set(o.orderId, (strayTries.get(o.orderId) ?? 0) + 1);
     try {
@@ -1207,6 +1215,8 @@ async function pass(now: number): Promise<void> {
   // Taken back only because price left: the call still stands, and goes out again when price is near.
   const back = new Set(doc.trades.filter((t) => t.state === "done" && AGAIN.includes(t.how ?? "") && !t.filledAt && !t.quit && !isHand(t.id)).map((t) => t.id));
   if (now - began > LOST_MS) for (const t of doc.trades) if (t.state === "done" && t.how === "cancelled" && !t.filledAt && LOST[t.id] === t.at) back.add(t.id);
+  // Taken back for its age, and still good by its own time: the coach gave it longer since, or it went by its age alone.
+  for (const t of doc.trades) if (t.state === "done" && t.how === TIMED_OUT && !t.filledAt && !t.quit && calls.get(t.id)?.status === "planned" && !tooOld(calls.get(t.id)!, t.posted, now)) back.add(t.id);
   if (back.size) {
     for (const t of doc.trades) if (back.has(t.id) && t.how === "did not fill") (doc.unfilled ??= {})[t.id] = (doc.unfilled[t.id] ?? 0) + 1;
     doc.trades = doc.trades.filter((t) => !back.has(t.id));
@@ -1236,9 +1246,11 @@ async function pass(now: number): Promise<void> {
   // Not while the server this one replaces may still act on a record without it: it would take the order back.
   if (!off && oldGone(now)) {
     const seen = new Set(doc.decisions.map((d) => d.id));
+    // The decisions kept are so many: a call good for weeks may outlast its own.
+    const had = new Set(doc.trades.map((t) => t.id));
     const fresh = Array.from(calls.values())
       .map((c) => ({ c, posted: saidSec(c) }))
-      .filter((x): x is { c: CoachTrade; posted: number } => x.posted != null && (x.c.status === "planned" || x.c.status === "open" || x.posted >= doc.from) && x.c.wallet !== true && !seen.has(x.c.id) && now - x.posted * 1000 < PROPR_LIMITS.staleWaitMs)
+      .filter((x): x is { c: CoachTrade; posted: number } => x.posted != null && (x.c.status === "planned" || x.c.status === "open" || x.posted >= doc.from) && x.c.wallet !== true && !seen.has(x.c.id) && !had.has(x.c.id) && !tooOld(x.c, x.posted * 1000, now, doc.inAt?.[x.c.id]))
       // The newest first: there is room for a few at once.
       .sort((a, b) => b.posted - a.posted);
     for (const c of levels?.fresh ?? []) fresh.push({ c, posted: postedAtSec(c)! });
@@ -1310,6 +1322,17 @@ async function pass(now: number): Promise<void> {
           if (!bars) [ticket, why] = [null, "no live price"];
           else if (after.some(out)) [ticket, why] = [null, "price has been to the stop"];
           else if (plan.target != null && after.some((b) => (long ? b.h >= plan.target! : b.l <= plan.target!))) [ticket, why] = [null, "price has been to the target"];
+        }
+        // Waiting for longer than a week: the move may have come and gone before this order is sent. Counted from his
+        // first step, where it has one, and from a change to its entry or stop; from the day after, where only the day is known.
+        if (ticket && market && c.status === "planned" && !level && now - posted * 1000 > PROPR_LIMITS.staleWaitMs) {
+          const since = Math.max(postedAtSec(his) == null ? (posted + 86_400) * 1000 : posted * 1000, step?.at ?? 0, doc.planAs?.[his.id]?.at ?? 0, Date.parse(String(ownOf(his).editedAt ?? "")) || 0);
+          const bars = await barsSince(market.coin, since, now);
+          const ended = bars && endedSince(bars.filter((b) => b.t + CLOSE_MS["15m"] > since), pilotPlan(c)!, triggerOf(c));
+          // The list of candles goes back about 52 days: what came before is not known.
+          if (now - since > 50 * 86_400_000) [ticket, why] = [null, "seen too late"];
+          else if (!bars) [ticket, why] = [null, "no live price"];
+          else if (ended) [ticket, why] = [null, `price has been to the ${ended}`];
         }
         // Seen short of its entry: remembered, so that it is taken as price goes through, not on a pullback after.
         // Not one whose condition is beyond its entry: there the entry is the pullback he wants, and stays a resting order.

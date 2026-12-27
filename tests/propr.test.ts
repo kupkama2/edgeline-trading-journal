@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { callConfidence } from "../shared/pilot";
 import { condPatch, readCondition, reviewPatchOf, withOwn } from "../shared/call-sheet-trades";
-import { COACH_MAX, COACH_MIN, PROPR_LIMITS, coachShare, proprLeverage, closeStop, movedClose, proprHeld, proprCall, proprLater, closesTf, namedTf, trendBand, reclaimMet, reclaimOf, reclaimSays, triggerOf, proprBook, proprJudge, proprOrders, ulidOf, withDecision, type ProprBook, type ProprDecision, type ProprDoc, type ProprMarket } from "../shared/propr";
+import { endedSince, tooOld, COACH_MAX, COACH_MIN, PROPR_LIMITS, coachShare, proprLeverage, closeStop, movedClose, proprHeld, proprCall, proprLater, closesTf, namedTf, trendBand, reclaimMet, reclaimOf, reclaimSays, triggerOf, proprBook, proprJudge, proprOrders, ulidOf, withDecision, type ProprBook, type ProprDecision, type ProprDoc, type ProprMarket } from "../shared/propr";
 import type { PilotPos } from "../shared/pilot";
 import { shiftCall } from "../shared/propr-other";
 import type { CoachTrade } from "../shared/call-sheet-view";
@@ -14,6 +14,48 @@ const market: ProprMarket = { coin: "ABC", szDecimals: 2, mid: 101 };
 const empty = (): ProprBook => ({ openRisk: 0, margin: 0, day: 0, sides: new Map() });
 const judge = (t = trade(), m: ProprMarket | null = market, book = empty()) => proprJudge(t, m, 5000, book, NOW);
 
+describe("propr: a plan that waited longer than a week", () => {
+  const b = (l: number, h: number, c = h) => ({ l, h, c });
+  const long = { side: "long", entry: 100, stop: 95, target: 115 };
+  const short = { side: "short", entry: 100, stop: 105, target: 85 };
+  it("is over once price was at its entry and then at its stop or target", () => {
+    expect(endedSince([b(101, 103), b(99, 101), b(101, 112)], long)).toBeNull();
+    expect(endedSince([b(99, 101), b(94, 99)], long)).toBe("stop");
+    expect(endedSince([b(99, 101), b(105, 116)], long)).toBe("target");
+    expect(endedSince([b(99, 101), b(101, 106)], short)).toBe("stop");
+    expect(endedSince([b(99, 101), b(84, 99)], short)).toBe("target");
+    // Through the entry between two candles.
+    expect(endedSince([b(101, 102), b(98, 99), b(110, 116)], long)).toBe("target");
+    // The target alone, or in the candle of the entry, is not the trade over.
+    expect(endedSince([b(101, 116), b(101, 103)], long)).toBeNull();
+    expect(endedSince([b(99, 116)], long)).toBeNull();
+    expect(endedSince([b(99, 101), b(105, 130)], { ...long, target: null })).toBeNull();
+    expect(endedSince([], long)).toBeNull();
+    // A breakout that dipped before it was through its entry has not begun.
+    expect(endedSince([b(96, 98), b(94, 97), b(96, 99)], long)).toBeNull();
+  });
+  it("counts from the first candle that can have met its condition", () => {
+    const was = [b(99, 101), b(94, 99), b(96, 104)];
+    expect(endedSince(was, long)).toBe("stop");
+    expect(endedSince(was, long, { price: 104, dir: "above" })).toBeNull();
+    expect(endedSince([...was, b(98, 100), b(94, 98)], long, { price: 104, dir: "above" })).toBe("stop");
+    expect(endedSince([b(99, 106, 99), b(94, 99)], long, { price: 105, dir: "above" })).toBe("stop");
+    expect(endedSince([b(99, 106, 99), b(94, 99), b(100, 106)], long, { price: 105, dir: "above", close: {} as never })).toBeNull();
+    // Not on the candles at all: all of them count.
+    expect(endedSince(was, long, { price: 200, dir: "above" })).toBe("stop");
+  });
+  it("is too old at its own time, or a week after it was given or the coach got in", () => {
+    const [week, day] = [7 * 86_400_000, 86_400_000];
+    const c = (x: Partial<CoachTrade>) => trade({ expiresAt: new Date(NOW + day).toISOString(), ...x });
+    expect(tooOld(c({}), NOW - 3 * week, NOW)).toBe(false);
+    expect(tooOld(c({ expiresAt: new Date(NOW - 1).toISOString() }), NOW - day, NOW)).toBe(true);
+    expect(tooOld(c({ expiresAt: undefined }), NOW - week - 1, NOW)).toBe(true);
+    expect(tooOld(null, NOW - week - 1, NOW)).toBe(true);
+    expect(tooOld(c({ status: "open" }), NOW - week - 1, NOW)).toBe(true);
+    expect(tooOld(c({ status: "open" }), NOW - 2 * week, NOW, NOW - day)).toBe(false);
+    expect(tooOld(c({ status: "open", expiresAt: undefined }), NOW - 2 * week, NOW, NOW - day)).toBe(true);
+  });
+});
 describe("propr: which calls it takes", () => {
   it("sizes a call to 0.4 percent, and half that when something was inferred", () => {
     expect(judge().ticket).toEqual({ coin: "ABC", side: "long", entry: 100, stop: 95, target: 115, size: 3.88, risk: 19.98 });
@@ -25,6 +67,11 @@ describe("propr: which calls it takes", () => {
   it("refuses what is late, gone, or not crypto", () => {
     expect(judge(trade({ postedAt: ago(8 * 24 * 60) })).why).toBe("seen too late");
     expect(judge(trade({ expiresAt: ago(1) })).why).toBe("seen too late");
+    // A waiting call is good until its own time, as on the paper pilot; one the coach is in is not.
+    const long = { postedAt: ago(8 * 24 * 60), expiresAt: ago(-60) };
+    expect(judge(trade(long)).ticket).toBeTruthy();
+    expect(judge(trade({ ...long, status: "open" })).why).toBe("seen too late");
+    expect(judge(trade({ ...long, expiresAt: "soon" })).why).toBe("seen too late");
     expect(judge(trade({ inferred: ["setup", "side"] })).why).toBe("not a call he made");
     expect(judge(trade({ status: "open" }), { ...market, mid: 102 }).why).toBe("price has left the entry");
     expect(judge(trade(), { ...market, mid: 94 }).why).toBe("price is past the stop");
