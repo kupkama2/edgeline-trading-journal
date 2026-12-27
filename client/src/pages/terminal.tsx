@@ -1,6 +1,7 @@
 import { InspectionTools, IndicatorSlots } from "@/components/inspection-tools";
 import { inspectSwing, structureRead, type Lens } from "@shared/terminal-inspection";
 import { SavedViews } from "@/components/saved-views";
+import { useRetracementAssist } from "@/components/terminal/retracement-assist";
 import { workspace } from "@/lib/view-presets";
 import { SymbolIcon } from "@/components/symbol-icon";
 /**
@@ -720,6 +721,12 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   const [readHome, setReadHome] = useState(0);
   // What a Market Read row rests on, drawn while the mouse is on that row.
   const [track, setTrack] = useState<ReadOverlay>(NO_OVERLAY);
+  const assist = useRetracementAssist(JSON.stringify([account,feed,charted]), interval, candles,
+    !focusLayout || !charted || candlesQ.isPlaceholderData || candlesQ.isError ? "Waiting for current candles"
+      : renkoOn ? "Switch to time-based candles" : "", lens != null);
+  const assistLines = JSON.stringify(assist.view?.lines ?? []);
+  const chartCurves = useMemo(() => assist.view?.curve
+    ? [...(track.curves ?? []),assist.view.curve] : track.curves,[assist.view?.curve,track.curves]);
   // 5-minute bars: on 15m the POC of a fast day lands hundreds of dollars off (checked on BTC, 9 Dec).
   const quarterQ = useTerminalCandles(lvlOn ? charted : null, "5m", feed, 300_000);
   // The liquidation map is a switch in the screener's settings, off by default: while it is off it is neither offered nor drawn.
@@ -1116,9 +1123,9 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
       if (l.src === "watch") return [l];
       return near.has(i) || l.earlier || lens === "Fib" || lens === "Overlap" ? [{ ...l, fade: Math.min(l.fade,0.22) }] : [l];
     });
-    return lensLines ? base.concat(lensLines) : base;
+    return lensLines ? base.concat(lensLines) : assist.view ? base.concat(assist.view.lines) : base;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[nearKey,lensKey,onChartLevels,focusLayout,clean,lens]);
+  },[nearKey,lensKey,assistLines,onChartLevels,focusLayout,clean,lens]);
   const hint = useMemo(() => {
     if (candlesQ.isPlaceholderData) return null;
     if (lens === "Trend") return structureRead(candles) || "Waiting for structure";
@@ -1759,6 +1766,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                   )}
                 </span>
               )}
+              {focusLayout && assist.control}
               {focusLayout && <InspectionTools pin={pinnedLens} setPin={pinLens} peek={setPeek} active={lens} caution={!!swing?.zones.some(z => z.inside)} />}
               {!narrow && <LayoutSwitch value={lay.layout} onChange={(layout) => setLay({ ...lay, layout })} className={`order-last ${full ? "" : "ml-auto"}`} />}
               {!phone && (
@@ -1870,6 +1878,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                     height={mainH}
                     entryActions={entryActions}
                     drawingsKey={symbol}
+                    assistPick={assist.picker}
                     context={visibleContext}
                     ifThen={saidRead?.link ? [{ ...saidRead.link, focus: true }] : undefined}
                     ifThenMarks={saidRead?.marks}
@@ -1880,7 +1889,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                     band={!clean && (ind.band || lens === "Trend")}
                     bandMarkSize={look.markSize}
                     overBand={clean ? undefined : track.band}
-                    overCurves={clean ? undefined : track.curves}
+                    overCurves={clean ? undefined : chartCurves}
                     labelAll={look.labelAll}
                     rOnly={look.rOnly}
                     squeeze={!clean && ind.squeeze}

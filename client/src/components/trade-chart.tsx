@@ -48,6 +48,7 @@ import { ChevronRight, Eye, EyeOff, Play } from "lucide-react";
 import { DAYS_ID, levelId, useChartHidden } from "@/lib/chart-hidden";
 import { DrawingBar, drawingBusy, drawingExtras, magnetOn, useChartDrawings, useFibActions, type DrawnPosition } from "@/components/chart-drawings";
 import { latestBars } from "@/lib/price-view";
+import { AssistPicker } from "@/components/terminal/assist-picker";
 import { ChartKeys, takesKey, type ChartKeysOpts } from "@/components/chart/chart-keys";
 import { FIB_BANDS, FIB_LEVELS, sameBand } from "@/lib/terminal-rules";
 import { coeffName, fibAt, fibUp } from "@shared/terminal-rules";
@@ -536,6 +537,7 @@ export function Candles({
   bandMarkSize = 1,
   overBand,
   overCurves,
+  assistPick,
   labelAll,
   rOnly,
   squeeze,
@@ -626,8 +628,9 @@ export function Candles({
   bandMarkSize?: number;
   /** Another timeframe's band laid over this chart, stepped onto its bars: `ms` is that timeframe's bar length. Bolder than the chart's own. */
   overBand?: { ms: number; points: BandPoint[]; label?: string } | null;
+  assistPick?: import("@/components/terminal/retracement-assist").AssistPick;
   /** Averages of other timeframes as they moved, each stepped onto this chart's bars and named on the price scale. */
-  overCurves?: { label: string; ms: number; dotted?: boolean; fade?: number; points: { t: number; v: number }[] }[] | null;
+  overCurves?: { color?: string; label: string; ms: number; dotted?: boolean; fade?: number; points: { t: number; v: number }[] }[] | null;
   /** Name every level at the right edge, the far and faint ones too. */
   labelAll?: boolean;
   /** An open position's figures in R, no dollars: managed on R and structure. */
@@ -1081,7 +1084,7 @@ export function Candles({
       }
       // Finer than the chart's bars: read at each chart bar's close; coarser: held flat across its own bar, as on its chart.
       const v = stepOnto(drawn, barMs, c.points, c.ms);
-      const color = faded("#B2B5BE", Math.max(0.2, c.fade ?? 0.85));
+      const color = faded(c.color ?? "#B2B5BE", Math.max(0.2, c.fade ?? 0.85));
       s.applyOptions({ color, lineStyle: c.dotted ? LineStyle.Dotted : LineStyle.Solid });
       s.setData(drawn.flatMap((k, j) => (Number.isFinite(v[j]) ? [{ time: time(k.t), value: v[j] }] : [])));
     });
@@ -3070,6 +3073,15 @@ export function Candles({
           </button>
         </div>
       )}
+      {assistPick && !held && <AssistPicker pick={assistPick} locate={(x,y) => {
+        const a = api.current;
+        if (!a || y < 0 || y >= a.chart.panes()[0].getHeight()) return null;
+        const scale = a.chart.timeScale();
+        if (x < 0 || x >= scale.width()) return null;
+        const time = scale.coordinateToTime(x), price = a.series.coordinateToPrice(y);
+        if (typeof time !== "number" || price == null || price <= 0) return null;
+        return { time:time*1000, price, x:scale.timeToCoordinate(time) ?? x, y };
+      }}/>}
       <Measure api={api as any} host={hostRef} candles={drawnBars} magnet={() => magnetOn(drawingsRef.current)} busy={() => drawingBusy(drawingsRef.current)} />
       <ZoomBox api={api as any} host={hostRef} epoch={epoch} />
       <ChartKeys host={hostRef} dm={drawings} opts={keys} />
