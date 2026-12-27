@@ -125,7 +125,7 @@ describe("the bar store", () => {
   it("draws what is read beside a chart from what is held as long as no bar has closed since, for an hour at most", async () => {
     const HOUR = 60 * MIN;
     const day = Math.floor(T0 / (24 * HOUR)) * 24 * HOUR;
-    const reads = async (interval: "1h" | "1d", held: number, now: number, lane: "beside" | "chart") => {
+    const reads = async (interval: "1h" | "1d", held: number, now: number, lane: "beside" | "chart", staleOk = true) => {
       forgetBars();
       const turns: Turn[] = [];
       let release = () => {};
@@ -136,7 +136,7 @@ describe("the bar store", () => {
         return { candles: [bar(Math.floor(to / HOUR) * HOUR)], coveredTo: to, source: "api" };
       };
       await liveBars("k", interval, day - 48 * HOUR, held, 1200, read, { now: held });
-      const answer = liveBars("k", interval, day - 48 * HOUR, now, 1200, read, { now, staleOk: true, turn: new Turn(lane) });
+      const answer = liveBars("k", interval, day - 48 * HOUR, now, 1200, read, { now, staleOk, turn: new Turn(lane) });
       const first = await Promise.race([answer.then(() => "at once"), new Promise((r) => setTimeout(() => r("waited"), 20))]);
       release();
       await answer;
@@ -148,6 +148,8 @@ describe("the bar store", () => {
     expect(await reads("1h", day + 45 * MIN, day + 61 * MIN, "beside")).toEqual({ first: "waited", lane: "beside" });
     // The same day, but over an hour behind.
     expect(await reads("1d", day + HOUR, day + 2 * HOUR + MIN, "beside")).toEqual({ first: "waited", lane: "beside" });
+    // Whoever does not take old bars (a trade being settled) never gets them.
+    expect(await reads("1h", day + 5 * MIN, day + 50 * MIN, "beside", false)).toEqual({ first: "waited", lane: "beside" });
     // The chart itself is never drawn more than ten minutes behind.
     expect(await reads("1h", day + 5 * MIN, day + 50 * MIN, "chart")).toEqual({ first: "waited", lane: "chart" });
   });

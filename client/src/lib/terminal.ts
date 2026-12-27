@@ -174,12 +174,16 @@ const readFor = (url: string): ReadFor => {
 };
 /** The reads not answered yet, and what each was asked for. */
 const asking = new Map<string, ReadFor>();
+/** The timeframes last read beside a chart: their forming bar may be up to an hour behind (server/bar-store.ts). */
+const readBeside = new Set<string>();
 async function readCandles(url: string, signal?: AbortSignal) {
   const why = readFor(url);
   asking.set(url, why);
   try {
     const res = await apiRequest("GET", url, undefined, { signal, headers: { "X-Read-For": why } });
     asking.delete(url);
+    if (why === "beside" && !url.includes("&before=")) readBeside.add(url);
+    else readBeside.delete(url);
     return await res.json();
   } finally {
     asking.delete(url);
@@ -206,6 +210,8 @@ export function putOnScreen(symbol: string, interval: string, feed: Feed, as: "c
       // `staleTime`: also when older bars are held, or the refresh let go here would be lost.
       void queryClient.cancelQueries({ queryKey: [at], exact: true }).then(() => queryClient.prefetchQuery({ ...drawn, queryKey: [at], queryFn: ({ signal }) => readCandles(at, signal), staleTime: 0 }));
     });
+  // Now the chart itself: drawn from those bars at once, and read again as a chart is.
+  if (as === "chart" && !asking.has(url) && readBeside.delete(url)) void queryClient.prefetchQuery({ ...drawn, ...candlesQuery(symbol, interval, feed), staleTime: 0 });
   return () => {
     const n = (shown.get(url) ?? 1) - 1;
     if (n > 0) shown.set(url, n);
