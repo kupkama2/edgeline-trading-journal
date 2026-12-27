@@ -1,4 +1,5 @@
 import { TradeLine, tradeButton } from "@/components/trade-line";
+import { callProgress } from "@/lib/call-progress";
 import { TradeRange } from "@/components/trade-range";
 import { useLayout } from "@/lib/layout";
 import { SymbolIcon } from "@/components/symbol-icon";
@@ -632,6 +633,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
   const row = (t: CoachTrade, hidden = false) => {
     const f = figure(t);
     const h = tradeHorizon(t);
+    const status = focus ? callProgress(t).state.split(" · ")[0] : "";
     const flag = typeof t.review === "string" && /stop looks hit|target looks hit/i.test(t.review);
     return (
       <div key={t.id} className={`group relative flex min-w-0 items-center border-b border-border/40 hover:bg-secondary/60 ${u.id === t.id ? "bg-secondary/60" : ""} ${hidden ? "opacity-60" : ""}`} data-testid={`row-running-${t.id}`}>
@@ -640,7 +642,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
           source={<>{coachName(ctx, t.source)} {page.newTrades.has(t.id) && <span className="text-primary">New</span>}
             {flag && <span className="text-amber-500" title={String(t.review)}>Review</span>}</>}
           range={bar(t)}
-          amount={<span className="text-xs capitalize text-muted-foreground">{h}</span>}
+          amount={<span className="text-xs text-muted-foreground" title={h}>{status || h}</span>}
           result={<b className={f.cls}>{f.txt}</b>}
         /> : <>
           <span className={`text-[11px] leading-none ${t.side === "short" ? "text-loss" : t.side === "long" ? "text-gain" : "text-muted-foreground"}`} aria-label={t.side ?? "side unknown"}>

@@ -2,7 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { useProprSend } from "../client/src/components/propr-act";
+import { clearSaid, useProprSend } from "../client/src/components/propr-act";
 import type { DeskAct } from "@shared/propr-desk";
 import { queryClient } from "../client/src/lib/queryClient";
 
@@ -85,6 +85,23 @@ it("says what was done where the row is shown again", async () => {
   answers = [() => new Response(JSON.stringify({ done: "Taken off." }))];
   await held().send(half);
   expect(held().done).toBe("Taken off.");
+});
+it("starts over once an answer is cleared, never while one is out, and keeps a lost press's number", async () => {
+  let answer!: (r: Response) => void;
+  answers = [() => new Promise<Response>((yes) => (answer = yes)), lost, done];
+  const first = held().send(half);
+  await vi.waitFor(() => expect(sent).toHaveLength(1));
+  clearSaid(half.position);
+  expect(held().busy).toBe(true);
+  answer(new Response(JSON.stringify({ done: "Sent" })));
+  await first;
+  clearSaid(half.position);
+  expect(held()).toMatchObject({ busy: false, done: null });
+  await held().send(half);
+  clearSaid(half.position);
+  await held().send(half);
+  expect(sent[1]).not.toBe(sent[0]);
+  expect(sent[2]).toBe(sent[1]);
 });
 it("is the same press with another act in between", async () => {
   const s = held();

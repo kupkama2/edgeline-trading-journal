@@ -86,7 +86,8 @@ export interface EditLine {
  * behind it reaches the furthest price went its way: the most the trade could have made.
  */
 export interface ChartPosition {
-  frame?: "risk" | "full";
+  frame?: "price" | "risk" | "full";
+  riskUnit?: number;
   /** Venue reported the position without a fill time. Anchor on the last bar. */
   latest?: boolean;
   /** Seconds. */
@@ -378,8 +379,7 @@ function CallChartNow({
           if (gx == null || gy == null || gx < 0 || gx > W || gy < 0 || gy > H) continue;
           const cx = gx + ts.options().barSpacing / 2;
           const esc = g.text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] as string);
-          html += `<div style="position:absolute;left:${cx - 3}px;top:${gy - 3}px;width:6px;height:6px;border-radius:9999px;background:${g.color}"></div>`;
-          html += `<div style="position:absolute;left:${cx + 6}px;top:${gy - 18}px;padding:0 4px;border-radius:3px;font-size:10px;line-height:14px;white-space:nowrap;color:#fff;background:${g.color}">${esc}</div>`;
+          html += `<div title="${esc}" style="position:absolute;pointer-events:auto;left:${cx - 4}px;top:${gy - 4}px;width:8px;height:8px;border-radius:9999px;background:${g.color}"></div>`;
         }
         if (!(pos.range && pos.ahead) && width > 1 && ey >= 0 && ey <= H) html += `<div style="position:absolute;left:${left}px;width:${width}px;top:${ey - 0.5}px;height:1px;background:rgba(178,181,190,0.9)"></div>`;
       }

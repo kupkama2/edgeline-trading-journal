@@ -1,6 +1,6 @@
 import { FibInspector } from "@/components/terminal/fib-inspector";
 import { stopTitle } from "@/lib/stop-title";
-import { openingRange, positionScale } from "@/lib/position-frame";
+import { openingRange, framedScale } from "@/lib/position-frame";
 import { useLayout } from "@/lib/layout";
 import { afterMove, chartMoved } from "@/lib/after-move";
 import { cn } from "@/lib/utils";
@@ -553,6 +553,7 @@ export function Candles({
   onSetUp,
   coachDrawings,
   position,
+  onFitPosition,
   positions,
   keptFull,
   ifThen,
@@ -665,6 +666,7 @@ export function Candles({
   coachDrawings?: ChartDrawing[];
   /** A trade as a box: entry to target and entry to stop, over the time it ran. Its prices are kept in view. */
   position?: ChartPosition | null;
+  onFitPosition?: () => void;
   /** More trades' boxes, each from its fill to where it ended (or the last candle while it runs). */
   positions?: ChartPosition[];
   /** Draw the kept boxes full, not dimmer: none of them is the one in focus. */
@@ -1251,11 +1253,7 @@ export function Candles({
            a change waiting counts wherever it is, or it could not be picked up again. */
         const { minValue: lo, maxValue: hi } = info.priceRange;
         if (box?.frame) {
-          const range = positionScale(lo, hi, box, box.frame === "full");
-          for (const l of levelsRef.current) if (l.changed || (box.ahead && l.label.startsWith("Entry "))) {
-            range.minValue = Math.min(range.minValue, l.price);
-            range.maxValue = Math.max(range.maxValue, l.price);
-          }
+          const range = framedScale(lo,hi,box,box.frame,levelsRef.current);
           return { ...info, priceRange: range };
         }
         const reach = Math.max(hi - lo, Math.abs(hi) * 0.002);
@@ -1631,7 +1629,29 @@ export function Candles({
     api.current?.series.priceScale().setAutoScale(true);
     setFreeScale(null);
   }, [position?.frame]);
+  const [eventHint,setEventHint] = useState("");
   const positionKey = JSON.stringify(position ?? null);
+  const [outside,setOutside] = useState<string[]>([]);
+  useEffect(() => {
+    const a = api.current;
+    if (!a || !position?.frame) return;
+    // Manual price-axis zoom doesn't emit a time-range event. Read actual pane
+    // coordinates, including user zoom and any indicator panes below the chart.
+    const measure = () => {
+      const height = a.chart.panes()[0]?.getHeight();
+      if (!height || document.hidden) return;
+      const labels = new Set<string>();
+      for (const l of levelsRef.current) {
+        const y = a.series.priceToCoordinate(l.price);
+        if (y != null && (y < 0 || y > height)) labels.add((y < 0 ? "↑ " : "↓ ") + l.label);
+      }
+      const next = Array.from(labels);
+      setOutside(old=>old.join("|")===next.join("|") ? old : next);
+    };
+    measure();
+    const timer = setInterval(measure,300);
+    return ()=>clearInterval(timer);
+  },[epoch,position?.frame]);
   // A trade still on, or still waiting, reaches past the last candle: the view opens with room for it there.
   const aheadRef = useRef(0);
   aheadRef.current = position && (position.ahead || position.to == null) ? POSITION_AHEAD_BARS + 2 : 0;
@@ -1639,11 +1659,22 @@ export function Candles({
     const a = api.current;
     if (!a) return;
     const shade = new PositionShade();
+    const host = position?.tags?.length ? hostRef.current : null;
+    const hint = (e:PointerEvent) => {
+      const rect = host!.getBoundingClientRect();
+      setEventHint(shade.markerAt(e.clientX-rect.left,e.clientY-rect.top));
+    };
+    const clearHint = () => setEventHint("");
+    host?.addEventListener("pointermove",hint);
+    host?.addEventListener("pointerleave",clearHint);
     a.series.attachPrimitive(shade as any);
     shade.set(position ?? null, bars().map((k) => Math.floor(k.t / 1000)), barMsOf(interval) / 1000);
     const ts = a.chart.timeScale();
     if (ts.options().rightOffset < aheadRef.current) ts.applyOptions({ rightOffset: aheadRef.current });
     return () => {
+      host?.removeEventListener("pointermove",hint);
+      host?.removeEventListener("pointerleave",clearHint);
+      if (host) clearHint();
       try {
         a.series.detachPrimitive(shade as any);
       } catch {
@@ -3022,6 +3053,13 @@ export function Candles({
 
   const body = (
     <div className="relative min-w-0 flex-1">
+      {eventHint && <div role="tooltip" className="pointer-events-none absolute left-2 top-7 z-20 max-w-[75%] rounded border border-border bg-card/95 px-2 py-1 text-xs [overflow-wrap:anywhere]">{eventHint}</div>}
+      {position?.frame && outside.length > 0 && onFitPosition && <button type="button"
+        title={"Fit full trade · " + outside.join(" · ")}
+        className="absolute right-32 top-2 z-10 max-w-[45%] truncate rounded border border-border bg-card/95 px-2 py-1 text-xs hover:bg-secondary"
+        onClick={()=>{ api.current?.series.priceScale().setAutoScale(true); setFreeScale(null); onFitPosition(); }}>
+        {outside.join(" · ")}
+      </button>}
       {inspectFib && drawings && <FibInspector dm={drawings} coin={rulesCoin}/>}
       {days && days.length > 0 && <DayStrip api={api as any} host={hostRef} candles={drawnBars} days={days} epoch={epoch} onHide={() => hiddenOnChart.hide({ id: DAYS_ID, label: "Daily bias" })} />}
       {hoverLvl &&

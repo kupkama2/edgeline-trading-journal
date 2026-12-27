@@ -491,6 +491,10 @@ export class DrawingShade {
  * furthest price went its way. What he did along the way is tagged at its time and price.
  */
 export class PositionShade {
+  private dots: { x:number; y:number; text:string }[] = [];
+  markerAt(x:number,y:number) {
+    return this.dots.filter(d=>Math.hypot(x-d.x,y-d.y)<9).map(d=>d.text).join(" · ");
+  }
   private pos: ChartPosition | null = null;
   private times: number[] = [];
   private step = 900;
@@ -522,6 +526,7 @@ export class PositionShade {
             target.useBitmapCoordinateSpace(({ context: c, bitmapSize, verticalPixelRatio: vr, horizontalPixelRatio: hr }: { context: CanvasRenderingContext2D; bitmapSize: { width: number; height: number }; verticalPixelRatio: number; horizontalPixelRatio: number }) => {
               const s = this.series;
               const ts = this.chart?.timeScale();
+              this.dots = [];
               const pos = this.pos;
               const t = this.times;
               const n = t.length;
@@ -608,7 +613,7 @@ export class PositionShade {
               c.font = `${Math.round(10 * vr)}px sans-serif`;
               c.textBaseline = "middle";
               // What the target is worth, in the corner of its zone: the prices themselves are on the lines.
-              const risk = typeof pos.stop === "number" ? Math.abs(pos.entry - pos.stop) : 0;
+              const risk = pos.riskUnit ?? (typeof pos.stop === "number" ? Math.abs(pos.entry - pos.stop) : 0);
               const ty = Y(pos.target);
               if (risk > 0 && typeof pos.target === "number" && ty != null && right - left > 60 * hr && Math.abs(ty - ey) > 22 * vr) {
                 c.fillStyle = "rgba(178,181,190,0.9)";
@@ -623,11 +628,7 @@ export class PositionShade {
                 c.beginPath();
                 c.arc(cx, gy, 3 * hr, 0, Math.PI * 2);
                 c.fill();
-                const w = c.measureText(g.text).width + 8 * hr;
-                const h = 14 * vr;
-                c.fillRect(cx + 6 * hr, gy - 18 * vr, w, h);
-                c.fillStyle = "#fff";
-                c.fillText(g.text, cx + 10 * hr, gy - 18 * vr + h / 2);
+                this.dots.push({x:cx/hr,y:gy/vr,text:g.text});
               }
               c.restore();
             }),

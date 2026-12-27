@@ -58,3 +58,22 @@ export function openingRange(bars: readonly {t:number; h:number; l:number}[], wi
   }
   return { from: start, to: n + ahead };
 }
+
+export type PositionFrame = "price" | "risk" | "full";
+export function openingFrame(bars: readonly {h:number;l:number}[], plan:Plan): PositionFrame {
+  const recent = bars.slice(-36);
+  const lo = Math.min(...recent.map(b=>b.l)), hi = Math.max(...recent.map(b=>b.h));
+  const span = positionScale(lo,hi,{...plan,target:null},false);
+  return hi > lo && span.maxValue-span.minValue > 3*(hi-lo) ? "price" : "risk";
+}
+
+export function framedScale(lo:number, hi:number, plan:Plan, mode:PositionFrame, levels:readonly {price:number;label:string}[]) {
+  if (mode === "price") return { minValue:lo, maxValue:hi };
+  const range = positionScale(lo, hi, mode === "full" ? plan : {...plan,target:null}, mode === "full");
+  for (const l of levels) {
+    if (mode !== "full" && !/^entry\b/i.test(l.label)) continue;
+    range.minValue = Math.min(range.minValue,l.price);
+    range.maxValue = Math.max(range.maxValue,l.price);
+  }
+  return range;
+}

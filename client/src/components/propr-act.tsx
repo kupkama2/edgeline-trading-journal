@@ -30,6 +30,12 @@ const IDLE: Sending = { busy: false, done: null, error: null };
  * one is on its way and shown again, it is still on its way there, and its answer still shows.
  */
 const said = new Map<string, Sending>();
+/** Clears an answer that no longer says how things stand. One on its way stays, and so does the number of a lost one. */
+export const clearSaid = (card: string) => {
+  if (!said.has(card) || said.get(card)!.busy) return;
+  said.delete(card);
+  watching.forEach((f) => f());
+};
 const watching = new Set<() => void>();
 const watch = (f: () => void) => (watching.add(f), () => void watching.delete(f));
 /** The presses that got no answer, by where they were made and what they do: each may have been carried out. */
