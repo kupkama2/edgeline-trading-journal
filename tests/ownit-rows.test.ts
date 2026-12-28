@@ -4,7 +4,7 @@ import { seeOwn } from "@shared/ownit-own";
 import { emptyLive } from "@shared/propr-live";
 import type { Board } from "@shared/accounts";
 import { riskOf } from "../client/src/lib/one-trade";
-import { ownitListed, ownitMarked, ownitRows, ownitStale, type OwnitShown } from "../client/src/lib/ownit-rows";
+import { otherIssues, ownitListed, ownitMarked, ownitRows, ownitStale, type OwnitShown } from "../client/src/lib/ownit-rows";
 import { bookOf } from "../client/src/pages/trading-home";
 
 const NOW = 1_800_000_000_000;
@@ -81,6 +81,8 @@ describe("Ownit's trades on Home", () => {
     const row = ownitRows(page([position()], [], { trades: [coach()] })).open[0];
     expect(ownitMarked(row, 110)).toMatchObject({ mark: 110, pnl: 100, r: 1 });
     expect(ownitMarked(row, undefined)).toMatchObject({ mark: 105, pnl: 50, r: 0.5 });
+    // Another market's price: the page's stands.
+    expect(ownitMarked(row, 0.5)).toMatchObject({ mark: 105, pnl: 50 });
     expect(ownitMarked({ ...row, side: "short" }, 110).pnl).toBe(-100);
   });
   it("says so when no browser has read it for a while, and only when there is something to say it of", () => {
@@ -90,7 +92,7 @@ describe("Ownit's trades on Home", () => {
     expect(ownitStale(page([position()], [], { on: true }, NOW - 6 * min), NOW)).toBe(true);
     expect(ownitListed(page([]), NOW)).toBe(false);
     expect(ownitListed(page([], [order()]), NOW)).toBe(true);
-    expect(ownitListed(page([position()], [], {}, NOW - 4 * 1440 * min), NOW)).toBe(false);
+    expect(ownitListed(page([position()], [], {}, NOW - 13 * 60 * min), NOW)).toBe(false);
     expect(ownitListed({ ...page([]), page: null }, NOW)).toBe(false);
   });
   it("is one trade with the same call on Propr", () => {
@@ -99,6 +101,11 @@ describe("Ownit's trades on Home", () => {
     const { open } = bookOf([{ ...own, key: "p-1", source: "Propr · Auto" }, own], [], board);
     expect(open).toHaveLength(1);
     expect(open[0]).toMatchObject({ source: "Propr + Ownit", pnl: 100, size: 20 });
+  });
+  it("does not call the other accounts incomplete for a page read a while ago", () => {
+    expect(otherIssues(["Ownit"], true)).toBe(false);
+    expect(otherIssues(["Ownit"], false)).toBe(true);
+    expect(otherIssues(["Ownit", "Propr"], true)).toBe(true);
   });
   it("has the name the Accounts board gives the owner's own, so one of them on two accounts is one row", () => {
     const d: OwnitLive = { ...emptyFollow() };
@@ -111,6 +118,9 @@ describe("Ownit's trades on Home", () => {
     const both = bookOf([{ ...open[0], key: "journal-1", source: "Hyperliquid · Journal", refs: ["journal:1"] }, ...open], [], board).open;
     expect(both).toHaveLength(1);
     expect(both[0].source).toBe("Hyperliquid + Ownit");
+    // Each at its own 1R: 50 of 100 on both.
+    expect(open[0].r).toBe(0.5);
+    expect(both[0].r).toBeCloseTo(0.5);
   });
   it("comes from the last reading of Ownit, everything on it", () => {
     const doc = { ...emptyFollow(), on: true, account: "me", size: 100_000, runner: "b" };

@@ -28,7 +28,7 @@ import { parseTerminalRef, rAt } from "@shared/terminal";
 import { isReviewed } from "@shared/review";
 import { isHand, type Desk } from "@shared/propr-desk";
 import { COACHES_HL, coachRows, coachTrade, coachesStale, type HlCoachLive } from "@/lib/coach-rows";
-import { OWNIT, ownitListed, ownitMarked, ownitRows, ownitStale } from "@/lib/ownit-rows";
+import { OWNIT, otherIssues, ownitListed, ownitMarked, ownitRows, ownitStale } from "@/lib/ownit-rows";
 import { useFollow } from "@/components/ownit-runner";
 import { HL_COACH, PROPR_DESK, PROPR_LIVE } from "@/components/propr-act";
 import { livePart } from "@shared/propr-live";
@@ -257,7 +257,7 @@ export function useHomeRows(terminal: boolean) {
   }
   const personalOpen = positions.length;
   const personalOrders = orders.length;
-  const theirs = coaches ? coachRows(coaches) : null;
+  const theirs = coaches ? coachRows(coaches, undefined, !follows.size) : null;
   if (hl.isError || (coaches && coachesStale(coaches))) issues.push(COACHES_HL);
   if (follow.isError || (ownit && ownitStale(ownit))) issues.push(OWNIT);
   const sourceOf = (id?: string | null) => id ? isHand(id) ? "Propr · Manual" : "Propr · Auto" : "Propr";
@@ -359,8 +359,7 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
   const pendingOrders = visible(orders, personalOrders);
   const { open, plans, waiting, unmatched } = bookOf(shown, pendingOrders, board);
   usePositionBars(terminal && !isPublic, shown.map(onChart), plans.map(onChart));
-  // An Ownit page read a while ago, as it is away from his computer, says nothing against the other accounts.
-  const partial = issues.some((x) => x !== OWNIT || !ownit);
+  const partial = otherIssues(issues, !!ownit);
   const props = { loading, partial, open: terminal ? { account: accounts[0]?.name } : undefined };
   if (isPublic) return <div className="space-y-4"><h1>Home</h1><p>Account details are hidden in public mode.</p><Link className={link} href="/journal">Journal</Link></div>;
   return (

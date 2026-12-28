@@ -1306,7 +1306,7 @@ export function registerCoachHlRoutes(app: Express): void {
   app.get("/api/call-sheet/hl-coach", async (_req: Request, res: Response) => {
     res.setHeader("Cache-Control", "private, no-cache");
     const d = (await readHl()) ?? emptyHlCoach();
-    res.json({ enabled: coachHlOn(), on: d.on, test: d.test ?? null, other: !!d.other, equity: d.equity ?? null, at: d.readAt ?? null, sub: d.sub, risk: { ...HL_COACHES, ...d.risk }, positions: d.trades.some((t) => t.state === "open") ? d.positions ?? [] : [], trades: d.trades, decisions: d.decisions.filter((x) => !x.ticket), waiting: d.on ? d.waiting ?? [] : [] });
+    res.json({ enabled: coachHlOn(), on: d.on, test: d.test ?? null, other: !!d.other, equity: d.equity ?? null, at: d.readAt ?? null, sub: d.sub, risk: { ...HL_COACHES, ...d.risk }, positions: (d.on && coachHlOn()) || d.trades.some((t) => t.state === "open") ? d.positions ?? [] : [], trades: d.trades, decisions: d.decisions.filter((x) => !x.ticket), waiting: d.on ? d.waiting ?? [] : [] });
   });
   app.post("/api/call-sheet/hl-coach", async (req: Request, res: Response) => {
     const want = press.safeParse(req.body);

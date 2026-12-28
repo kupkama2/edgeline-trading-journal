@@ -51,6 +51,15 @@ describe.skipIf(!process.env.DATABASE_URL)("the record of Propr's trades on Owni
     await post({ do: "next", runner: "browser-1", snap: on });
     expect((await at()).page.positions).toHaveLength(1);
   });
+  it("takes no reading to be shown while a followed trade still runs after Stop, and another account's once nothing is on the first", async () => {
+    const { callSheetStore } = await import("../server/storage");
+    const { emptyFollow } = await import("../shared/ownit-follow");
+    const save = (over: object) => callSheetStore.set("meta", "ownitLive", JSON.stringify({ ...emptyFollow(), account: snap.account, ...over }), "now");
+    await save({ trades: [{ id: "demo-1", at: 1, source: "demo", coin: "ABC", long: true, entry: 100, stop: 90, target: 130, size: 1, risk: 10, state: "open" }] });
+    expect((await post({ do: "seen", snap })).status).toBe(409);
+    await save({ page: { at: Date.now(), account: snap.account, positions: [], orders: [] } });
+    expect((await post({ do: "seen", snap: { ...snap, account: "other 100000" } })).status).toBe(200);
+  });
   it("saves a step as handed out before it gives it, and Propr's record stays as it was", async () => {
     const { callSheetStore } = await import("../server/storage");
     const before = await callSheetStore.get("meta", "proprLive", true);
