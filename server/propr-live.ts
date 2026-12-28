@@ -188,9 +188,11 @@ async function holding(doc: ProprLive, account: string, t: LiveTrade, listing: P
     const ids = idsOf(account, t);
     const its = new Set(listing.filter((o) => ids.has(o.intentId)).map((o) => o.orderId));
     const entry = idOf(account, t.at, t.id, "entry");
+    // An order that is not the trade's got it.
+    const another = fills.some((f) => f.positionId === listed!.positionId && listing.some((o) => o.orderId === f.orderId && !ids.has(o.intentId)));
     return (
       fills.some((f) => f.positionId === listed!.positionId && !!f.orderId && its.has(f.orderId)) ||
-      (t.state === "resting" && (listing.some((o) => ids.has(o.intentId) && !o.reduceOnly && num(o.cumulativeQuantity) > 0) || (!listing.some((o) => o.intentId === entry) && t.sends.some((s) => s.sent > 0 && s.orders[0].intentId === entry))))
+      (t.state === "resting" && (listing.some((o) => ids.has(o.intentId) && !o.reduceOnly && num(o.cumulativeQuantity) > 0) || (!listing.some((o) => o.intentId === entry) && t.sends.some((s) => s.sent > 0 && !s.refused && s.orders[0].intentId === entry) && !another)))
     );
   };
   const his = lossHalted(doc) && !!listed && (t.state === "open" ? !!t.positionId && listed.positionId !== t.positionId : !doc.pull?.positions[listed.positionId]) && !ours();
@@ -1136,7 +1138,7 @@ async function pass(now: number): Promise<void> {
   const halted = lossHalted(doc);
   // Closing, it is looked at again every two seconds until nothing is left. Not for ever: a market that is shut, say, refuses for hours.
   const going = running();
-  const left = halted && !!doc.pull && now - doc.pull.at < CLOSING_FAST_MS && (!doc.pull.orders || Object.values(doc.pull.orders).some((o) => !o.exit) || going.some((t) => t.state === "resting") || positions.some((p) => doc.pull!.positions[p.positionId] || going.some((t) => t.positionId === p.positionId)));
+  const left = halted && !!doc.pull && now - doc.pull.at < CLOSING_FAST_MS && (!doc.pull.orders || Object.values(doc.pull.orders).some((o) => !o.exit) || going.some((t) => t.state === "resting") || positions.some((p) => doc.pull!.positions[p.positionId] || going.some((t) => t.ticket.coin === p.base && t.ticket.side === p.positionSide)));
   onNow = { size: doc.size, day, total, positions: halted ? [] : doc.positions, left };
   const off = !doc.on ? doc.halted ?? "switched off" : day <= -PROPR_LIMITS.dayLoss * doc.size ? "the day's loss limit is reached" : null;
   const read = otherReader(now);
@@ -1321,7 +1323,7 @@ async function pass(now: number): Promise<void> {
       // Closing at a loss limit does not wait for the list of orders: the position is known, and that is enough. Asked
       // for once: every trade's own try would hold up the next one's close.
       const known = halted && t.state === "open" && positions.some((p) => p.positionId === t.positionId);
-      const listing = await (known && sight.unread ? Promise.resolve([] as PxOrder[]) : known ? listed.all().then((l) => l.filter((o) => o.base === t.ticket.coin)) : listed.of(t.ticket.coin)).catch((err) => {
+      const listing = await (known && sight.unread ? Promise.resolve([] as PxOrder[]) : listed.of(t.ticket.coin)).catch((err) => {
         sight.unread = err;
         if (known) return [] as PxOrder[];
         throw err;

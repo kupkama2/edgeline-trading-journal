@@ -5475,6 +5475,33 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       for (let i = 0; i < 2; i++) await woken();
       expect(left()).toEqual([]);
     });
+    it.each([true, false])("leaves alone what the owner opens where our entry never got through (refused: %s)", async (refused) => {
+      await lost("ABC");
+      await put(fresh({ id: "ETH", instrument: "ETH" }));
+      fake.fills = fake.fills.filter((f: any) => f.base !== "ZZZ");
+      const mine = (o: any) => !o.reduceOnly && o.base === "ETH";
+      if (refused) fake.refuse = mine;
+      else fake.swallow = mine;
+      await tick();
+      lossOf(130);
+      await woken();
+      hand({ base: "ETH", price: "101" });
+      fake.fill(fake.orders.find((o) => o.orderId === "HO"));
+      for (let i = 0; i < 3; i++) await woken();
+      expect(left().map((p) => p.base)).toEqual(["ETH"]);
+      for (let i = 0; i < 5; i++) await tick();
+      expect(left().map((p) => p.base)).toEqual(["ETH"]);
+    });
+    it("asks for the whole list of orders once when it cannot be read, however many are on", async () => {
+      await lost("ABC", "BTC", "SOL");
+      let asked = 0;
+      fake.fail = (method, path, q) => (method === "GET" && path.endsWith("/orders") ? (q.get("base") || asked++, 500) : null);
+      fake.log.length = 0;
+      await woken();
+      expect(left()).toEqual([]);
+      const lists = () => fake.log.filter((x) => x.method === "GET" && x.path.endsWith("/orders") && x.q.get("base")).map((x) => x.q.get("base"));
+      expect(new Set(lists()).size).toBe(1);
+    });
     it("closes what the owner's own order got when it filled before it was taken back", async () => {
       await lost("ABC");
       hand({});
