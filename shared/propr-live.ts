@@ -6,7 +6,7 @@ import { hlPrice, hlWire } from "./hl-orders";
 import { initialStop, stopAt, stopPath, tradeEvents } from "./call-sheet-trades";
 import type { CoachTrade } from "./call-sheet-view";
 import { pilotPlan, type CallConfidence } from "./pilot";
-import { PROPR_FEE, PROPR_LIMITS, expired, ranOut, tooOld, touched, proprLeverage, takeSide, type ProprBook, type ProprDecision, type ProprOrder, type ProprTicket, type SoftStop } from "./propr";
+import { FIRST_SHARE, PROPR_FEE, PROPR_LIMITS, expired, inSteps, ranOut, tooOld, touched, proprLeverage, takeSide, type ProprBook, type ProprDecision, type ProprOrder, type ProprTicket, type SoftStop } from "./propr";
 
 /** What ends or passes a one-step challenge, of the account's size. */
 export const PROPR_RULES = { day: 0.03, total: 0.06, target: 0.1 } as const;
@@ -75,6 +75,10 @@ export interface LiveSend {
   was?: number;
   /** For a stop: the position had none when it was sent. */
   bare?: boolean;
+  /** The part that comes off at the coach's first target. */
+  first?: true;
+  /** For that part: how much was on when it was sent. */
+  had?: number;
 }
 export type LiveOrder = Omit<ProprOrder, "type" | "timeInForce"> & { type: ProprOrder["type"] | "market"; timeInForce: "GTC" | "IOC"; positionId?: string; closePosition?: boolean };
 
@@ -121,6 +125,10 @@ export interface LiveTrade {
   filledAt?: number;
   /** The coach's profit-takes already sent, by their time. */
   took: string[];
+  /** What it got in at, once some came off at the coach's first target: its stop is no farther than this. */
+  even?: number;
+  /** How many times Propr refused that sale: after `FIRST_TRIES` the coach's own word is waited for. */
+  firstNo?: number;
   /** When the last of those parts went out (ms). */
   tookAt?: number;
   sends: LiveSend[];
@@ -209,8 +217,8 @@ export interface ProprLive {
   inAt?: Record<string, number>;
   /** Plans that had been put aside and are looked at again because the coach got in: his own time for that, and what was decided before. It stands again once the call no longer says so. */
   taken?: Record<string, { openedAt: string; was: ProprDecision }>;
-  /** The first of a call's two steps as it stands, from when it counts (ms), and once price got there, when. `through`: the side and entry (his own price) price was through since. */
-  first?: Record<string, { as: string; since: number; at?: number; through?: string }>;
+  /** The first of a call's two steps as it stands, from when it counts (ms), and once price got there, when. `through`: the side and entry (his own price) price was through since. `off`: the price that ends the plan (`voidOf`) came before the first. */
+  first?: Record<string, { as: string; since: number; at?: number; through?: string; off?: number }>;
   /** When the calls were last looked at (ms), to five minutes. */
   lookedAt?: number;
   /** Calls not sent yet, as last looked at: price still far off (`off`, a share of it), or their own condition not met (`cond`). */
@@ -614,7 +622,7 @@ export const dayHolds = (size: number, book: ProprBook, risk: number): boolean =
 export type LiveStep =
   | { do: "cancel"; orders: string[]; why?: string }
   | { do: "close"; why: string; positionId: string; qty: number }
-  | { do: "reduce"; at: string; positionId: string; qty: number; stop?: number; exits?: string[] }
+  | { do: "reduce"; at: string; positionId: string; qty: number; stop?: number; exits?: string[]; even?: number }
   /** Sharing its position: take `orders` off, then put one on for `qty` at `price` (none where it is null). `have` is what it held when this was worked out. */
   | { do: "swap"; what: "stop" | "target"; orders: string[]; price: number | null; positionId: string; have: number; qty: number; bare: boolean }
   | { do: "stop"; price: number; positionId: string; qty: number; bare: boolean }
@@ -643,6 +651,12 @@ export function mineProblem(t: LiveTrade, mine: { stop?: number; target?: number
 /** The coach's stop as it stands, never farther from the entry than the one the trade was sized to. The owner's own stands over it. */
 export function wantedStop(t: LiveTrade, c: CoachTrade | null, nowSec: number, szDecimals: number): number {
   if (t.mine?.stop != null) return hlPrice(t.mine.stop, szDecimals);
+  const his = hisStop(t, c, nowSec, szDecimals);
+  if (t.even == null) return his;
+  const even = hlPrice(t.even, szDecimals);
+  return t.ticket.side === "long" ? Math.max(his, even) : Math.min(his, even);
+}
+function hisStop(t: LiveTrade, c: CoachTrade | null, nowSec: number, szDecimals: number): number {
   // A stop the owner put on the call sheet is for an order not yet sent: a trade's stop is moved on the trade.
   const his = c && c.stopBy !== "you" && initialStop(c) != null ? stopAt(stopPath({ ...c, own: undefined }), nowSec) : null;
   if (his == null || !(his > 0)) return t.stop;
@@ -653,9 +667,12 @@ export function wantedStop(t: LiveTrade, c: CoachTrade | null, nowSec: number, s
   return t.ticket.side === "long" ? Math.max(t.stop, px) : Math.min(t.stop, px);
 }
 
+/** In `took`: what came off at the coach's first target, before he said so. */
+export const AT_FIRST = "first target";
+export const FIRST_TRIES = 3;
 /** Nothing is added to a zone once the coach takes profit, the stop is moved by him or by the owner, or the owner takes some off. */
 const worked = (t: LiveTrade, c: CoachTrade | null, stop: number, szDecimals: number): boolean =>
-  !!(c && tradeEvents(c).some((e) => e.kind === "tp")) || !!t.cuts?.length || !!t.soft?.from || Math.abs(stop - (t.soft ? hlPrice(t.soft.hard, szDecimals) : t.ticket.stop)) > t.ticket.stop * EPS;
+  !!(c && tradeEvents(c).some((e) => e.kind === "tp")) || !!t.cuts?.length || t.took.includes(AT_FIRST) || !!t.soft?.from || Math.abs(stop - (t.soft ? hlPrice(t.soft.hard, szDecimals) : t.ticket.stop)) > t.ticket.stop * EPS;
 
 /** How many times the parts of a zone go out again after being taken back for want of room. */
 export const ROOM_TRIES = 5;
@@ -711,6 +728,8 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
     // Once some of a zone is on, the price written for his entry may be his fill: only the side says it is another trade.
     else if (!plan || plan.side !== t.ticket.side || (entry && isLive(entry) && (plan.entry !== t.plan.entry || (filled === 0 && plan.stop !== t.plan.stop && c?.status === "planned")))) drop = "the coach changed it";
     else if (tooOld(c, t.posted, nowMs, inAt) || ranOut(c, nowMs, inAt)) drop = TIMED_OUT;
+    // Some came off at his first target: what has not filled by now would fill at the stop.
+    else if (t.took.includes(AT_FIRST)) drop = "past his first target";
     // A zone still waiting whole while the coach, in, takes some off or moves his stop: no longer the trade he entered.
     else if (t.ticket.rungs && filled === 0 && c?.status === "open" && touched(c, nowMs)) drop = "he has changed it since";
   }
@@ -826,9 +845,28 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
     let left = qty;
     // The coach's share is of his whole trade: of ours, less what the owner has already taken off himself.
     const kept = (t.cuts ?? []).filter((k) => t.took.includes(k.at)).reduce((x, k) => x * (1 - Math.min(100, Math.max(0, k.pct)) / 100), 1);
-    for (const e of events) {
-      if (e.kind !== "tp" || !e.pct || !(e.pct > 0) || t.took.includes(e.at)) continue;
-      const cut = Math.min(left, (Math.max(t.qty ?? 0, qty) * kept * e.pct) / 100);
+    const his = events.filter((e) => e.kind === "tp");
+    const whole = Math.max(t.qty ?? 0, qty) * kept;
+    // At the first of his two targets, some comes off before he has said it, and the stop goes to where the trade got
+    // in. Not once he has taken some off, nor where the owner set the target or took it away.
+    const part = t.ticket.part;
+    const early = t.took.includes(AT_FIRST);
+    if (part != null && !early && (t.firstNo ?? 0) < FIRST_TRIES && !his.length && t.mine?.target == null && !t.noTarget && mark > 0 && (long ? mark >= part : mark <= part)) {
+      const even = num(pos!.entryPrice) || t.fill;
+      const cut = Math.min(left, (whole * FIRST_SHARE) / 100);
+      out.push({ do: "reduce", at: AT_FIRST, positionId, qty: cut, ...(even ? { even } : {}) });
+      left -= cut;
+    }
+    // What came off early counts toward what he then says he took.
+    let ahead = early ? FIRST_SHARE : 0;
+    for (const e of his) {
+      // "Some off", without a share: half of what is left, or what came off early.
+      const some = e.pct == null && (part != null || inSteps(t.source, t.at));
+      const said = e.pct ?? 0;
+      const pct = some ? (ahead > 0 ? 0 : FIRST_SHARE) : said - Math.min(ahead, said);
+      ahead = some ? 0 : ahead - (said - pct);
+      if (!(pct > 0) || t.took.includes(e.at)) continue;
+      const cut = Math.min(left, ((some ? left : whole) * pct) / 100);
       if (cut > 0) out.push({ do: "reduce", at: e.at, positionId, qty: cut });
       left -= cut;
     }

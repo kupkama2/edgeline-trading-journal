@@ -13,8 +13,9 @@ const sent = vi.hoisted(() => {
 const venue = vi.hoisted(() => ({ mid: 100, candles: [] as { t: number; c: number }[] }));
 vi.mock("undici", async (orig) => ({
   ...(await orig<typeof import("undici")>()),
-  fetch: vi.fn(async (_url: string, init: { body: string }) => {
-    sent.push(JSON.parse(init.body).text);
+  fetch: vi.fn(async (url: string, init: { body: string }) => {
+    // What a trade left by another file asks the venue is no message.
+    if (String(url).startsWith("https://api.telegram.org/")) sent.push(JSON.parse(init.body).text);
     return { ok: true, status: 200, text: async () => "" };
   }),
 }));

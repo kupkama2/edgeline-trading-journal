@@ -6,7 +6,7 @@
 import { HL_TRADFI } from "./call-sheet";
 import { marketOf } from "./call-sheet-live";
 import type { CoachTrade } from "./call-sheet-view";
-import type { PilotBar } from "./pilot";
+import { voidOf, type PilotBar } from "./pilot";
 import { LEVEL_LIFE_S, confirmation, runLevel, type LevelStrategy, type PilotLevel } from "./pilot-levels";
 
 export const OTHER = {
@@ -85,6 +85,10 @@ export function shiftCall(c: CoachTrade, gap: number): CoachTrade {
   if (!gap) return c;
   const out: CoachTrade = { ...c, own: undefined };
   for (const k of ["entry", "stop", "target", "stopInitial", "coachStop", "triggerPrice", "firstPrice"]) if (typeof c[k] === "number") out[k] = (c[k] as number) - gap;
+  // Read from his words in his own prices only: 0 says there is none.
+  const end = voidOf(c);
+  out.offPrice = end ? end.price - gap : 0;
+  if (Array.isArray(c.targets)) out.targets = c.targets.map((x) => (typeof x === "number" ? x - gap : x));
   if (Array.isArray(c.events)) out.events = c.events.map((e) => (typeof e?.price === "number" ? { ...e, price: e.price - gap } : e));
   return out;
 }
