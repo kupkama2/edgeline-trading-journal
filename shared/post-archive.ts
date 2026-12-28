@@ -35,6 +35,10 @@ const text = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, ma
 const price = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 const KINDS = new Set(["support", "resistance", "target", "pivot", "zone"]);
 
+const BIAS: Record<string, string> = { bullish: "bullish", long: "bullish", bearish: "bearish", short: "bearish", "two-sided": "two-sided", range: "two-sided", neutral: "none", none: "none" };
+/** The hourly task writes a bias in words ("bullish, very selective"): its first word says which way. One that starts otherwise is left as it is, and then the reading is not kept. */
+const biasOf = (v: unknown) => (v == null ? "none" : BIAS[/^[a-z-]+/i.exec(String(v).trim())?.[0].toLowerCase() ?? ""] ?? v);
+
 /** A call document's items from this message. The day's own link stands for them only when none names its own: beside one that does, an item without a link could be from any post. */
 function ownItems(c: CallDoc, id: string) {
   const items = list(c.items);
@@ -48,7 +52,7 @@ export const isLinked = (id: string, calls: CallDoc[], trades: CoachTrade[]): bo
 /** What was saved from this one message, in the shape a parsed post has. Null when nothing links to it, empty when what does cannot be put in that shape. */
 export function readingOf(id: string, calls: CallDoc[], trades: CoachTrade[]): StoredPost["reading"] | null {
   const items = calls.flatMap((c) => ownItems(c, id).map((i) => ({
-    instrument: i.instrument, bias: i.bias ?? "none", context: text(i.context, 1200) ?? "",
+    instrument: i.instrument, bias: biasOf(i.bias), context: text(i.context, 1200) ?? "",
     levels: list(i.levels).filter((l) => price(l.price) != null && l.inferred !== true && l.confidence !== "check").slice(0, 30).map((l) => ({
       kind: KINDS.has(String(l.kind)) ? l.kind : "pivot", label: text(l.label, 160) ?? "", price: l.price, priceHigh: price(l.priceHigh),
     })),

@@ -47,6 +47,12 @@ describe("what was saved from one message", () => {
     expect(readingOf(A, [], [reply])).toBeNull();
     expect(readingOf(B, [], [reply])!.trades).toHaveLength(1);
   });
+  it("takes the way from a bias written in words, and guesses none", () => {
+    const said = (bias: unknown) => readingOf(A, [{ ...call, items: [{ instrument: "BTC", link: link(A), bias }] } as any], [])!.items[0]?.bias;
+    expect(["bullish, very selective", "Bearish below 100", "range, odds of a break up", "neutral", null].map(said)).toEqual(["bullish", "bearish", "two-sided", "none", "none"]);
+    // Not one of the ways, or two at once: no reading rather than a wrong one.
+    expect(["neutral-bullish", "constructive while it holds", "constructor"].map(said)).toEqual([undefined, undefined, undefined]);
+  });
   it("leaves out a price worked out for him, and is not stopped by a broken document", () => {
     const read = readingOf(A, [{ id: "bad", items: {}, link: link(A) } as any, { id: "worse", items: [null], link: link(A) } as any], [{ ...trade, target: 130, inferred: ["stop"] }])!;
     expect(read.trades[0]).toMatchObject({ entry: 100, target: 130 });
