@@ -3627,6 +3627,54 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     }
     expect(fake.entries).toEqual([]);
   });
+  it("holds a plan it took up again to the coach's word for as long as it waits for room", async () => {
+    await begin();
+    const said = now() - 5 * 3600_000;
+    const past = { ticket: null, why: "price is past the stop" };
+    // A short of another coach's rests on the coin: nothing goes long there until it is gone.
+    const short = { id: "sh", source: "coach-z", side: "short" as const, entry: 103, stop: 108, target: 80 };
+    const waits = async (id: string) => {
+      bars.ABC = [{ t: said, c: 103 }, { t: now() - 3600_000, c: 100.6 }];
+      mids.ABC = "94";
+      const plan = { id, source: `coach-${id}`, postedAt: iso(said), openedAt: undefined };
+      await put(fresh(plan));
+      await tick();
+      expect((await doc()).decisions.find((d) => d.id === id)).toMatchObject(past);
+      mids.ABC = "100.5";
+      await put(fresh({ ...short, id: `sh-${id}` }));
+      await tick();
+      const inNow = { ...plan, status: "open", openedAt: iso(now() - 2 * 3600_000) };
+      await put(fresh(inNow));
+      await tick();
+      expect((await doc()).waiting!.find((w) => w.id === id)?.cond).toBe("opposes the short on ABC");
+      return { plan, inNow };
+    };
+    const room = async (id: string, at = 0) => {
+      await put(fresh({ ...short, id: `sh-${id}`, status: "closed" }));
+      for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 2000 + at + i * 1000);
+    };
+    // Nothing changed: it goes in once there is room.
+    await waits("goes");
+    await room("goes");
+    expect((await doc()).trades.find((t) => t.id === "goes")).toMatchObject({ state: "resting", ticket: { market: true } });
+    await put(fresh({ id: "goes", source: "coach-goes", status: "closed" }));
+    for (let i = 0; i < 3; i++) await tick();
+    // Told again with a later time for the plan, so that when he got in can no longer be told; not in after all; two days on.
+    const a = await waits("told");
+    bars.ABC.push({ t: now() - 3600_000, c: 94 });
+    await put(fresh({ ...a.inNow, postedAt: iso(now() - 1800_000) }));
+    await room("told");
+    const b = await waits("not");
+    await put(fresh(b.plan));
+    await room("not");
+    await waits("days");
+    await room("days", 2 * 86_400_000);
+    for (const id of ["told", "not", "days"]) {
+      expect((await doc()).trades.map((t) => t.id)).not.toContain(id);
+      expect((await doc()).decisions.filter((d) => d.id === id)).toMatchObject([past]);
+    }
+    expect((await doc()).taken).toEqual({});
+  });
   it("takes a plan whose time had run out once the coach is in, not one the owner took back", async () => {
     await begin();
     const plan = { postedAt: iso(now() - 3 * 3600_000), expiresAt: iso(now() + 3600_000), target: 120 };

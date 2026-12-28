@@ -968,7 +968,10 @@ async function pass(now: number): Promise<void> {
   doc.decisions = doc.decisions.filter((d) => {
     const c = d.ticket ? null : calls.get(d.id);
     // Put aside while it waited, and he is in now: judged as a trade he is in.
-    if (c && gotIn.has(d.id)) return false;
+    if (c && gotIn.has(d.id)) {
+      (doc.taken ??= {})[d.id] = { openedAt: String(c.openedAt), was: d };
+      return false;
+    }
     // A call saved before its stop was known, and it has one now: judged as any other. One the coach is in only for a
     // day after he said it: price may have been through that stop since, and nothing here would know.
     if (c && d.why === NO_PLAN && pilotPlan(c) && (c.status === "planned" || now - (saidSec(c) ?? 0) * 1000 < 24 * 3600_000)) return false;
@@ -1224,7 +1227,10 @@ async function pass(now: number): Promise<void> {
   // Taken back for its age, and still good by its own time: the coach gave it longer since, or it went by its age alone.
   for (const t of doc.trades) if (t.state === "done" && t.how === TIMED_OUT && !t.filledAt && !t.quit && calls.get(t.id)?.status === "planned" && !tooOld(calls.get(t.id)!, t.posted, now)) back.add(t.id);
   // Or the coach got in after its time was up.
-  for (const t of doc.trades) if (gotIn.has(t.id) && t.state === "done" && t.how === TIMED_OUT && !t.filledAt && !t.quit) back.add(t.id);
+  for (const t of doc.trades) if (gotIn.has(t.id) && t.state === "done" && t.how === TIMED_OUT && !t.filledAt && !t.quit) {
+    back.add(t.id);
+    (doc.taken ??= {})[t.id] = { openedAt: String(calls.get(t.id)!.openedAt), was: { id: t.id, at: new Date(now).toISOString(), source: t.source, instrument: t.instrument, side: t.ticket.side, ticket: null, why: TIMED_OUT } };
+  }
   if (back.size) {
     for (const t of doc.trades) if (back.has(t.id) && t.how === "did not fill") (doc.unfilled ??= {})[t.id] = (doc.unfilled[t.id] ?? 0) + 1;
     doc.trades = doc.trades.filter((t) => !back.has(t.id));
@@ -1249,6 +1255,18 @@ async function pass(now: number): Promise<void> {
   for (const [id, at] of Object.entries(doc.triggered ?? {})) {
     const c = calls.get(id);
     if (at < SEEDED_BEFORE && c && c.status === "planned" && triggerOf(c)?.close && !doc.trades.some((t) => t.id === id && t.state !== "resting")) delete doc.triggered![id];
+  }
+
+  // A plan taken up again on the coach's word may wait for room, or have its order taken back to go out again. Only while
+  // the call still says he lately got in, at that same time; else what was decided before he did stands again.
+  for (const [id, x] of calls.size ? Object.entries(doc.taken ?? {}) : []) {
+    const c = calls.get(id);
+    if (c && hisEntry(c, now) && c.openedAt === x.openedAt) continue;
+    const sent = doc.trades.some((t) => t.id === id);
+    // Its order or trade is there: the mark stays, for an order that is taken back to go out again.
+    if (sent && (c?.status === "open" || c?.status === "planned")) continue;
+    if (c && !sent) doc.decisions = [x.was, ...doc.decisions.filter((d) => d.id !== id)];
+    delete doc.taken![id];
   }
 
   // Not while the server this one replaces may still act on a record without it: it would take the order back.

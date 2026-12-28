@@ -6,7 +6,7 @@ import { hlPrice, hlWire } from "./hl-orders";
 import { initialStop, stopAt, stopPath, tradeEvents } from "./call-sheet-trades";
 import type { CoachTrade } from "./call-sheet-view";
 import { pilotPlan, type CallConfidence } from "./pilot";
-import { PROPR_FEE, PROPR_LIMITS, ranOut, tooOld, touched, proprLeverage, takeSide, type ProprBook, type ProprDecision, type ProprOrder, type ProprTicket, type SoftStop } from "./propr";
+import { PROPR_FEE, PROPR_LIMITS, expired, ranOut, tooOld, touched, proprLeverage, takeSide, type ProprBook, type ProprDecision, type ProprOrder, type ProprTicket, type SoftStop } from "./propr";
 
 /** What ends or passes a one-step challenge, of the account's size. */
 export const PROPR_RULES = { day: 0.03, total: 0.06, target: 0.1 } as const;
@@ -207,6 +207,8 @@ export interface ProprLive {
   decisions: ProprDecision[];
   /** When a call that was seen waiting was first seen with the coach in (ms): the sheet keeps only when he gave the plan. */
   inAt?: Record<string, number>;
+  /** Plans that had been put aside and are looked at again because the coach got in: his own time for that, and what was decided before. It stands again once the call no longer says so. */
+  taken?: Record<string, { openedAt: string; was: ProprDecision }>;
   /** The first of a call's two steps as it stands, from when it counts (ms), and once price got there, when. `through`: the side and entry (his own price) price was through since. */
   first?: Record<string, { as: string; since: number; at?: number; through?: string }>;
   /** When the calls were last looked at (ms), to five minutes. */
@@ -669,7 +671,7 @@ export const partRisk = (t: LiveTrade, i: number): number => t.ticket.rungs![i].
 export function partsAgain(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | null, orders: PxOrder[], pos: PxPosition | null, szDecimals: number, nowMs: number, inAt?: number): number[] {
   const { rungs, side } = t.ticket;
   if (!t.room?.length || !t.rungs || !rungs || t.state !== "open" || !pos || t.how || t.quit || t.noMore || t.sends.length || (t.again ?? 0) >= ROOM_TRIES) return [];
-  if (!c || (c.status !== "open" && c.status !== "planned") || pilotPlan(c)?.side !== side || tooOld(c, t.posted, nowMs, inAt) || ranOut(c, nowMs, inAt)) return [];
+  if (!c || (c.status !== "open" && c.status !== "planned") || pilotPlan(c)?.side !== side || tooOld(c, t.posted, nowMs, inAt) || expired(c, nowMs)) return [];
   if (tradeEvents(c).some((e) => e.kind === "close") || worked(t, c, wantedStop(t, c, Math.floor(nowMs / 1000), szDecimals), szDecimals)) return [];
   // Less on than was filled: a fill the position does not show yet, whose risk is counted nowhere, or some taken off on Propr itself.
   const filled = num(entry?.cumulativeQuantity) + t.rungs.reduce((x, r) => x + num(orders.find((o) => o.intentId === r.id)?.cumulativeQuantity), 0);
