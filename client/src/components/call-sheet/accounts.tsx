@@ -12,13 +12,13 @@ import { coachColor } from "@/lib/call-sheet";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { TradeExpansion } from "@/components/trade-expansion";
 import { EntryGap, TradeRange } from "@/components/trade-range";
-import { LINK_WORD, Mark, hasRow, recordHref } from "./call-links";
+import { LINK_WORD, Mark, hasRow } from "./call-links";
 import { SideWord, fmtCallTime, tone } from "./record-bits";
 import { TradeUnfold, type SectionProps } from "./traders";
 
 const TradeTerminalChart = lazy(() => import("@/components/coach-chart").then((m) => ({ default: m.TradeTerminalChart })));
 /** The page where an account's trades are managed. */
-const PAGE: Partial<Record<AccountId, "propr">> = { propr: "propr" };
+const PAGE: Partial<Record<AccountId, string>> = { propr: "propr", hl: "hyperliquid" };
 /** On a phone, where a column is narrow. */
 const SHORT: Partial<Record<AccountId, string>> = { hl: "HL" };
 const heading = "text-[11px] font-semibold uppercase tracking-wider text-muted-foreground";
@@ -54,7 +54,8 @@ const Total = ({ name, risk, unknown, extra }: { name: string; risk: Risk; unkno
 const sumGrid = "grid grid-cols-[minmax(0,1fr)_7rem_7rem] items-center gap-x-4 sm:grid-cols-[minmax(0,1fr)_9rem_9rem]";
 
 function AccountLine({ a, late }: { a: AccountSum; late: boolean }) {
-  const old = late || a.at == null || Date.now() - a.at > 5 * 60_000;
+  // Off and with nothing on it, there is nothing for an old read to get wrong.
+  const old = (a.on || a.open + a.waiting + a.unknown > 0) && (late || a.at == null || Date.now() - a.at > 5 * 60_000);
   return (
     <div className={`${sumGrid} border-t border-border/60 py-2 text-right text-sm`} data-testid={`account-${a.id}`}>
       <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-left">
@@ -93,7 +94,7 @@ function Row({ row, ids, mark, sheet, go }: { row: BoardRow; ids: AccountId[]; m
             {(c.state === "open" || c.state === "order") && <span>{cellText(c)}{c.state === "open" && c.rest ? ` + ${fmtAmount(c.rest)} in orders` : ""}</span>}
             {pnl(id) != null && <span className={tone(pnl(id)!)}>{fmtMoney(pnl(id)!)}</span>}
             {c.why && c.why !== cellText(c) && <span className="text-muted-foreground">{c.why}</span>}
-            {PAGE[id] && hasRow(PAGE[id]!, c) && <a href={recordHref(PAGE[id]!, row.id)} className={`ml-auto ${link}`}>Manage</a>}
+            {PAGE[id] && hasRow("propr", c) && <a href={`#/calls/${PAGE[id]}/${encodeURIComponent(`trade:${row.id}`)}`} className={`ml-auto ${link}`}>Manage</a>}
           </div>
         );
       })}

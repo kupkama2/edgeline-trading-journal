@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { boardOf, liveView, type AccountView } from "@shared/accounts";
+import { boardOf, hlView, liveView, type AccountView } from "@shared/accounts";
+import { emptyHlCoach, type HlCoachDoc, type HlTrade } from "@shared/coach-hl";
 import type { LiveTrade, ProprLive } from "@shared/propr-live";
 import { cellText } from "@/components/call-sheet/accounts";
 
@@ -128,5 +129,26 @@ describe("the accounts' board", () => {
     const none = on("a", { shared: true, positionId: "p", qty: undefined });
     expect(boardOf([propr(doc([none], { positions: [pos("p", 30)] }))]).rows[0].open).toEqual({ usd: 103, r: 1 });
     expect(boardOf([propr(doc([on("b", { qty: undefined, rest: 40 })], { positions: [] }))])).toMatchObject({ open: { usd: 63 }, waiting: { usd: 40 } });
+  });
+
+  describe("with the coaches' sub-account on Hyperliquid", () => {
+    const hlTrade = (id: string, x: Partial<HlTrade> = {}): HlTrade => ({ ...on(id, { positionId: "ABC", ticket: { coin: "ABC", side: "long", entry: 100, stop: 95, target: 115, size: 97, risk: 499.55 }, qty: 97, stopSent: 3 }), hl: { asset: 1, max: 10 }, ...x });
+    const hl = (trades: HlTrade[], x: Partial<HlCoachDoc> = {}) => hlView({ ...emptyHlCoach(), on: true, readAt: NOW, trades, positions: [{ ...pos("ABC", 97) }], ...x }, true, NOW);
+    it("is the same trade, once, with each account's own dollars", () => {
+      const b = boardOf([propr(doc([on("a")], { positions: [pos("p-a", 20)] })), hl([hlTrade("a")])]);
+      expect(b.rows).toHaveLength(1);
+      expect(b.open.r).toBeCloseTo(1);
+      expect(b.accounts.map((a) => [a.id, a.open])).toEqual([["propr", 103], ["hl", 499.55]]);
+    });
+    it("goes by the stop the owner put there himself, and says when one was refused", () => {
+      expect(boardOf([hl([hlTrade("a", { mine: { stop: 98 } })])]).open.usd).toBeCloseTo(97 * 2 + 97 * 100 * 0.0015);
+      const bare = (no: number, stopSent?: number) => boardOf([hl([hlTrade("a", { stopSent, hl: { asset: 1, max: 10, no: { stop: no } } })])]).accounts[0].unknown;
+      expect([bare(1), bare(0), bare(1, 5)]).toEqual([1, 0, 0]);
+    });
+    it("says nothing of what was there when it was last read, once it is off and holds no trade", () => {
+      expect(hl([], { on: false }).extra).toBeUndefined();
+      expect(hl([]).extra).toBe(1);
+      expect(hl([hlTrade("a")], { on: false })).toMatchObject({ on: false, cells: { a: { state: "open" } } });
+    });
   });
 });

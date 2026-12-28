@@ -2,8 +2,9 @@
  * Every account that trades the coaches' calls, side by side: which calls are on or waiting where, and what each
  * loses at its stop. Read from the accounts' own records; nothing here decides or sends anything.
  */
-import { callLinks, type LinkState } from "./call-audit";
+import { callLinks, type LinkState, type LiveRecord } from "./call-audit";
 import { PROPR_FEE } from "./propr";
+import type { HlCoachDoc } from "./coach-hl";
 import { livePart, ownEntry, ownQty, type LivePosition, type LiveTrade, type ProprLive } from "./propr-live";
 
 /** In the order they are shown. One is shown once it has a record of its own. */
@@ -99,7 +100,7 @@ export interface AccountView {
 /** Passes a surplus on a shared position has to last. */
 const LASTS = 9;
 /** The record of an account that Edgeline sends to itself, as one of the board's. */
-export function liveView(id: AccountId, doc: ProprLive, enabled: boolean, at: number | null, now: number): AccountView {
+export function liveView(id: AccountId, doc: LiveRecord & Pick<ProprLive, "positions" | "extra">, enabled: boolean, at: number | null, now: number): AccountView {
   const running = doc.trades.filter((t) => t.state !== "done");
   const positions = doc.positions ?? [];
   const works = enabled && doc.on;
@@ -126,6 +127,20 @@ export function liveView(id: AccountId, doc: ProprLive, enabled: boolean, at: nu
   // More on a shared position than its trades hold is said once it has lasted, as the sender does.
   const extra = positions.filter((p) => !mine.has(p.id) || (doc.extra?.[p.id] ?? 0) >= LASTS).length;
   return { id, on: works, ...(doc.halted ? { halted: doc.halted } : {}), at, ...(extra ? { extra } : {}), rows, cells };
+}
+
+/** The coaches' sub-account on Hyperliquid. */
+export function hlView(doc: HlCoachDoc, enabled: boolean, now: number): AccountView {
+  const trades = doc.trades.map((t) => ({
+    ...t,
+    // One the owner put on the book in Hyperliquid's own app is kept as his, beside the last that was sent.
+    stop: t.mine?.stop ?? t.stop,
+    // Refused, and none on: tried again within seconds, and until then nothing holds it.
+    ...(t.state === "open" && t.stopSent == null && (t.hl.no?.stop ?? 0) > 0 ? { noStopTold: true as const } : {}),
+  }));
+  // Off and with nothing on, the account is no longer read: what was there then says nothing of now.
+  const read = doc.on || trades.some((t) => t.state !== "done");
+  return liveView("hl", { ...doc, trades, positions: read ? doc.positions : [] }, enabled, doc.readAt ?? null, now);
 }
 
 /** Dollars, and the same as a count of whole trades: a trade sized at $500 and one at $100 are 1R each. */
