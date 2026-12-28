@@ -799,7 +799,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   const structure = useMemo(() => (ind.ma ? { h4: h4On && h4Q.data?.candles?.length ? h4Structure(h4Q.data.candles) : null } : null), [ind.ma, h4On, h4Q.data]);
   // Price alerts of this market: lines on the chart, and the price last picked there for a new one.
   const [alertLines, setAlertLines] = useState<ContextLevel[]>([]);
-  const chartAlerts = usePriceAlertsOnChart(hlSymbol, last, setAlertLines);
+  const chartAlerts = usePriceAlertsOnChart(charted, feed, last, setAlertLines);
   // Setups watched on this market, waiting for their touch: a dashed line at the limit, named on hover (a click on its
   // card fills the ticket), and a box beside the candles as a planned position's. The eye hides both.
   const watchesQ = useWatches();
@@ -1797,8 +1797,8 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
               )}
               {focusLayout && assist.control}
               {focusLayout && <InspectionTools pin={pinnedLens} setPin={pinLens} peek={setPeek} active={lens} caution={!!swing?.zones.some(z => z.inside)} />}
-              {focusLayout && <TerminalUtilities current={hlSymbol} choose={coin => {
-                const tab = markets.find(m => m.symbol === coin && m.feed === "hyperliquid");
+              {focusLayout && <TerminalUtilities current={charted} choose={(coin, from) => {
+                const tab = markets.find(m => m.symbol === coin && m.feed === from);
                 setSymbol(coin);
                 if (tab) setInterval_(tab.interval);
               }}/>}
