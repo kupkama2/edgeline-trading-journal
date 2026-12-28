@@ -116,10 +116,12 @@ export function ProprAct({ act, card, quiet, every }: { act: DeskAct; card: stri
   if (done && !q.data) return <p className="text-[12px] text-muted-foreground" data-testid="propr-act">{done}</p>;
   // Refused already: the answer it stands under says why.
   if (quiet && q.isError && nothingDone(q.error)) return null;
+  // Worked out anew and refused by now: the line and button of before no longer hold.
+  const off = !!every && q.isError && !done && !busy;
   return (
     <div className="space-y-1 rounded-md border border-border/60 p-2 text-[12px]" data-testid="propr-act">
-      <p className="font-mono">{q.data ? q.data.line : q.isError ? plain(q.error, true) : "…"}</p>
-      {q.data && (
+      <p className="font-mono">{q.data && !off ? q.data.line : q.isError ? plain(q.error, true) : "…"}</p>
+      {q.data && !off && (
         <div className="flex items-center gap-2 pt-1">
           <button type="button" disabled={busy || !!done} onClick={() => void send(act, q.data).then((ok) => void (ok || q.refetch()))} className={actButton} title={`Goes to ${q.data.hl ? "Hyperliquid" : "your Propr account"} when you press`} data-testid="propr-act-press">
             {busy ? `${q.data.button}…` : done ?? q.data.button}
