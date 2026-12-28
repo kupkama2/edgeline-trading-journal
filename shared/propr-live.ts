@@ -75,6 +75,8 @@ export interface LiveSend {
   bare?: boolean;
   /** The part that comes off at the coach's first target. */
   first?: true;
+  /** It closes the trade. */
+  out?: true;
   /** For that part: how much was on when it was sent. */
   had?: number;
 }
@@ -209,6 +211,8 @@ export interface ProprLive {
   levels?: Record<string, { at: number; gap: number }>;
   /** Why it switched itself off. */
   halted?: string;
+  /** While everything is closed at a loss limit: what else was on the account then, by position (how often a close was sent, when last, for how many passes it is gone) and the orders that open one (null until read). */
+  pull?: { positions: Record<string, { n: number; at: number; gone?: number }>; orders: string[] | null };
   trades: LiveTrade[];
   decisions: ProprDecision[];
   /** When a call that was seen waiting was first seen with the coach in (ms): the sheet keeps only when he gave the plan. */

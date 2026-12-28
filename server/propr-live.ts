@@ -126,13 +126,14 @@ export async function alone<T>(fn: () => Promise<T>): Promise<T | null> {
 export const idOf = (account: string, ms: number, id: string, part: string) => ulidOf(ms, createHash("sha256").update(`${account}:${id}:${part}`).digest());
 
 /** Send what is waiting to go, saved beforehand. A refusal is kept for the next pass to check against the list. */
-export async function deliver(account: string, s: LiveSend): Promise<void> {
-  // Already sent, it is the loop's to send again: a woken pass waits for it like any other, so a burst sends nothing twice.
-  if (!counts && s.sent) return;
-  // Sent first by a woken pass: the loop looks at it, and sends it again, only once it has been out for an interval (`settled`).
-  if (!counts) s.woken = true;
+export async function deliver(account: string, s: LiveSend, rush = false): Promise<void> {
   const first = !s.sent;
-  s.sent++;
+  // Already sent, it is the loop's to send again: a woken pass waits for it like any other, so a burst sends nothing twice.
+  // Not the close at a loss limit (`rush`): that goes again under its one id, and the loop's own sends are what is counted.
+  if (!counts && !first && !rush) return;
+  // Sent first by a woken pass: the loop looks at it, and sends it again, only once it has been out for an interval (`settled`).
+  if (!counts && first) s.woken = true;
+  if (counts || first) s.sent++;
   try {
     await propr.send(account, s.orders, s.orderGroupId);
   } catch (err) {
@@ -217,6 +218,10 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
   const name = `${k.coin} ${k.side}`;
   const first = idOf(account, t.at, t.id, "entry");
   const known = new Set(orders.map((o) => o.intentId));
+  // Filled as everything was being closed at a loss limit: closed with the rest, not kept for having come late.
+  if (lossHalted(doc) && t.state === "resting" && pos) t.how = LOSS;
+  // Being closed at a loss limit. Woken passes act on this one's close too: no waiting for the loop's next.
+  const rush = lossHalted(doc) && (t.state === "open" || t.how === LOSS);
   const entry = orders.find((o) => o.intentId === first) ?? null;
   // The stops that come with parts of a zone still resting: not this position's, and not a sign that it has one.
   const notYet = new Set((t.rungs ?? []).filter((r) => orders.some((o) => o.intentId === r.id && isLive(o))).map((r) => r.stop));
@@ -238,6 +243,8 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
   /** That sale went through all the same, its answer lost: less is on than before it. */
   const cameOff = (s: LiveSend) => s.had != null && num(pos?.quantity) < s.had * (1 - 1e-6);
 
+  // Only the close still matters. A stop, target or part on its way is not waited for: listed later, it goes with the rest.
+  if (rush) t.sends = t.sends.filter((s) => s.out || s.orders[0].intentId === first || t.rungs?.some((r) => r.id === s.orders[0].intentId));
   // What was sent and is in Propr's list has arrived. A refusal that is not there was one.
   for (const s of [...t.sends]) {
     // Told once: it is still waited for, and nothing else is done with the trade meanwhile.
@@ -268,7 +275,8 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
     }
     // A refusal is the loop's to act on: refusals in a row close a position, and woken passes must not bring that sooner by the clock.
     // Nor one a woken pass got a moment ago: it is acted on when one the loop got would be.
-    if (!arrived && (!counts || !settled(s, now))) continue;
+    // The close at a loss limit is the exception: a clear no to it is followed by another at once.
+    if (!arrived && !(rush && s.out) && (!counts || !settled(s, now))) continue;
     // A no may be the answer to the same sale sent twice, the first gone through. Sharing its position, it is kept while
     // the account holds less than its trades say: what is missing is then this one's.
     if (!arrived && s.first && t.shared && (t.gone ?? 0) < GONE_PASSES && (await agreed()) == null) continue;
@@ -290,6 +298,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
         tell(`${name}: Propr refused a stop at ${hlWire(no)}. It stays at ${hlWire(s.was)}.`);
       }
     }
+    if (rush && s.out) delete t.closeSent;
     // Said once: the next pass may well try the same again.
     if (!t.bad) console.error(`[propr-live] ${name}: order refused, ${s.refused}`);
     // A part of a zone Propr will not take is not sent again: the owner hears of it, what is on keeps its stop.
@@ -298,7 +307,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
     if (!isStop || s.bare) delete t.stopSent;
     t.bad = (t.bad ?? 0) + 1;
     if (s.first) notOff((t.firstNo ?? 0) + 1, s.refused!);
-    if (t.shared && t.bad === 3 && s.orders[0].type === "market") tell(`${name}: Propr refuses to sell it (${s.refused}). Close it by hand in the Propr app.`);
+    if ((t.shared || (rush && s.out)) && t.bad === 3 && s.orders[0].type === "market") tell(`${name}: Propr refuses to sell it (${s.refused}). Close it by hand in the Propr app.`);
     if (s.orders[0].intentId === first) {
       Object.assign(t, { state: "done", how: `refused: ${s.refused}`, closedAt: now, pnl: 0 });
       return;
@@ -373,10 +382,11 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
   const unwanted = (s: LiveSend) => (!!off || !!t.how) && !!t.rungs?.some((r) => r.id === s.orders[0].intentId);
   // A close that went out and is listed may be ahead of the list of positions. It is closed again only by the loop, an
   // interval later: each close is an order of its own, which Propr cannot tell from the one before.
-  const closing = t.closeSent != null && (!counts || (t.closeSent.woken && now - t.closeSent.at < every));
+  // At a loss limit a woken pass closes again after a few seconds: with everything going, one close too many takes nothing it should not.
+  const closing = t.closeSent != null && (rush ? now - t.closeSent.at < CLOSE_AGAIN_MS && (!counts || !!t.closeSent.woken) : !counts || (t.closeSent.woken && now - t.closeSent.at < every));
   const close = (positionId: string, qty: number, id: string, all = true) => {
     t.closeSent = { at: now, ...(counts ? {} : { woken: true }) };
-    queue(t, { orders: [outOrder(account, k.coin, k.side, positionId, qty, all, id)] });
+    queue(t, { orders: [outOrder(account, k.coin, k.side, positionId, qty, all, id)], out: true });
   };
   /**
    * For one that shares its position: take exits of its own off the book (`exits`, and any other of that kind Propr
@@ -544,8 +554,8 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
   if (counts) for (const s of t.sends) if (unwanted(s) && settled(s, now)) s.sent++;
   // An entry no longer wanted is not sent a second time while it is waited for. Nor is one a woken pass sent a moment
   // ago: its answer may be lost with the order still on its way, and the loop never sent again sooner than an interval.
-  const go = t.sends.filter((s) => !unwanted(s) && !s.refused && (!s.sent || settled(s, now)) && !(off && t.state === "resting" && s.sent && s.orders[0].intentId === first));
-  for (const s of go) await deliver(account, s);
+  const go = t.sends.filter((s) => !unwanted(s) && !s.refused && (!s.sent || settled(s, now) || (rush && s.out)) && !(off && t.state === "resting" && s.sent && s.orders[0].intentId === first));
+  for (const s of go) await deliver(account, s, rush && s.out);
   // That it went out is kept at once: should the pass fail further on, a woken one after it would send it anew.
   if (go.length) await save(doc);
 }
@@ -764,6 +774,11 @@ export interface Waits {
   cond?: string;
 }
 const QUIT = "closed by you";
+const LOSS = "loss limit";
+/** Switched off by its own loss limit: everything that was on is being closed, or has been. */
+const lossHalted = (doc: ProprLive) => !doc.on && !!doc.halted?.startsWith(LOSS);
+/** How soon a close at a loss limit is sent anew when the position is still listed (ms). */
+const CLOSE_AGAIN_MS = 5_000;
 const AWAY = "price went away";
 const FULL = "too much is on";
 /** The trades whose resting orders had no room on the loop's last pass. */
@@ -910,6 +925,47 @@ const untargeted = (doc: ProprLive, c: CoachTrade): CoachTrade => {
   const own = ownOf(c);
   return when != null && own.target != null && !(Date.parse(own.at?.target ?? "") > when) ? { ...c, own: { ...own, target: undefined } } : c;
 };
+/**
+ * At a loss limit, what was on the account beside the trades here: its positions closed, its orders to open taken
+ * back. Only what was there as the limit was reached: what the owner does afterwards is his own.
+ */
+async function pullRest(doc: ProprLive, positions: PxPosition[], all: () => Promise<PxOrder[]>, now: number): Promise<void> {
+  const account = doc.account!;
+  const pull = doc.pull!;
+  const running = doc.trades.filter((t) => t.state !== "done");
+  for (const [id, x] of Object.entries(pull.positions)) {
+    const p = positions.find((y) => y.positionId === id && num(y.quantity) > 0);
+    if (!p) {
+      // Gone once several of the loop's passes say so.
+      if (counts && (x.gone = (x.gone ?? 0) + 1) >= GONE_PASSES) delete pull.positions[id];
+      continue;
+    }
+    delete x.gone;
+    // Trades here are on it: they close what is theirs, and what is left of it then goes here.
+    if (running.some((t) => t.ticket.coin === p.base && t.ticket.side === p.positionSide) || now - x.at < CLOSE_AGAIN_MS) continue;
+    x.n++;
+    x.at = now;
+    // Kept before it is sent. Should its answer be lost, another closes only what is left of the same position.
+    await save(doc);
+    const side = p.positionSide === "short" ? "short" : "long";
+    try {
+      await propr.send(account, [outOrder(account, p.base, side, id, num(p.quantity), true, idOf(account, now, id, `pull${x.n}`))]);
+    } catch (err) {
+      console.error(`[propr-live] ${p.base} ${side}, on beside the trades here: ${said(err)}`);
+      if (err instanceof ProprRefused) x.at = 0;
+      if (x.n === 3) tell(`${p.base} ${side}: Propr does not close it (${said(err)}). Close it by hand in the Propr app.`);
+    }
+  }
+  if (!pull.orders || pull.orders.length) {
+    const list = await all().catch(() => null);
+    const own = new Set(doc.trades.flatMap((t) => Array.from(idsOf(account, t))));
+    const opening = list?.filter((o) => isLive(o) && !o.reduceOnly && !/take|stop/i.test(o.type) && !own.has(o.intentId)).map((o) => o.orderId);
+    if (opening) pull.orders = pull.orders ? pull.orders.filter((o) => opening.includes(o)) : opening;
+    for (const o of pull.orders ?? []) await propr.cancel(account, o).catch((err) => console.error(`[propr-live] an order beside the trades here: ${said(err)}`));
+  }
+  if (!Object.keys(pull.positions).length && pull.orders && !pull.orders.length) delete doc.pull;
+}
+
 /** One pass. Call it only through `proprLiveTick`, which holds the lock. */
 async function pass(now: number): Promise<void> {
   const kept = await readLive(true);
@@ -928,10 +984,11 @@ async function pass(now: number): Promise<void> {
     await save(doc);
   }
   const running = () => doc.trades.filter((t) => t.state !== "done");
-  if (!doc.account) return;
+  if (!doc.account) return void (onNow = null);
   const writes = proprWrites();
   // Off with nothing of its own on, the account is only looked at, once a minute, for the page.
-  const idle = !doc.on && !running().length;
+  const idle = !doc.on && !running().length && !doc.pull;
+  if (idle) onNow = null;
   if (idle && now - readAt < 60_000) return;
   let before = JSON.stringify(doc);
   const account = doc.account;
@@ -956,6 +1013,8 @@ async function pass(now: number): Promise<void> {
     if (doc.on) tell("the challenge is no longer active. Switched off.");
     doc.on = false;
     doc.halted = "the challenge is no longer active";
+    delete doc.pull;
+    onNow = null;
     for (const t of running()) Object.assign(t, { state: "done", how: "the challenge ended", closedAt: now, sends: [] });
     await save(doc);
     return;
@@ -980,12 +1039,19 @@ async function pass(now: number): Promise<void> {
     if (c) calls.set(r.id, proprCall(untargeted(doc, c)));
   }
   const out = lossOut(doc.size, day, total);
-  onNow = doc.on ? { size: doc.size, day, total, positions: doc.positions } : null;
-  if (out && doc.on) {
+  // Also after Stop, while trades of its own are still on.
+  if (out && !lossHalted(doc)) {
     doc.on = false;
-    doc.halted = `loss limit: ${usd(day)} today, ${usd(total)} in all`;
+    doc.halted = `${LOSS}: ${usd(day)} today, ${usd(total)} in all`;
+    // What the owner has on the account beside the trades here counts to the loss too, and goes with them. Only what is there now.
+    doc.pull = { positions: Object.fromEntries(positions.filter((p) => num(p.quantity) > 0).map((p) => [p.positionId, { n: 0, at: 0 }])), orders: null };
     tell(`${doc.halted}. Closing everything and switched off.`);
   }
+  if (doc.on) delete doc.pull;
+  const halted = lossHalted(doc);
+  // Closing, it is looked at again every two seconds until nothing is left.
+  const left = halted && (positions.some((p) => num(p.quantity) > 0 && (doc.pull?.positions[p.positionId] || running().some((t) => t.ticket.coin === p.base && t.ticket.side === p.positionSide))) || running().some((t) => t.state === "resting") || !!doc.pull?.orders?.length || (!!doc.pull && !doc.pull.orders));
+  onNow = { size: doc.size, day, total, positions: halted ? [] : doc.positions, left };
   const off = !doc.on ? doc.halted ?? "switched off" : day <= -PROPR_LIMITS.dayLoss * doc.size ? "the day's loss limit is reached" : null;
   const read = otherReader(now);
   let all: Promise<Record<string, number>> | null = null;
@@ -1121,8 +1187,9 @@ async function pass(now: number): Promise<void> {
   // Whether any running trade's orders were read: a pass that read none of them is one that failed, said at its end.
   const sight = { read: 0, unread: null as unknown };
   markShared(doc);
-  if (out) for (const t of running()) if (t.state === "open") t.how ??= "loss limit";
-  for (const t of running()) {
+  if (halted) for (const t of running()) if (t.state === "open") t.how ??= LOSS;
+  // At a loss limit what is on goes first: what only rests loses nothing meanwhile.
+  for (const t of halted ? running().sort((a, b) => Number(b.state === "open") - Number(a.state === "open")) : running()) {
     if (t.quit && t.state === "open") t.how ??= QUIT;
     const level = t.id.startsWith("lv:");
     // A level whose prices could not be read is left as it stands, its stop on the book.
@@ -1218,6 +1285,7 @@ async function pass(now: number): Promise<void> {
       console.error(`[propr-live] ${t.ticket.coin}: ${said(err)}`);
     }
   }
+  if (halted && doc.pull) await pullRest(doc, positions, listed.all, now);
   // Again with what filled in this pass, so that the next, which reads the lists anew, is the second to say so.
   // Not while the list lacks the position of a trade that is on: what filled of it in part would count beside its whole.
   if (counts && doc.trades.every((t) => t.state !== "open" || positions.some((p) => p.positionId === t.positionId))) tightBefore = noRoom(doc.size, liveBook(doc, positions, [], fills, now), doc.trades);
@@ -1559,18 +1627,18 @@ let soonAt = 0;
 /** The least time between the end of one pass and one woken by a write to the sheet: writes come in bursts. */
 let wakeGap = 2_000;
 /** The most woken passes in a minute, by what woke them, so that a burst cannot hammer Propr and cannot use up the owner's. */
-const WAKES_A_MIN = { write: 6, press: 10, loss: 12 } as const;
+const WAKES_A_MIN = { write: 6, press: 10, loss: 12, closing: 20 } as const;
 type Waker = keyof typeof WAKES_A_MIN;
 /** How often a woken pass is asked again when the other server holds the lock. */
 const LOCK_TRIES = 5;
-const woke: Record<Waker, number[]> = { write: [], press: [], loss: [] };
+const woke: Record<Waker, number[]> = { write: [], press: [], loss: [], closing: [] };
 /** For tests. */
-export const setWakeGap = (ms: number) => ((wakeGap = ms), (woke.write.length = 0), (woke.press.length = 0), (woke.loss.length = 0), (endedAt = 0));
+export const setWakeGap = (ms: number) => ((wakeGap = ms), (woke.write.length = 0), (woke.press.length = 0), (woke.loss.length = 0), (woke.closing.length = 0), (endedAt = 0));
 /**
  * A pass now, not at the next of the twenty seconds: the owner pressed something (`press`), or a coach's trade was
- * written (`write`), or prices say the loss is where everything is closed (`loss`). Several at once make one pass; asked for during a pass, one more follows it. One woken by a write
+ * written (`write`), or prices say the loss is where everything is closed (`loss`), or that is being done (`closing`). Several at once make one pass; asked for during a pass, one more follows it. One woken by a write
  * is never sooner than `wakeGap` after the pass before, and there are six of those a minute at most, ten for what
- * the owner presses, twelve for a loss: past that it is the loop's own pass, twenty seconds away at most. Nothing before the loop is started.
+ * the owner presses, twelve for a loss, twenty while closing: past that it is the loop's own pass, twenty seconds away at most. Nothing before the loop is started.
  */
 export function wakeProprLive(inMs = 250, by: Waker = "write", tries = 0): void {
   if (!looping) return;
@@ -1591,17 +1659,19 @@ export function wakeProprLive(inMs = 250, by: Waker = "write", tries = 0): void 
   }, at - now);
   soon.unref();
 }
-/** What was on when the account was last read, and what it stood at then. Null while nothing is to be watched. */
-let onNow: { size: number; day: number; total: number; positions: LivePosition[] } | null = null;
+/** What was on when the account was last read, and what it stood at then; `left`: it is being closed at a loss limit, and not done. Null while nothing is to be watched. */
+let onNow: { size: number; day: number; total: number; positions: LivePosition[]; left: boolean } | null = null;
 let looking = false;
 /**
  * Between two passes, whether Hyperliquid's prices have taken the open trades to the loss at which everything is closed.
- * They are pushed to this server, so it asks nobody anything. It only wakes a pass: that one reads the account, and
- * goes by what Propr says.
+ * They are pushed to this server; a market is asked for only while that line is down. It only wakes a pass: that one
+ * reads the account, and goes by what Propr says. While everything is being closed it wakes one every time.
  */
 export async function lossWatch(): Promise<void> {
   const was = onNow;
-  if (looking || busy || !was?.positions.length) return;
+  if (looking || busy) return;
+  if (was?.left) return wakeProprLive(0, "closing");
+  if (!was?.positions.length) return;
   looking = true;
   try {
     const books = Array.from(new Set(was.positions.map((p) => (p.coin.includes(":") ? p.coin.split(":")[0] : ""))));
@@ -2056,7 +2126,8 @@ export function registerProprLiveRoutes(app: Express): void {
             if (want.data.was === "resting") t.cancelOnly = true;
             await save(doc);
           } else if (want.data.do === "stop") {
-            await save({ ...doc, on: false, halted: undefined });
+            // Pressed while it is closing everything, that goes on.
+            await save({ ...doc, on: false, halted: lossHalted(doc) ? doc.halted : undefined });
           } else if (want.data.do === "testOther") {
             const t = await runTest("testOther");
             return t.state === "passed" ? {} : failedAs(t);

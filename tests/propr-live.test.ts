@@ -1661,6 +1661,15 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       expect(held()).toBe(0);
       expect((await doc()).on).toBe(false);
     });
+    it("closes both at the loss limit by woken passes though Propr refuses at first", async () => {
+      await two();
+      fake.positions[0].unrealizedPnl = "-150";
+      let no = 2;
+      fake.refuse = (o) => o.type === "market" && no-- > 0;
+      for (let i = 0; i < 4; i++) await m.proprLiveTick(now() + 2000, true);
+      expect(no).toBeLessThan(0);
+      expect(held()).toBe(0);
+    });
     it("tries a refused target again once more of its order has filled", async () => {
       await ready();
       await put(second());
@@ -5182,6 +5191,130 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       m.stopProprLive();
       mids.ABC = was;
     }
+  });
+  it("watches a market beside crypto by its own book's prices", async () => {
+    await begin();
+    lossOf(100);
+    // Its book says 3000: eleven more lost than when the account was read.
+    fake.positions.push(pos({ positionId: "G", base: "xyz:GOLD", positionSide: "short", quantity: "1", unrealizedPnl: "0", markPrice: "2989" }));
+    await tick();
+    expect((await doc()).on).toBe(true);
+    m.setWakeGap(0);
+    m.startProprLive(600_000);
+    try {
+      const passes = fake.passAt.length;
+      await m.lossWatch();
+      await vi.waitFor(() => expect(fake.passAt.length).toBeGreaterThan(passes), 3000);
+    } finally {
+      m.stopProprLive();
+    }
+  });
+  describe("closing at the loss limit", () => {
+    const left = () => fake.positions.filter((x) => Number(x.quantity) > 0);
+    const woken = () => m.proprLiveTick(now() + 2000, true);
+    const isOut = (o: any) => o.type === "market" && o.reduceOnly;
+    /** Trades on these coins, and the day at its limit. */
+    const lost = async (...coins: string[]) => {
+      await begin();
+      for (const coin of coins) await put(fresh({ id: coin, instrument: coin }));
+      for (let i = 0; i < 2; i++) await tick();
+      for (const o of [...fake.entries]) fake.fill(o);
+      for (let i = 0; i < 2; i++) await tick();
+      expect((await doc()).trades.filter((t) => t.state === "open")).toHaveLength(coins.length);
+      lossOf(130);
+    };
+    it("sends a refused close again on the very next woken pass", async () => {
+      await lost("ABC", "BTC");
+      let no = 2;
+      fake.refuse = (o) => isOut(o) && no-- > 0;
+      await woken();
+      expect(left()).toHaveLength(2);
+      await woken();
+      expect(left()).toEqual([]);
+    });
+    it("sends a close whose answer was lost again under the same id", async () => {
+      await lost("ABC");
+      const ids: string[] = [];
+      const answer = fake.handle.bind(fake);
+      fake.handle = (url: string, method: string, body: any) => {
+        const its = method === "POST" ? (body?.orders ?? []).filter(isOut) : [];
+        ids.push(...its.map((o: any) => o.intentId));
+        if (its.length && ids.length < 2) throw new TypeError("fetch failed");
+        return answer(url, method, body);
+      };
+      try {
+        await woken();
+        expect(left()).toHaveLength(1);
+        await woken();
+      } finally {
+        fake.handle = answer;
+      }
+      expect(left()).toEqual([]);
+      expect(ids).toHaveLength(2);
+      expect(ids[1]).toBe(ids[0]);
+    });
+    it("closes what is on before it takes back what rests", async () => {
+      const waits = () => fake.on.filter((o) => !o.reduceOnly);
+      await lost("ABC", "BTC");
+      await put(fresh({ id: "ETH", instrument: "ETH" }));
+      fake.fills = fake.fills.filter((f: any) => f.base !== "ZZZ");
+      for (let i = 0; i < 2; i++) await tick();
+      expect(waits()).toHaveLength(1);
+      lossOf(130);
+      fake.log.length = 0;
+      await woken();
+      expect(left()).toEqual([]);
+      expect(waits()).toEqual([]);
+      const posts = fake.log.filter((x) => x.method === "POST").map((x) => x.path);
+      expect(posts.findIndex((x) => x.endsWith("/cancel"))).toBeGreaterThan(posts.filter((x) => !x.endsWith("/cancel")).length - 1);
+    });
+    it("closes an order that filled just as everything was being closed, also once the loss is less", async () => {
+      await lost("ABC");
+      await put(fresh({ id: "ETH", instrument: "ETH" }));
+      fake.fills = fake.fills.filter((f: any) => f.base !== "ZZZ");
+      for (let i = 0; i < 2; i++) await tick();
+      lossOf(130);
+      // Taken back too late: it is filled instead.
+      fake.onCancel = (o) => (o.base === "ETH" && !o.reduceOnly ? (fake.fill(o), true) : false);
+      await woken();
+      expect(left()).toHaveLength(1);
+      fake.fills = fake.fills.filter((f: any) => f.base !== "ZZZ");
+      for (let i = 0; i < 2; i++) await woken();
+      expect(left()).toEqual([]);
+      expect((await doc()).on).toBe(false);
+    });
+    it("closes what the owner had on the account too, and nothing he puts there afterwards", async () => {
+      await lost("ABC");
+      fake.positions.push(pos({ positionId: "H", base: "SOL", positionSide: "short", quantity: "2", unrealizedPnl: "0", markPrice: "101" }));
+      fake.orders.push({ orderId: "HO", intentId: "hand", positionId: null, type: "limit", side: "buy", positionSide: "long", status: "open", base: "XRP", quantity: "1", price: "90", triggerPrice: null, cumulativeQuantity: "0", reduceOnly: false } as never);
+      await woken();
+      expect(left()).toEqual([]);
+      expect(fake.on.filter((o) => o.orderId === "HO")).toEqual([]);
+      for (let i = 0; i < 5; i++) await tick();
+      expect((await doc()).pull).toBeUndefined();
+      fake.positions.push(pos({ positionId: "H2", base: "SOL", positionSide: "long", quantity: "1", unrealizedPnl: "0", markPrice: "101" }));
+      for (let i = 0; i < 3; i++) await tick();
+      expect(left().map((p) => p.positionId)).toEqual(["H2"]);
+    });
+    it("goes on by itself every two seconds until nothing is left", async () => {
+      await lost("ABC", "BTC");
+      let no = 3;
+      fake.refuse = (o) => isOut(o) && no-- > 0;
+      m.setWakeGap(0);
+      m.startProprLive(600_000);
+      try {
+        // The pass the loop would make; from here on only its own clock wakes it.
+        await tick();
+        expect(left().length).toBeGreaterThan(0);
+        await vi.waitFor(() => expect(left()).toEqual([]), { timeout: 9000, interval: 100 });
+        const passes = fake.passAt.length;
+        m.stopProprLive();
+        await new Promise((r) => setTimeout(r, 2500));
+        expect(fake.passAt.length).toBeLessThanOrEqual(passes + 1);
+      } finally {
+        m.stopProprLive();
+      }
+    }, 20_000);
   });
   it("lets more rest than the account may lose, and pulls the others once enough of it has filled", async () => {
     await begin();
