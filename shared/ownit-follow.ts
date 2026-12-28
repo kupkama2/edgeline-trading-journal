@@ -5,6 +5,7 @@
  * No reading or sending here: server/ownit-follow.ts keeps the record, client/src/lib/ownit-runner.ts passes the steps on.
  */
 import { hlPrice, hlSize, hlWire } from "./hl-orders";
+import type { OwnTrades } from "./ownit-own";
 import { ownQty, type LiveTrade, type ProprLive } from "./propr-live";
 
 export const FOLLOW = {
@@ -146,6 +147,8 @@ export interface OwnitLive {
   /** Why nothing is done though it is on. */
   note?: string;
   trades: FollowTrade[];
+  /** The owner's own trades there, to show (shared/ownit-own.ts). */
+  own?: OwnTrades;
   /** Handed out, not answered. */
   step?: OwnitStep & { at: number };
   /** Steps wanted at the last reading, and since when. */
@@ -255,7 +258,7 @@ function mineOf(t: FollowTrade, snap: OwnitSnap): Mine {
     grown: !pos && positions.some((p) => p.long === t.long && p.size > (t.left ?? 0) * 1.001),
   };
 }
-const isEntered = (t: FollowTrade) => (t.entered ?? 0) >= FOLLOW.gone;
+export const isEntered = (t: FollowTrade) => (t.entered ?? 0) >= FOLLOW.gone;
 const stopsOf = (t: FollowTrade, snap: OwnitSnap, kind: "stop" | "target") => ordersOf(snap, t.coin).filter((o) => o.kind === kind && o.long === t.long);
 
 /** Once for each trade and matter. */

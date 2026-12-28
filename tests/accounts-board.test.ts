@@ -197,8 +197,15 @@ describe("the accounts' board", () => {
       const b = board(undefined, []);
       expect(b.rows.map((r) => [r.id, Object.keys(r.cells)])).toEqual([["me:1", ["propr", "hl"]]]);
     });
+    it("is the same though the price had run when he got in, minutes after the coach", () => {
+      const call: Call = { id: "c1", source: "coach-a", symbol: "ABC", side: "long", entry: 32.7, stop: 32, at: AT - 5 * 60_000 };
+      const late = (x: Partial<HandTrade> = {}) => board([main({ symbol: "ABC", entry: 33.45, stop: 32, now: 32, target: null, ...x })], [call]).rows.map((r) => r.id);
+      expect(late()).toContain("c1");
+      expect(late({ stop: 32.005, now: 32.005 })).toContain("c1");
+      for (const x of [{ at: AT + 3600_000 }, { stop: 32.2 }, { entry: 34 }, { entry: 31.5 }]) expect(late(x)).not.toContain("c1");
+    });
     it("is not the same with another stop, target or side, a far entry, or hours apart", () => {
-      for (const x of [{ stop: 39900, now: 39900 }, { target: 41800 }, { target: null }, { entry: 40900 }, { at: AT + 3 * 3600_000 }, { symbol: "ETH" }]) {
+      for (const x of [{ stop: 39900, now: 39900 }, { target: 41800 }, { target: null }, { entry: 41300 }, { entry: 40900, at: AT + 3600_000 }, { at: AT + 3 * 3600_000 }, { symbol: "ETH" }]) {
         const b = board([main(x)], []);
         expect([b.rows.length, b.loose.map((h) => h.ref)]).toEqual([1, ["journal:7"]]);
         expect(b.accounts.map((a) => a.id)).toEqual(["propr"]);
