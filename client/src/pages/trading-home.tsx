@@ -103,7 +103,7 @@ function BookRows({ rows, board, orders, picked, setPicked, first, loading, part
                 <div key={r.key}>
                   <button type="button" onPointerEnter={() => warmRow(c, !!orders)} onFocus={() => warmRow(c, !!orders)} aria-expanded={active} onClick={() => setPicked(active ? undefined : r.key)}
                     className={`${layout} py-2.5 text-xs tabular-nums hover:bg-secondary/40 sm:text-sm ${active ? "bg-secondary/50" : ""}`}>
-                    <span className="flex items-center gap-1 text-left">
+                    <span className="flex min-w-0 items-center gap-1 text-left">
                       <SymbolIcon symbol={r.market} size={25}/>
                       <span className="min-w-0">
                         <span className="flex flex-wrap items-center gap-x-2">
@@ -111,7 +111,8 @@ function BookRows({ rows, board, orders, picked, setPicked, first, loading, part
                           <span className={`text-xs capitalize ${r.side === "long" || r.side === "buy" ? "text-gain" : "text-loss"}`}>{r.side}</span>
                           <ChartCandlestick size={14} className="hidden text-muted-foreground sm:max-lg:block xl:block"/>
                         </span>
-                        <span className="block text-[11px] text-muted-foreground"><span className="text-foreground/80">{by.who}</span>{by.where && ` · ${by.where}`}</span>
+                        <span className="block text-[11px] text-foreground/80">{by.who}</span>
+                        {by.where && <span className="block truncate text-[11px] text-muted-foreground" title={by.where}>{by.where}</span>}
                       </span>
                     </span>
                     <span className="min-w-0 max-sm:order-last max-sm:col-span-full">
