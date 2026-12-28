@@ -798,7 +798,8 @@ export const HlDesk = forwardRef<
     [mine, shown, source],
   );
 
-  if (status.isLoading) return null;
+  // Once asked, it stays: a failed answer reads as loading each time it is asked again, and the trades below would come and go with it.
+  if (!status.isFetched) return null;
   if (!acct)
     return (
       <><div className="bg-card p-3 text-[12px] text-muted-foreground" data-testid="hl-desk-no-account">
