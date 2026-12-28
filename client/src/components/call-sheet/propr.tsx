@@ -42,6 +42,8 @@ type Press = "test" | "testOther" | "testBoth" | "start" | "stop";
 type Waiting = NonNullable<ProprLive["waiting"]>[number];
 const SHOWN = 20;
 const LIVE = PROPR_LIVE;
+/** Where a row's presses go, and what is read again after one. */
+const ON_PROPR = { url: "/api/call-sheet/propr/live", key: PROPR_LIVE };
 
 const Row = ({ id, coach, instrument, side, at, cls = "", children }: { id: string; coach: string | null; instrument: string; side: string; at: string | number; cls?: string; children: React.ReactNode }) => (
   <div className="flex items-center gap-3 px-1 py-1.5 text-sm tabular-nums" data-testid={`propr-row-${id}`}>
@@ -68,7 +70,7 @@ function SkipRow({ x, sheet, go }: { x: ProprDecision; sheet: SectionProps["shee
     </div>
   );
 }
-const Skipped = ({ list, sheet, go }: { list: ProprDecision[]; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) => <>{list.slice(0, SHOWN).map((x) => <SkipRow key={x.id} x={x} sheet={sheet} go={go} />)}</>;
+export const Skipped = ({ list, sheet, go }: { list: ProprDecision[]; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) => <>{list.slice(0, SHOWN).map((x) => <SkipRow key={x.id} x={x} sheet={sheet} go={go} />)}</>;
 const title = "text-[11px] font-semibold uppercase tracking-wider text-muted-foreground";
 
 /** Where the key is pasted. It goes to the server, is kept encrypted there, and is never shown again. */
@@ -100,7 +102,7 @@ function KeyForm({ saved }: { saved?: boolean }) {
 }
 
 /** A call not sent yet: who, what, which way, what it waits for. Its own page a click away. */
-function WaitRow({ w, sheet, go, start = false }: { /** Opened from the start: a call linked to it. */ start?: boolean; w: Waiting; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
+export function WaitRow({ w, sheet, go, start = false }: { /** Opened from the start: a call linked to it. */ start?: boolean; w: Waiting; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
   const [shown, setShown] = useState(start);
   const focus = useLayout().version === "v5";
   const call = sheet.ctx.trades.find((x) => x.id === w.id);
@@ -265,7 +267,7 @@ const confOf = (sheet: SectionProps["sheet"], t: LiveTrade) => {
  * whole sheet. What is the same in a new answer is the same object as before. New prices for the calls, or a call that
  * is saved, are a new sheet, and still draw them all.
  */
-export const TradeRow = memo(function TradeRow({ start = false, t, mid, pos, paper, scale, sheet, go, venue, risk, management }: { /** Opened from the start: a call linked to it. */ start?: boolean; venue?:DeskPosition; risk?:number|null; management?:ManagedPosition; t: LiveTrade; mid?: number; pos?: LivePosition; paper?: PaperTrade; scale: number; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
+export const TradeRow = memo(function TradeRow({ at = ON_PROPR, start = false, t, mid, pos, paper, scale, sheet, go, venue, risk, management }: { /** Its account, where that is not Propr. */ at?: typeof ON_PROPR; /** Opened from the start: a call linked to it. */ start?: boolean; venue?:DeskPosition; risk?:number|null; management?:ManagedPosition; t: LiveTrade; mid?: number; pos?: LivePosition; paper?: PaperTrade; /** Left out where an order's risk cannot be scaled. */ scale?: number; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
   // A row left as it was would keep its amounts on show when they are to be hidden.
   const { isPublic } = usePublicMode();
   const [shown, setShown] = useState(start);
@@ -290,12 +292,12 @@ export const TradeRow = memo(function TradeRow({ start = false, t, mid, pos, pap
     setBusy(true);
     setErr(null);
     lastPress.at = Date.now();
-    const ok = await apiRequest("POST", "/api/call-sheet/propr/live", { ...body, id: t.id }).then(
+    const ok = await apiRequest("POST", at.url, { ...body, id: t.id }).then(
       () => true,
       (e) => (setErr(plain(e)), false),
     );
     void qc.invalidateQueries({ queryKey: CALL_LINKS });
-    await qc.invalidateQueries({ queryKey: LIVE });
+    await qc.invalidateQueries({ queryKey: at.key });
     setBusy(false);
     return ok;
   };
@@ -314,7 +316,7 @@ export const TradeRow = memo(function TradeRow({ start = false, t, mid, pos, pap
     setErr(null);
     lastPress.at = Date.now();
     try {
-      await apiRequest("POST", "/api/call-sheet/propr/live", { do: "cut", pct: 50, key, id: t.id });
+      await apiRequest("POST", at.url, { do: "cut", pct: 50, key, id: t.id });
       cutKey.current = null;
       cutLost.current = false;
     } catch (e) {
@@ -327,7 +329,7 @@ export const TradeRow = memo(function TradeRow({ start = false, t, mid, pos, pap
       }
     }
     void qc.invalidateQueries({ queryKey: CALL_LINKS });
-    await qc.invalidateQueries({ queryKey: LIVE });
+    await qc.invalidateQueries({ queryKey: at.key });
     setBusy(false);
   };
   const quit = () => send({ do: "close", was: t.state });
@@ -376,7 +378,7 @@ export const TradeRow = memo(function TradeRow({ start = false, t, mid, pos, pap
         <div className={focus ? "flex flex-wrap items-center gap-3 border-y border-border bg-card p-3 text-xs text-muted-foreground [&_button]:min-h-9 [&_input]:min-h-9" : "flex flex-wrap items-center justify-end gap-2 px-1 pt-2 text-xs text-muted-foreground"}>
           {err && <span className="mr-auto text-loss">{err}</span>}
           {!focus && !err && fillLine}
-          {!t.quit && !hand && t.state === "resting" && !t.id.startsWith("lv:") && (
+          {scale != null && !t.quit && !hand && t.state === "resting" && !t.id.startsWith("lv:") && (
             <span className="flex items-center gap-1" title="This order's risk, against the usual size. It is sent again at that size, within the limits.">
               Risk
               {[0.5, 1, 2].map((x) => (
@@ -389,10 +391,10 @@ export const TradeRow = memo(function TradeRow({ start = false, t, mid, pos, pap
           {!t.quit && cutWaits(t) && <span data-testid={`propr-cutting-${t.id}`}>Taking {(t.cuts?.at(-1)?.pct ?? 50) === 50 ? "half" : `${t.cuts?.at(-1)?.pct}%`} off…</span>}
           {!t.quit && (
             <>
-              <label className="flex items-center gap-1.5" title="Your own stop on Propr, in this market's prices. Nearer only: never farther than the one the trade was sized to. Empty goes back to the coach's.">
+              <label className="flex items-center gap-1.5" title="Your own stop, in this market's prices. Nearer only: never farther than the one the trade was sized to. Empty goes back to the coach's.">
                 Stop <input value={stop ?? String(stopNow)} onChange={(e) => setStop(e.target.value)} inputMode="decimal" className={`${field} ${t.mine?.stop != null ? "border-sky-500/60" : ""}`} data-testid={`propr-stop-${t.id}`} />
               </label>
-              <label className="flex items-center gap-1.5" title="Your own target on Propr, in this market's prices. Empty goes back to the coach's, or to none.">
+              <label className="flex items-center gap-1.5" title="Your own target, in this market's prices. Empty goes back to the coach's, or to none.">
                 Target <input value={target ?? (targetNow == null ? "" : String(targetNow))} onChange={(e) => setTarget(e.target.value)} inputMode="decimal" className={`${field} ${t.mine?.target != null ? "border-sky-500/60" : ""}`} data-testid={`propr-target-${t.id}`} />
               </label>
               <button type="button" disabled={busy} onClick={edit} className="rounded border border-primary bg-primary px-2.5 py-1 font-medium text-primary-foreground disabled:opacity-50" data-testid={`propr-edit-${t.id}`}>{focus ? "Set levels" : "Set"}</button>
