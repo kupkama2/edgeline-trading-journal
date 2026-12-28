@@ -15,6 +15,7 @@ import { HORIZONS, livePnl, postedMark, rAt, tradeHorizon, tradeLead, tradeStart
 import { fmtR } from "@shared/metrics";
 import { coachRoleIds, saveCallDoc, setCoachHidden, setCoachRole, setCoachTier, type CallSheet } from "@/lib/call-sheet";
 import { TradeUnfold } from "./traders";
+import { CallLinks } from "./call-links";
 import { useUnfold } from "./unfold";
 // The coach's cards, loaded where a New line unfolds (a lazy import, as the coach page imports this file).
 const CoachCalls = lazy(() => import("./coaches").then((m) => ({ default: m.CoachCalls })));
@@ -288,6 +289,7 @@ export function EventsStrip({ sheet, page }: { sheet: CallSheet; page: CallPage 
 /** A coach trade in a line or two: what it is, how it stands, and the ways on from it. No prices: its chart is a click away. */
 export function TradeBrief({ ctx, t, go, isNew }: { ctx: CallCtx; t: CoachTrade; go: Go; isNew?: boolean }) {
   const [open, setOpen] = useState(false);
+  const focus = useLayout().version === "v5";
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs" data-testid={`call-trade-${t.id}`}>
       {isNew && <NewBadge />}
@@ -297,6 +299,7 @@ export function TradeBrief({ ctx, t, go, isNew }: { ctx: CallCtx; t: CoachTrade;
       <ResultR t={t} />
       {t.date && <span className="text-muted-foreground">{fmtDay(t.date)}</span>}
       <LiveLine ctx={ctx} t={t} />
+      {focus && <CallLinks id={t.id} t={t} linked />}
       <CloseControl t={t} />
       <button type="button" className={MINI} aria-expanded={open} onClick={() => setOpen(!open)}>
         Trade details {open ? "▴" : "▾"}
@@ -620,6 +623,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
             {flag && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" title={String(t.review)} />}
           </span>
           <span className="truncate text-[11px] text-muted-foreground">{coachName(ctx, t.source)}</span>
+          {focus && <CallLinks id={t.id} t={t} />}
         </span>
         <span className={`ml-auto shrink-0 text-base font-semibold tabular-nums ${f.cls}`}>{f.txt}</span>
       </span>
@@ -662,7 +666,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
         <button type="button" onClick={() => open(t)} aria-expanded={u.id === t.id} title={tradeLead(t).text} className={focus ? tradeButton + " min-w-0 flex-1" : "grid min-w-0 flex-1 grid-cols-[0.8rem_minmax(0,4.5rem)_minmax(0,7rem)_minmax(0,1fr)_4.5rem] items-center gap-2 px-2 py-1.5 text-left"}>
         {focus ? <TradeLine symbol={t.instrument} side={t.side}
           source={<>{coachName(ctx, t.source)} {page.newTrades.has(t.id) && <span className="text-primary">New</span>}
-            {flag && <span className="text-amber-500" title={String(t.review)}>Review</span>}</>}
+            {flag && <span className="text-amber-500" title={String(t.review)}>Review</span>}<CallLinks id={t.id} t={t} /></>}
           range={bar(plan)}
           amount={<span className="text-xs text-muted-foreground" title={h}>{status || h}</span>}
           result={<b className={f.cls}>{f.txt}</b>}

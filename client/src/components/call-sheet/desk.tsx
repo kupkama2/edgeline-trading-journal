@@ -1,6 +1,7 @@
 import { TradeLine, tradeButton } from "@/components/trade-line";
 import { coachSetup } from "@/lib/call-progress";
 import { AuditButton } from "./audit";
+import { CallLinks } from "./call-links";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { EntryGap, TradeRange } from "@/components/trade-range";
 import { useLayout } from "@/lib/layout";
@@ -70,7 +71,7 @@ function SignalCard({ ctx, t:sheet, isNew, open, onToggle }: { ctx: CallCtx; t: 
     <article className={focus ? "min-w-0" : `${CARD} flex min-w-0 flex-col gap-2`} data-testid={`call-signal-${t.id}`}>
       <button type="button" onClick={onToggle} aria-expanded={open} className={focus ? tradeButton : "flex flex-wrap items-center gap-x-2 rounded text-left hover:bg-secondary/50"}>
         {focus ? <TradeLine symbol={k || "Trade"} side={t.side}
-          source={<>{isNew && <span className="text-primary">New</span>}<CoachTag ctx={ctx} id={t.source} short /></>}
+          source={<>{isNew && <span className="text-primary">New</span>}<CoachTag ctx={ctx} id={t.source} short /><CallLinks id={t.id} t={sheet} /></>}
           range={!open && <TradeRange order={range && px != null ? Math.min(range.hi, Math.max(range.lo, px)) : t.entry} mark={px} stop={t.stop} target={t.target} short={t.side === "short"} />}
           amount={<EntryGap entry={t.entry} mark={px} zone={range} />}
           result={rr ? <b title={modeled ? "Inferred level · modeled reward to risk" : "Planned reward to risk"}>{modeled && "≈ "}{rr.toFixed(1)}R</b> : "—"}
@@ -309,6 +310,7 @@ function Ahead({ ctx, day, daily, outlook, go }: { ctx: CallCtx; day: string; da
 /** Trades closed in the last day and a half: what just finished, under the running ones. */
 function JustClosed({ ctx, go }: { ctx: CallCtx; go: SectionProps["go"] }) {
   const { closed } = useMemo(() => deskSignals(ctx), [ctx]);
+  const focus = useLayout().version === "v5";
   const u = useUnfold();
   if (!closed.length) return null;
   return (
@@ -323,6 +325,7 @@ function JustClosed({ ctx, go }: { ctx: CallCtx; go: SectionProps["go"] }) {
                 {t.instrument || "trade"}
               </button>
               <ResultR t={t} />
+              {focus && <CallLinks id={t.id} t={t} linked />}
             </span>
           ))}
         </p>

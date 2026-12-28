@@ -19,7 +19,7 @@ import { deskRisk, managedPosition, ownRisk, riskText, type ManagedPosition } fr
 import { cutSeen, cutWaits, fillCost, fillTally, liveCurve, livePart, livePollMs, scaleWanted, severalOn, type PaperTrade, type LivePosition, type LiveTest, type LiveTrade, type ProprLive } from "@shared/propr-live";
 import { isHand, shortCoin, type Desk, type DeskAct, type DeskOrder, type DeskPosition } from "@shared/propr-desk";
 import { hlWire } from "@shared/hl-orders";
-import { PROPR_DESK, PROPR_LIVE, ProprAct, lastPress, plain, useProprSend } from "@/components/propr-act";
+import { CALL_LINKS, PROPR_DESK, PROPR_LIVE, ProprAct, lastPress, plain, useProprSend } from "@/components/propr-act";
 import { ChallengeRange } from "@/components/challenge-range";
 import { EquityCurve } from "@/components/equity-curve";
 import { SymbolIcon } from "@/components/symbol-icon";
@@ -43,21 +43,32 @@ type Waiting = NonNullable<ProprLive["waiting"]>[number];
 const SHOWN = 20;
 const LIVE = PROPR_LIVE;
 
-const Row = ({ id, instrument, side, at, cls = "", children }: { id: string; instrument: string; side: string; at: string | number; cls?: string; children: React.ReactNode }) => (
+const Row = ({ id, coach, instrument, side, at, cls = "", children }: { id: string; coach: string | null; instrument: string; side: string; at: string | number; cls?: string; children: React.ReactNode }) => (
   <div className="flex items-center gap-3 px-1 py-1.5 text-sm tabular-nums" data-testid={`propr-row-${id}`}>
+    {coach != null && <span className="w-28 shrink-0 truncate text-muted-foreground max-sm:hidden">{coach}</span>}
     <span className="w-16 shrink-0 truncate font-medium">{instrument}</span>
     <span className="w-12 shrink-0"><SideWord side={side} /></span>
     <span className="shrink-0 text-[11px] text-muted-foreground">{fmtCallTime(at)}</span>
     <span className={`ml-auto truncate text-right ${cls}`}>{children}</span>
   </div>
 );
-const Skipped = ({ list }: { list: ProprDecision[] }) => (
-  <>
-    {list.slice(0, SHOWN).map((x) => (
-      <Row key={x.id} id={x.id} instrument={x.instrument} side={x.side} at={x.at} cls={x.ticket ? "" : "text-muted-foreground"}>{x.ticket ? fmtFees(x.ticket.risk) : x.why}</Row>
-    ))}
-  </>
-);
+/** A call not taken, or what would have been sent for it, and why. Its call a click away, where the sheet still has it. */
+function SkipRow({ x, sheet, go }: { x: ProprDecision; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
+  const [shown, setShown] = useState(false);
+  const focus = useLayout().version === "v5";
+  const call = sheet.ctx.trades.find((t) => t.id === x.id);
+  const row = <Row id={x.id} coach={focus ? coachName(sheet.ctx, x.source) : null} instrument={x.instrument} side={x.side} at={x.at} cls={x.ticket ? "" : "text-muted-foreground"}>{x.ticket ? fmtFees(x.ticket.risk) : x.why}</Row>;
+  if (!focus || !call) return row;
+  return (
+    <div>
+      <button type="button" onClick={() => setShown((v) => !v)} aria-expanded={shown} className="block w-full text-left hover:bg-secondary/50">{row}</button>
+      {shown && <TradeExpansion symbol={x.instrument} onClose={() => setShown(false)}>
+        <TradeUnfold ctx={sheet.ctx} t={call} go={go} ours />
+      </TradeExpansion>}
+    </div>
+  );
+}
+const Skipped = ({ list, sheet, go }: { list: ProprDecision[]; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) => <>{list.slice(0, SHOWN).map((x) => <SkipRow key={x.id} x={x} sheet={sheet} go={go} />)}</>;
 const title = "text-[11px] font-semibold uppercase tracking-wider text-muted-foreground";
 
 /** Where the key is pasted. It goes to the server, is kept encrypted there, and is never shown again. */
@@ -89,8 +100,8 @@ function KeyForm({ saved }: { saved?: boolean }) {
 }
 
 /** A call not sent yet: who, what, which way, what it waits for. Its own page a click away. */
-function WaitRow({ w, sheet, go }: { w: Waiting; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
-  const [shown, setShown] = useState(false);
+function WaitRow({ w, sheet, go, start = false }: { /** Opened from the start: a call linked to it. */ start?: boolean; w: Waiting; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
+  const [shown, setShown] = useState(start);
   const focus = useLayout().version === "v5";
   const call = sheet.ctx.trades.find((x) => x.id === w.id);
   // The last candle of a closed market is not a price now.
@@ -254,10 +265,10 @@ const confOf = (sheet: SectionProps["sheet"], t: LiveTrade) => {
  * whole sheet. What is the same in a new answer is the same object as before. New prices for the calls, or a call that
  * is saved, are a new sheet, and still draw them all.
  */
-export const TradeRow = memo(function TradeRow({ t, mid, pos, paper, scale, sheet, go, venue, risk, management }: { venue?:DeskPosition; risk?:number|null; management?:ManagedPosition; t: LiveTrade; mid?: number; pos?: LivePosition; paper?: PaperTrade; scale: number; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
+export const TradeRow = memo(function TradeRow({ start = false, t, mid, pos, paper, scale, sheet, go, venue, risk, management }: { /** Opened from the start: a call linked to it. */ start?: boolean; venue?:DeskPosition; risk?:number|null; management?:ManagedPosition; t: LiveTrade; mid?: number; pos?: LivePosition; paper?: PaperTrade; scale: number; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
   // A row left as it was would keep its amounts on show when they are to be hidden.
   const { isPublic } = usePublicMode();
-  const [shown, setShown] = useState(false);
+  const [shown, setShown] = useState(start);
   const focus = useLayout().version === "v5";
   const [managing, setManaging] = useState(false);
   const manage = focus && !isPublic && !managing ? management : undefined;
@@ -283,6 +294,7 @@ export const TradeRow = memo(function TradeRow({ t, mid, pos, paper, scale, shee
       () => true,
       (e) => (setErr(plain(e)), false),
     );
+    void qc.invalidateQueries({ queryKey: CALL_LINKS });
     await qc.invalidateQueries({ queryKey: LIVE });
     setBusy(false);
     return ok;
@@ -314,6 +326,7 @@ export const TradeRow = memo(function TradeRow({ t, mid, pos, paper, scale, shee
         setErr(plain(e));
       }
     }
+    void qc.invalidateQueries({ queryKey: CALL_LINKS });
     await qc.invalidateQueries({ queryKey: LIVE });
     setBusy(false);
   };
@@ -460,7 +473,7 @@ export const TradeRow = memo(function TradeRow({ t, mid, pos, paper, scale, shee
   );
 });
 
-function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }>; unread: boolean; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
+function Live({ d, unread, sheet, go, only }: { /** One trade alone, opened, as a call links to it. */ only: string | null; d: Extract<LiveData, { enabled: true }>; unread: boolean; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
   const focus = useLayout().version === "v5";
   const qc = useQueryClient();
   const [busy, setBusy] = useState<Press | null>(null);
@@ -474,6 +487,7 @@ function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }
     } catch (e) {
       setErr(plain(e));
     }
+    void qc.invalidateQueries({ queryKey: CALL_LINKS });
     await qc.invalidateQueries({ queryKey: LIVE });
     setBusy(null);
   };
@@ -566,15 +580,37 @@ function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }
             <span className="ml-auto max-sm:hidden">Time</span>
           </div>
         ))}
-        <div>{list.map((t) => <TradeRow key={t.id} t={t} {...exposures.get(t.id)} mid={t.state === "resting" ? mids[t.ticket.coin] : undefined} pos={t.state === "open" ? posOf(t) : undefined} paper={d.paper?.[t.id]} scale={scaleWanted(t, d.scale)} sheet={sheet} go={go} />)}</div>
+        <div>{list.map((t) => <TradeRow key={t.id} start={t.id === only} t={t} {...exposures.get(t.id)} mid={t.state === "resting" ? mids[t.ticket.coin] : undefined} pos={t.state === "open" ? posOf(t) : undefined} paper={d.paper?.[t.id]} scale={scaleWanted(t, d.scale)} sheet={sheet} go={go} />)}</div>
         {extra}
       </section>
     );
+  const stale = old && <span className="text-xs text-amber-500">read {fmtCallTime(d.at! / 1000)}</span>;
+  // What is wrong with the account is said on one trade's page too: its price and its controls stand on the same reading.
+  const wrong = <>
+    {deskErr && <p className="text-xs text-loss">The account's orders could not be read: {plain(deskErr, true)}</p>}
+    {(err ?? d.halted ?? failed) && <p className="text-xs text-loss" data-testid="propr-problem">{err ?? d.halted ?? `Test failed: ${failed}`}</p>}
+  </>;
+  if (only) {
+    const one = [open, resting, done].map((l) => l.filter((t) => t.id === only)).find((l) => l.length);
+    const waits = d.waiting.find((w) => w.id === only);
+    if (one || waits) return (
+      <section className="space-y-3" data-testid="propr-one">
+        <div className="flex flex-wrap items-center gap-3">
+          <a href="#/calls/propr" className="text-xs text-sky-400 underline-offset-2 hover:underline">← All trades</a>
+          {!d.on && <span className="text-xs text-muted-foreground">Automation off</span>}
+          {stale}
+        </div>
+        {wrong}
+        {one ? group({ open: "Open", resting: "Orders", done: "Closed" }[one[0].state], one) : <WaitRow key={only} start w={waits!} sheet={sheet} go={go} />}
+      </section>
+    );
+  }
   return (
     <section className="space-y-5" data-testid="propr-live">
+      {only && <p className="text-xs text-muted-foreground">{d.trades.some((t) => t.id === only) ? "Its order did not fill." : "That call has no order or trade on Propr."}</p>}
       <div className="flex flex-wrap items-center gap-2">
         <h3 className={title}>Live account <span className="font-normal normal-case tracking-normal">{d.size > 0 ? `${fmtFees(d.size)} · ` : ""}{d.on ? "Automation on" : "Automation off"}</span></h3>
-        {old && <span className="text-xs text-amber-500">read {fmtCallTime(d.at! / 1000)}</span>}
+        {stale}
         <span className="ml-auto flex flex-wrap justify-end gap-2">
           {d.on && <button type="button" aria-expanded={adding} onClick={() => setAdding((x) => !x)} className="rounded-md border border-border px-3 py-2 text-xs font-medium hover:bg-secondary" data-testid="propr-new-open">New trade</button>}
           {ready && d.testOther?.state !== "passed" && button("testOther", "Test other markets", false)}
@@ -588,8 +624,7 @@ function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }
         </span>
       </div>
       {d.on && adding && <NewTrade />}
-      {deskErr && <p className="text-xs text-loss">The account's orders could not be read: {plain(deskErr, true)}</p>}
-      {(err ?? d.halted ?? failed) && <p className="text-xs text-loss" data-testid="propr-problem">{err ?? d.halted ?? `Test failed: ${failed}`}</p>}
+      {wrong}
       {d.size > 0 && d.total != null && (
         <div className="space-y-4 rounded-xl border border-card-border bg-card p-4 shadow-sm">
           <div className="grid items-center gap-x-8 gap-y-4 md:grid-cols-[auto_minmax(0,1fr)]">
@@ -622,7 +657,7 @@ function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }
       {d.decisions.length > 0 && (
         <details>
           <summary className={`${title} cursor-pointer`}>Skipped <span className="font-normal">{d.decisions.length}</span></summary>
-          <Skipped list={d.decisions} />
+          <Skipped list={d.decisions} sheet={sheet} go={go} />
         </details>
       )}
       <details>
@@ -633,12 +668,12 @@ function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }
   );
 }
 
-export default function ProprSection({ sheet, go }: SectionProps) {
+export default function ProprSection({ sheet, arg, go }: SectionProps) {
   // Asked again at once when the tab is looked at again or the line comes back: what it shows may be an hour old.
   const q = useQuery<LiveData>({ queryKey: LIVE, refetchInterval: (query) => livePollMs(query.state.data?.enabled ? query.state.data : null, lastPress.at, Date.now()), refetchOnWindowFocus: "always", refetchOnReconnect: "always" });
   const live = q.data;
   const { data: d } = useQuery<ProprData>({ queryKey: ["/api/call-sheet/propr"], refetchInterval: 60_000, enabled: live?.enabled === false });
-  if (live?.enabled) return <Live d={live} unread={q.isError || q.isPaused} sheet={sheet} go={go} />;
+  if (live?.enabled) return <Live d={live} unread={q.isError || q.isPaused} sheet={sheet} go={go} only={arg?.startsWith("trade:") ? arg.slice(6) : null} />;
   if (!d?.on) return <p className="text-sm text-muted-foreground">{live || q.isError ? "Propr is off." : "Loading…"}</p>;
   return (
     <section className="space-y-1" data-testid="propr-test">
@@ -646,7 +681,7 @@ export default function ProprSection({ sheet, go }: SectionProps) {
         Propr <span className="font-normal normal-case tracking-normal">{fmtFees(d.size)} · test, nothing sent</span>
       </h3>
       {live && !live.key && <KeyForm />}
-      <Skipped list={d.decisions} />
+      <Skipped list={d.decisions} sheet={sheet} go={go} />
     </section>
   );
 }

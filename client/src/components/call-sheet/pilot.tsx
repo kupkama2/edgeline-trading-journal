@@ -3,7 +3,7 @@ import { TradeLine, tradeButton } from "@/components/trade-line";
 import { useLayout } from "@/lib/layout";
 import { EntryGap, TradeRange } from "@/components/trade-range";
 import { SymbolIcon } from "@/components/symbol-icon";
-import { Suspense, lazy, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { PROPR_LIVE } from "@/components/propr-act";
@@ -160,13 +160,17 @@ function Reasons({ p, sheet }: { p: PilotPos; sheet: SectionProps["sheet"] }) {
 }
 
 /** The paper account that takes every coach trade: what it made by market and coach, what it holds, waits for and did. One line each; a click says why. A coach clicked is looked at alone, with the size his trades are given. */
-export default function PilotSection({ sheet, arg, go }: Omit<SectionProps, "go"> & { go: (tab: Parameters<SectionProps["go"]>[0] | "pilot", arg?: string | null) => void }) {
+export default function PilotSection({ sheet, arg: asked, go }: Omit<SectionProps, "go"> & { go: (tab: Parameters<SectionProps["go"]>[0] | "pilot", arg?: string | null) => void }) {
   const q = useQuery<PilotData>({ queryKey: ["/api/call-sheet/pilot"], refetchInterval: 60_000 });
   const d = q.data;
   usePublicMode(); // drawn again when the amounts are hidden or shown
   // The row opened: its trade on the chart, as the Terminal draws one.
   const focus = useLayout().version === "v5";
-  const [shown, setShown] = useState<string | null>(null);
+  // "trade:<id>": one trade alone, opened, as a call links to it. Any other word is a coach.
+  const only = asked?.startsWith("trade:") ? asked.slice(6) : null;
+  const arg = only ? null : asked;
+  const [shown, setShown] = useState<string | null>(only);
+  useEffect(() => setShown(only), [only]);
   const [saveErr, setSaveErr] = useState(false);
   const view = ((sheet.data?.meta as { pilotView?: PilotView } | undefined)?.pilotView ?? {}) as PilotView;
   const sizes = (sheet.data?.meta as { pilotRisk?: Record<string, unknown> } | undefined)?.pilotRisk;
@@ -276,6 +280,13 @@ export default function PilotSection({ sheet, arg, go }: Omit<SectionProps, "go"
       </div>
     );
   };
+  const one = only ? doc.positions.find((p) => p.id === only) : undefined;
+  if (one) return (
+    <div className="space-y-3" data-testid="pilot-one">
+      <a href="#/calls/pilot" className="text-xs text-sky-400 underline-offset-2 hover:underline">← All trades</a>
+      <div>{row(one)}</div>
+    </div>
+  );
   const open = seen.filter((p) => p.state === "open");
   const waiting = seen.filter((p) => p.state === "waiting");
   const done = seen.filter((p) => p.state === "done" && wasFilled(p));
@@ -289,6 +300,7 @@ export default function PilotSection({ sheet, arg, go }: Omit<SectionProps, "go"
     );
   return (
     <div className="space-y-5" data-testid="pilot">
+      {only && <p className="text-xs text-muted-foreground">That trade is not in Pilot.</p>}
       <div className="space-y-4 rounded-xl border border-card-border bg-card p-3 sm:p-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h3 className="text-sm font-semibold">

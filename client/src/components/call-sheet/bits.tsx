@@ -10,6 +10,8 @@ import { TV_SOFT_LIMIT, tvPaste } from "@shared/call-sheet-tv";
 import { readCall } from "@shared/call-sheet-read";
 import { coachColor } from "@/lib/call-sheet";
 import { copyText } from "@/lib/copy-text";
+import { useLayout } from "@/lib/layout";
+import { CallLinks } from "./call-links";
 import { keptDateFormat } from "@shared/kept-format";
 import type { ChartLevel, ChartMark } from "./call-chart";
 
@@ -237,6 +239,7 @@ const OC_TONE: Record<string, string> = { held: "text-bull", broke: "text-bear",
  * with where price is now among them. Only ever drawn next to that chart.
  */
 export function LevelLadder({ ctx, k, levels, last, tag, all }: { ctx: CallCtx; k: string; levels: (BoardLevel & { cluster?: boolean; hit?: boolean })[]; last: number | null; /** Name the coach and the day on each rung. */ tag?: boolean; /** Show every rung rather than the nearest; left out, the ladder has its own switch. */ all?: boolean; quietOutcome?: boolean }) {
+  const focus = useLayout().version === "v5";
   const rows = levels.slice().sort((a, b) => (levelMid(b) as number) - (levelMid(a) as number));
   // The few either side of the price unless asked for all: the far ones are on the chart.
   const [more, setMore] = useState(false);
@@ -298,6 +301,8 @@ export function LevelLadder({ ctx, k, levels, last, tag, all }: { ctx: CallCtx; 
           </span>
           {typeof l.idea === "string" && l.idea && <span className="text-[11px] text-foreground">↳ {l.idea}</span>}
           {l.note && <span className="text-[11px] text-muted-foreground">{l.note}</span>}
+          {/* Traded by rule, with no trade of his own: only where it is. */}
+          {focus && (["limit", "confirm"] as const).map((s) => <CallLinks key={s} id={`lv:${s}:${l.src}:${k}:${l.lvDate}:${l.price}`} linked quiet />)}
           <span className="flex flex-wrap gap-x-2 text-[11px]">
             {/* Only what price did there: "not reached yet" is what the distance already says. */}
             {oc && oc.cls && <span className={OC_TONE[oc.cls]}>{oc.txt}</span>}
