@@ -140,7 +140,13 @@ export function registerOwnitFollowRoutes(app: Express): void {
         const live = await readLive(true);
         if (!live) return { step: null };
         const step = followNext(d, live, w.snap, now);
-        if (d.account === w.snap.account) seeOwn(d, w.snap, now);
+        try {
+          if (d.account === w.snap.account) seeOwn(d, w.snap, now);
+        } catch (err) {
+          // Only for show: it never keeps a step from being given.
+          d.own = undefined;
+          console.error(`[ownit] own trades: ${said(err)}`);
+        }
         return { step };
       });
       if (!answer) return res.status(409).json({ message: "Busy. Try again." });

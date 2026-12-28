@@ -6,6 +6,8 @@
 /** A trade as it was meant. What was moved since is given beside it: two are the same by either. */
 export interface Meant {
   symbol: string;
+  /** The market it is traded on, where that has a name of its own: the prices are of it. */
+  coin?: string;
   side: string;
   entry: number;
   stop?: number | null;
@@ -20,9 +22,11 @@ const TOGETHER = 2 * 3600_000;
 const near = (a: number, b: number, off: number) => Math.abs(a - b) <= off;
 const name = (s: string) => s.replace(/^[a-z]+:/, "").trim().toUpperCase();
 
+const names = (m: Meant) => [m.symbol, ...(m.coin ? [m.coin] : [])].map(name);
+
 /** How far apart the entries are, or null when they are not one trade. */
 export function sameTrade(a: Meant, b: Meant): number | null {
-  if (name(a.symbol) !== name(b.symbol) || a.side !== b.side || !(a.entry > 0) || !(b.entry > 0) || a.stop == null || b.stop == null) return null;
+  if (!names(a).some((x) => names(b).includes(x)) || a.side !== b.side || !(a.entry > 0) || !(b.entry > 0) || a.stop == null || b.stop == null) return null;
   if (b.at - (a.to ?? a.at) > TOGETHER || a.at - (b.to ?? b.at) > TOGETHER) return null;
   const wide = Math.min(Math.abs(a.entry - a.stop), Math.abs(b.entry - b.stop));
   // Each venue rounds a price to its own step.

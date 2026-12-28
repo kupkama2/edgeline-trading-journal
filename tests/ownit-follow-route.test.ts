@@ -61,8 +61,20 @@ describe.skipIf(!process.env.DATABASE_URL)("the record of Propr's trades on Owni
     expect((await post({ do: "next", runner: "browser-1", snap: own })).body).toEqual({ step: null });
     expect(await kept()).toEqual([["XYZ", true]]);
     // Another account's are not his here.
-    await post({ do: "next", runner: "browser-1", snap: { ...own, account: "other 1", positions: [] } });
+    for (let i = 0; i < 4; i++) await post({ do: "next", runner: "browser-1", snap: { ...own, account: "other 1", positions: [] } });
     expect(await kept()).toEqual([["XYZ", true]]);
+    await post({ do: "stop" });
+    await post({ do: "start", runner: "browser-1", snap: { ...snap, account: "other 1" } });
+    expect(await kept()).toEqual([]);
+  });
+  it("gives its steps though the owner's own trades cannot be told", async () => {
+    const { callSheetStore } = await import("../server/storage");
+    await post({ do: "start", runner: "browser-1", snap });
+    await post({ do: "next", runner: "browser-1", snap });
+    const doc = JSON.parse((await callSheetStore.get("meta", "ownitLive", true))!.body);
+    for (const k of Object.keys(doc.wanted)) doc.wanted[k] -= 60_000;
+    await callSheetStore.set("meta", "ownitLive", JSON.stringify({ ...doc, own: { at: Date.now(), list: {} } }), "now");
+    expect((await post({ do: "next", runner: "browser-1", snap })).body.step.do).toBe("place");
   });
   it("outlives a drop of the lock's connection, and tells what came of the work", async () => {
     const { sql } = await import("../server/db");

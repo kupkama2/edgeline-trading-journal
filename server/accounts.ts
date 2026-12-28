@@ -65,7 +65,7 @@ export async function accountsRoute(_req: Request, res: Response) {
   if (live) views.push(liveView("propr", live, enabled, proprReadAt() || null, now));
   if (hl) views.push(hlView(hl, coachHlOn(), now));
   // One is shown once it was started, and that is when there is an account.
-  if (ownit.account) views.push(ownitView(ownit, now));
+  if (ownit.account) views.push(ownitView(ownit, now, live));
   const all = joinHand(views, [...hand, ...ownitHand(ownit, now)], await readCalls(now, new Set([...Object.values(before), ...Object.values(said).filter((x) => x != null)])), said, before);
   if (Object.entries(all.found).some(([ref, row]) => before[ref] !== row)) await keep(FOUND, { ...before, ...all.found });
   res.json(boardOf(all.views, all.loose) satisfies Board);

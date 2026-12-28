@@ -6,6 +6,7 @@ import { callLinks, type LinkState, type LiveRecord } from "./call-audit";
 import { PROPR_FEE } from "./propr";
 import type { HlCoachDoc, HlTrade } from "./coach-hl";
 import { isHand } from "./propr-desk";
+import { ownitBeside } from "./ownit-own";
 import { FOLLOW, isEntered, running, type FollowTrade, type OwnitLive } from "./ownit-follow";
 import { sameTrade, type Meant } from "./same-trade";
 import { livePart, ownEntry, ownQty, type LivePosition, type LiveTrade, type ProprLive } from "./propr-live";
@@ -129,7 +130,7 @@ export function liveView(id: AccountId, doc: LiveRecord & Pick<ProprLive, "posit
     const open = t.state === "open";
     const pos = open ? partHeld(t, positions) : undefined;
     if (pos) mine.add(pos.id);
-    rows.push({ id: t.id, source: t.source, instrument: t.instrument, side: k.side, coin: k.coin, entry: open ? inAt(t, pos) : k.entry, stop: t.stop, target: t.mine?.target ?? (t.noTarget ? null : k.target), ...(t.gap ? { gap: t.gap } : {}), from: t.filledAt ?? t.at, riskUnit: k.risk / ((open && held(t, pos)) || wholeSize(k)), meant: { symbol: t.instrument, side: k.side, entry: t.fill ?? k.entry, stop: k.stop, target: k.target, at: t.at, to: t.filledAt ?? now, ...(t.mine || t.noTarget ? { moved: { stop: t.mine?.stop ?? t.stop, target: t.mine?.target ?? (t.noTarget ? null : k.target) } } : {}) } });
+    rows.push({ id: t.id, source: t.source, instrument: t.instrument, side: k.side, coin: k.coin, entry: open ? inAt(t, pos) : k.entry, stop: t.stop, target: t.mine?.target ?? (t.noTarget ? null : k.target), ...(t.gap ? { gap: t.gap } : {}), from: t.filledAt ?? t.at, riskUnit: k.risk / ((open && held(t, pos)) || wholeSize(k)), meant: { symbol: t.instrument, coin: k.coin, side: k.side, entry: t.fill ?? k.entry, stop: k.stop, target: k.target, at: t.at, to: t.filledAt ?? now, ...(t.mine || t.noTarget ? { moved: { stop: t.mine?.stop ?? t.stop, target: t.mine?.target ?? (t.noTarget ? null : k.target) } } : {}) } });
     cells[t.id] = {
       ...cells[t.id],
       refs: [{ id: t.id }],
@@ -171,7 +172,7 @@ export function hlView(doc: HlCoachDoc, enabled: boolean, now: number): AccountV
 }
 
 /** Propr's trades as they are followed on Ownit, each by Propr's name for it. Ownit's costs are not known: they are in no figure. */
-export function ownitView(doc: OwnitLive, now: number): AccountView {
+export function ownitView(doc: OwnitLive, now: number, propr?: Pick<ProprLive, "trades"> | null): AccountView {
   const rows: AccountView["rows"] = [];
   const cells: AccountView["cells"] = {};
   if (doc.on) for (const s of doc.skipped ?? []) cells[s.id] = { state: "skipped", why: s.why };
@@ -184,10 +185,13 @@ export function ownitView(doc: OwnitLive, now: number): AccountView {
     const entry = open ? t.fill ?? t.entry : t.entry;
     const each = Math.abs(t.entry - t.stop);
     const rest = open ? (isEntered(t) ? 0 : Math.max(0, t.size - (t.held ?? t.size)) * each) : t.size * each;
-    rows.push({ id: t.id, source: t.source, instrument: t.coin.replace(/^.*:/, ""), side, coin: t.coin, entry, stop: t.stop, target: t.target, from: t.openedAt ?? t.at, riskUnit: t.risk / t.size, meant: { symbol: t.coin, side, entry: t.entry, stop: t.stop, target: t.target, at: t.at, to: t.openedAt ?? now } });
+    // What the coach calls the market, and how far his prices are from it.
+    const p = propr?.trades.find((x) => x.id === t.id);
+    const instrument = p?.instrument ?? t.coin.replace(/^.*:/, "");
+    rows.push({ id: t.id, source: t.source, instrument, ...(p?.gap ? { gap: p.gap } : {}), side, coin: t.coin, entry, stop: t.stop, target: t.target, from: t.openedAt ?? t.at, riskUnit: t.risk / t.size, meant: { symbol: instrument, coin: t.coin, side, entry: t.entry, stop: t.stop, target: t.target, at: t.at, to: t.openedAt ?? now } });
     cells[t.id] = { ...followed(t, entry), ...(rest ? { rest } : {}), refs: [{ id: t.id }], unit: t.risk };
   }
-  return { id: "ownit", on: doc.on, ...(doc.halted ? { halted: doc.halted } : {}), at: Math.max(doc.readAt ?? 0, doc.own?.at ?? 0) || null, rows, cells };
+  return { id: "ownit", on: doc.on, ...(doc.halted ? { halted: doc.halted } : {}), at: Math.max(doc.readAt ?? 0, doc.own?.at ?? 0) || null, ...(ownitBeside(doc, now) ? { extra: ownitBeside(doc, now) } : {}), rows, cells };
 }
 function followed(t: FollowTrade, entry: number): AccountCell {
   if (t.state !== "open") return { state: "order", ...(t.why ? { why: t.why } : {}) };
@@ -336,14 +340,15 @@ export function joinHand(views: AccountView[], hand: HandTrade[], calls: Call[],
     if (!view) out.push((view = { id: h.account, on: true, at: null, own: true, rows: [], cells: {} }));
     const dir = h.side === "short" ? -1 : 1;
     const cost = h.entry * 2 * h.fee;
-    const each = Math.abs(h.entry - h.stop!) + cost;
+    // One he put here himself may never have had a stop.
+    const each = h.stop == null ? 0 : Math.abs(h.entry - h.stop) + cost;
     const unit = each * Math.max(h.whole ?? 0, h.qty);
     const cell: AccountCell = {
       state: h.open ? "open" : "order", unit, refs: [{ id: h.ref, ...(to.get(h.ref)?.hand ? { hand: to.get(h.ref)!.hand } : {}) }],
       ...(h.open ? { open: h.now == null ? null : (dir * (h.entry - h.now) + cost) * h.qty, at: { entry: h.entry, qty: dir * h.qty } } : { rest: each * h.qty }),
     };
     view.cells[id] = both(view.cells[id], cell);
-    if (!view.rows.some((r) => r.id === id && r.coin)) view.rows = [...view.rows.filter((r) => r.id !== id), named({ id, source: "you", instrument: h.symbol, side: h.side, coin: h.symbol, entry: h.entry, stop: h.now, target: h.target, from: h.at, riskUnit: each, meant: h }, id)];
+    if (!view.rows.some((r) => r.id === id && r.coin)) view.rows = [...view.rows.filter((r) => r.id !== id), named({ id, source: "you", instrument: h.symbol, side: h.side, coin: h.symbol, entry: h.entry, stop: h.now, target: h.target, from: h.at, ...(each ? { riskUnit: each } : {}), meant: h }, id)];
   }
   const order = Object.keys(ACCOUNTS);
   return { views: out.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)), loose, found: Object.fromEntries(Array.from(to.values()).filter((r) => r.hand === "guess").map((r) => [r.id, home(r.row)])) };

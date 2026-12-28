@@ -69,12 +69,59 @@ describe("Ownit on the accounts' board", () => {
       expect([3, 4, 5].map((n) => see(snap(), n).length)).toEqual([1, 1, 0]);
       expect(see(snap([{}]), 6)[0]).not.toBe(ref);
     });
+    it("follows an order into its fill as one trade, counted once", () => {
+      const doc = follow();
+      seeOwn(doc, snap([], [{ price: "50" }, { price: "47" }]), NOW - 60_000);
+      const [ref, other] = doc.own!.list.map((t) => t.ref);
+      expect(row(doc)[0].cells.ownit).toMatchObject({ state: "order", rest: 20 });
+      // Some of it, then all.
+      seeOwn(doc, snap([{ size: 1 }], [{ price: "50", filled: 0.25 }, { price: "47" }]), NOW - 40_000);
+      expect(row(doc)[0]).toMatchObject({ open: { usd: 5 }, waiting: { usd: 15 } });
+      seeOwn(doc, snap([{}], [{ price: "47" }]), NOW - 20_000);
+      expect(row(doc)[0]).toMatchObject({ open: { usd: 20 }, waiting: { usd: 0 } });
+      const once = follow();
+      seeOwn(once, snap([], [{ price: "50" }, { price: "47" }]), NOW - 60_000);
+      seeOwn(once, snap([{}], [{ price: "47" }]), NOW);
+      expect(once.own!.list.map((t) => [t.ref, t.open])).toEqual([[other, false], [ref, true]]);
+      expect(ownitHand(once, NOW)[1]).toMatchObject({ to: NOW });
+    });
+    it("lets them go once nothing reads Ownit, and says what lies beside the follower's", () => {
+      const doc = follow();
+      seeOwn(doc, snap([{}]), NOW - HOUR);
+      expect(ownitHand(doc, NOW)).toHaveLength(1);
+      doc.on = false;
+      expect(ownitHand(doc, NOW)).toEqual([]);
+      expect(ownitHand(doc, NOW - HOUR + 60_000)).toHaveLength(1);
+      const mixed = follow({ trades: [trade()] });
+      seeOwn(mixed, snap([{ coin: "ABC", size: 50 }]), NOW);
+      expect(ownitView(mixed, NOW).extra).toBeUndefined();
+      seeOwn(mixed, snap([{ coin: "ABC", size: 80 }]), NOW);
+      expect(ownitView(mixed, NOW).extra).toBe(1);
+    });
+    it("knows a market by the name it has there, and keeps the coach's name and the gap to his prices", () => {
+      const p: LiveTrade = { id: "me:1", source: "you", instrument: "NQ", gap: 150, leverage: 2, sz: 2, at: NOW - HOUR, posted: NOW - HOUR, plan: { entry: 50, stop: 45 }, state: "resting", stop: 45, took: [], sends: [], n: 0, ticket: { coin: "xyz:XYZ100", side: "long", entry: 50, stop: 45, target: 70, size: 1, risk: 5 } };
+      const live = { ...emptyLive(25_000), on: true, trades: [p] };
+      const doc = follow();
+      seeOwn(doc, snap([{ coin: "xyz:XYZ100" }]), NOW);
+      const b = boardOf(joinHand([liveView("propr", live, true, NOW, NOW), ownitView(doc, NOW, live)], ownitHand(doc, NOW), [], {}).views);
+      expect(b.rows.map((r) => [r.id, r.cells.propr?.state, r.cells.ownit?.state])).toEqual([["me:1", "order", "open"]]);
+      const v = ownitView(follow({ trades: [trade({ id: "me:1", coin: "xyz:XYZ100" })] }), NOW, live);
+      expect(v.rows[0]).toMatchObject({ instrument: "NQ", gap: 150, coin: "xyz:XYZ100" });
+    });
+    it("takes one without a stop only on his word, and then says so", () => {
+      const doc = follow();
+      seeOwn(doc, snap([{ stop: null }]), NOW);
+      const hand = ownitHand(doc, NOW);
+      const j = (said: Record<string, string>) => joinHand([ownitView(doc, NOW)], hand, [call], said);
+      expect([j({}).loose.length, boardOf(j({}).views).rows.length]).toEqual([1, 0]);
+      expect(boardOf(j({ [hand[0].ref]: "c9" }).views).rows[0]).toMatchObject({ open: { usd: 0 }, cells: { ownit: { state: "open", open: null } } });
+    });
     it("reads the stop from the list of orders, tells waiting orders apart, and leaves the follower's markets alone", () => {
       const doc = follow({ trades: [trade()] });
       seeOwn(doc, snap([{ stop: null }, { coin: "ABC" }], [{ kind: "stop", price: "44" }, {}, { price: "47" }, { coin: "NOSTOP", stop: null }]), NOW);
       const refs = doc.own!.list.map((t) => t.ref);
       expect(new Set(refs).size).toBe(4);
-      expect(ownitHand(doc, NOW).map((h) => [h.open, h.entry, h.stop])).toEqual([[true, 50, 44], [false, 48, 45], [false, 47, 45]]);
+      expect(ownitHand(doc, NOW).map((h) => [h.open, h.entry, h.stop])).toEqual([[false, 48, 45], [false, 47, 45], [false, 48, null], [true, 50, 44]]);
     });
   });
 });
