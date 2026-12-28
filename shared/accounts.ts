@@ -248,7 +248,7 @@ function both(a: AccountCell | undefined, b: AccountCell): AccountCell {
  * Puts what the owner placed himself with the call or the trade it is the same as: his trades on Propr that are named
  * for no call, and those the journal has of his own accounts. One of the journal's that belongs to none is not the
  * coaches': it is given back in `loose` and is in no figure. `before`: what was found by the prices earlier, which
- * holds though the coach has changed his call since; `found` is that with what is new.
+ * holds though the coach has changed his call since, or one of two filled hours after the other; `found` is that with what is new.
  */
 export function joinHand(views: AccountView[], hand: HandTrade[], calls: Call[], said: Said, before: Record<string, string> = {}): { views: AccountView[]; loose: HandTrade[]; found: Record<string, string> } {
   const rows = views.flatMap((v) => v.rows.filter((r) => r.meant).map((r) => ({ id: r.id, meant: r.meant! })));
@@ -269,7 +269,7 @@ export function joinHand(views: AccountView[], hand: HandTrade[], calls: Call[],
     if (home(row) !== id) to.set(id, { id, row, hand: how });
   };
   for (const x of all) if (byHand.has(x.id) && said[x.id] != null && known.has(said[x.id]!)) put(x.id, said[x.id]!, "said");
-  for (const x of all) if (byHand.has(x.id) && !to.has(x.id) && said[x.id] === undefined && calls.some((c) => c.id === before[x.id])) put(x.id, before[x.id], "guess");
+  for (const x of all) if (byHand.has(x.id) && !to.has(x.id) && said[x.id] === undefined && known.has(before[x.id])) put(x.id, before[x.id], "guess");
   const free = (id: string) => byHand.has(id) && !to.has(id) && said[id] === undefined;
   const nearest = (list: { id: string; far: number | null }[]) => list.filter((x): x is { id: string; far: number } => x.far != null).sort((a, b) => a.far - b.far)[0]?.id;
   for (const x of all) {
@@ -318,7 +318,7 @@ export function joinHand(views: AccountView[], hand: HandTrade[], calls: Call[],
     if (!view.rows.some((r) => r.id === id && r.coin)) view.rows = [...view.rows.filter((r) => r.id !== id), named({ id, source: "you", instrument: h.symbol, side: h.side, coin: h.symbol, entry: h.entry, stop: h.now, target: h.target, from: h.at, riskUnit: each, meant: h }, id)];
   }
   const order = Object.keys(ACCOUNTS);
-  return { views: out.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)), loose, found: Object.fromEntries(Array.from(to.values()).filter((r) => r.hand === "guess" && calls.some((c) => c.id === home(r.row))).map((r) => [r.id, home(r.row)])) };
+  return { views: out.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)), loose, found: Object.fromEntries(Array.from(to.values()).filter((r) => r.hand === "guess").map((r) => [r.id, home(r.row)])) };
 }
 
 export function boardOf(views: AccountView[], loose: HandTrade[] = []): Board {

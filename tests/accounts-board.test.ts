@@ -221,6 +221,10 @@ describe("the accounts' board", () => {
       expect([boardOf(kept.views).rows.map((r) => r.id), kept.found]).toEqual([["c1"], first.found]);
       expect(joinHand(views([]), [main()], [later], { "journal:7": null }, first.found).loose).toHaveLength(1);
     });
+    it("stays one trade where the two filled hours apart after they were put together", () => {
+      const j = (before = {}) => joinHand(views(), [main({ at: AT + 5 * 3600_000 })], [], {}, before);
+      expect([j().loose.length, j({ "journal:7": "me:1" }).loose.length, j({ "journal:7": "gone" }).loose.length]).toEqual([1, 0, 1]);
+    });
     it("counts R against the whole trade once some of it is taken off, and never against less than nothing", () => {
       const half = board([main({ whole: 0.8 })]).rows[0].cells.hl!;
       expect(half.open! / half.unit!).toBeCloseTo(0.5);

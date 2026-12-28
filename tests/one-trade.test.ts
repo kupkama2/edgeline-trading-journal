@@ -27,9 +27,11 @@ describe("a trade that is on several accounts, on Home", () => {
   });
   it("adds up plans that wait, each of all its orders", () => {
     const leg = (price: number, size: number): Place => ({ key: `${price}`, source: "", side: "long", price, size, stop: 95 });
-    const plan = { ...hl, pnl: undefined, r: undefined, size: 1, average: 98.5, entries: [leg(100, 1), leg(98, 3)] };
+    const plan = { ...hl, pnl: undefined, r: undefined, size: 1, average: 98.5, mark: 101, entries: [leg(100, 1), leg(98, 3)] };
     const [row] = oneTrade([plan, { ...propr, liveRisk: undefined, pnl: undefined, r: undefined, price: 100, size: 2, entries: [leg(100, 2)] }], board(["journal:7", "me:1"]));
-    expect(row).toMatchObject({ size: 6, price: 99, liveRisk: 24 });
+    // The nearest order is what it waits for; no order rests at the average.
+    expect(row).toMatchObject({ size: 6, price: 100, average: 99, liveRisk: 24 });
+    expect(row.entries).toHaveLength(3);
   });
   it("tells no risk or profit for the whole that is not known for each", () => {
     const [row] = oneTrade([hl, { ...propr, liveRisk: null, pnl: null }], board(["journal:7", "me:1"]));

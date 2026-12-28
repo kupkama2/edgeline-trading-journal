@@ -15,6 +15,8 @@ export interface Place {
   liveRisk?: number | null;
   management?: unknown;
   entries?: Place[];
+  mark?: number;
+  initialRisk?: number;
   average?: number;
   guarded?: boolean;
   exits?: (Place & { kind?: string })[];
@@ -31,7 +33,7 @@ const sum = (list: (number | null | undefined)[]) => (list.every((x) => x != nul
 
 /**
  * Positions that are one trade on several accounts, as one row: the board says which. One that holds trades of
- * more than one row stays as it is.
+ * more than one row stays as it is. Plans that wait keep every order, and are as near as the nearest of them.
  */
 export function oneTrade<T extends Place>(rows: T[], board: Pick<Board, "rows"> | undefined): (T & { places?: T[] })[] {
   const row = new Map((board?.rows ?? []).flatMap((r) => Object.values(r.cells).flatMap((c) => (c.refs ?? []).map((x) => [x.id, r.id] as const))));
@@ -52,7 +54,11 @@ export function oneTrade<T extends Place>(rows: T[], board: Pick<Board, "rows"> 
     const base = sum(places.map((p) => (p.pnl && p.r ? p.pnl / p.r : null)));
     const size = sum(places.map(sizeOf));
     const paid = sum(places.map((p) => (priceOf(p) != null && sizeOf(p) != null ? priceOf(p)! * sizeOf(p)! : null)));
-    return { ...first, places, source: Array.from(new Set(places.map((p) => placeName(p.source)))).join(" + "), pnl, r: pnl != null && base ? pnl / base : null, size, price: size && paid != null ? paid / size : first.price, liveRisk: sum(places.map(riskOf)), exits: undefined, entries: undefined, average: undefined,
+    const mark = places.find((p) => p.mark != null)?.mark;
+    const waits = places.every((p) => p.entries) ? places.flatMap((p) => p.entries!) : undefined;
+    const away = (p: Place) => (mark && p.price ? Math.abs(p.price - mark) : Infinity);
+    const price = waits?.length ? waits.reduce((a, b) => (away(b) < away(a) ? b : a)).price : size && paid != null ? paid / size : first.price;
+    return { ...first, places, mark, price, initialRisk: sum(places.map((p) => p.initialRisk)) ?? undefined, source: Array.from(new Set(places.map((p) => placeName(p.source)))).join(" + "), pnl, r: pnl != null && base ? pnl / base : null, size, liveRisk: sum(places.map(riskOf)), exits: undefined, entries: waits, average: waits && size && paid != null ? paid / size : undefined,
       // A stop moved on the chart would move on one of them alone.
       management: undefined };
   });

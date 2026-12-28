@@ -21,19 +21,25 @@ const keep = (at: typeof SAID | typeof FOUND, all: Record<string, string | null>
 /** The coaches' calls, as a trade could have been placed for one. */
 async function readCalls(now: number, known: Set<string>): Promise<Call[]> {
   return (await callSheetStore.list("trades")).flatMap((r) => {
-    const t = JSON.parse(r.body) as CoachTrade;
+    let t: CoachTrade | null = null;
+    try {
+      t = JSON.parse(r.body) as CoachTrade | null;
+    } catch {
+      // One call that cannot be read is no reason to show no trade at all.
+    }
+    if (!t || typeof t.instrument !== "string" || typeof t.entry !== "number") return [];
     const at = saidSec(t);
     if (at == null || (now - at * 1000 > 60 * 86_400_000 && !known.has(r.id)) || !t.side || !t.entry || t.wallet) return [];
     return [{ id: r.id, source: t.source, symbol: t.instrument, side: t.side, entry: t.entry, stop: typeof t.stopInitial === "number" ? t.stopInitial : t.stop, target: t.target, at: at * 1000, to: t.status === "open" || t.status === "planned" ? now : (typeof t.closedAt === "string" && Date.parse(t.closedAt)) || (gotInAt(t, now) ?? at * 1000) }];
   });
 }
-/** What runs on the owner's own Hyperliquid wallets, as the journal follows it. */
-async function readHand(now: number): Promise<HandTrade[]> {
+/** What runs on the owner's own Hyperliquid wallets, as the journal follows it. Not the coaches' own (`sub`): that one has a record. */
+async function readHand(now: number, sub?: string | null): Promise<HandTrade[]> {
   const owner = await accounts.owner();
   if (!owner) return [];
   const store = storageFor(owner.id);
   const [list, settings] = await Promise.all([store.listOnOrWaiting(), store.listAccountSettings()]);
-  const hl = new Set(settings.filter((a) => a.wallet).map((a) => a.name));
+  const hl = new Set(settings.filter((a) => a.wallet && a.wallet.toLowerCase() !== sub?.toLowerCase()).map((a) => a.name));
   return list.flatMap((t) => {
     if (t.paper || !t.account || !hl.has(t.account) || !(t.entryPrice > 0) || t.initialStop == null || (t.status !== "open" && t.status !== "pending")) return [];
     const open = t.status === "open";
@@ -51,11 +57,12 @@ async function readHand(now: number): Promise<HandTrade[]> {
 export async function accountsRoute(_req: Request, res: Response) {
   res.set("Cache-Control", "private, no-cache");
   const now = Date.now();
-  const [live, enabled, hl, hand, before, said] = await Promise.all([readLive(), proprLiveOn(), readHl(), readHand(now), read<Record<string, string>>(FOUND), read<Said>(SAID)]);
+  const hl = await readHl();
+  const [live, enabled, hand, before, said] = await Promise.all([readLive(), proprLiveOn(), readHand(now, hl?.sub), read<Record<string, string>>(FOUND), read<Said>(SAID)]);
   const views: AccountView[] = [];
   if (live) views.push(liveView("propr", live, enabled, proprReadAt() || null, now));
   if (hl) views.push(hlView(hl, coachHlOn(), now));
-  const all = joinHand(views, hand, await readCalls(now, new Set(Object.values(before))), said, before);
+  const all = joinHand(views, hand, await readCalls(now, new Set([...Object.values(before), ...Object.values(said).filter((x) => x != null)])), said, before);
   if (Object.entries(all.found).some(([ref, row]) => before[ref] !== row)) await keep(FOUND, { ...before, ...all.found });
   res.json(boardOf(all.views, all.loose) satisfies Board);
 }

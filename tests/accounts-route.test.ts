@@ -30,6 +30,9 @@ describe.skipIf(!process.env.DATABASE_URL)("the accounts' board, as the page ask
     const [a, ...rest] = [await log({}), await log({ account: "Demo" }), await log({ symbol: "XYZ" }), await log({ symbol: "XYZ", status: "pending", entryPrice: 90, initialStop: 80, initialTarget: 120 })];
     ref = `journal:${a.id}`;
     await store.set("trades", "c1", JSON.stringify({ id: "c1", source: "coach-a", instrument: "ABC", status: "open", side: "long", entry: 100, stop: 95, target: 115, postedAt: at }), at);
+    // Written by hand or by a task gone wrong: neither may take the page down.
+    await store.set("trades", "odd1", JSON.stringify({ id: "odd1", source: "coach-a", status: "open", side: "long", entry: 100, stop: 95, postedAt: at }), at);
+    await store.set("trades", "odd2", "null", at);
     await store.set("meta", "proprLive", JSON.stringify({
       on: true, account: "a", size: 25_000, from: 0, decisions: [], positions: [{ id: "p", coin: "ABC", side: "long", mark: 102, pnl: 40, qty: 20 }],
       trades: [{ id: "me:1", source: "you", instrument: "ABC", state: "open", positionId: "p", filledAt: now - 90_000, at: now - 90_000, posted: now - 90_000, fill: 100, qty: 20, stop: 95, plan: { entry: 100, stop: 95 }, ticket: { coin: "ABC", side: "long", entry: 100, stop: 95, target: 115, size: 20, risk: 103 }, took: [], sends: [], n: 0, leverage: 2 }],
