@@ -328,11 +328,13 @@ export function Shell({ children }: { children: React.ReactNode }) {
           <>
             <NyOpenChip />
             <EventsChip />
-            {version === "v5" ? <><EdgeScoreChip /><XpChip /></> : <StripFigures />}
-            <span className="ml-auto flex items-center gap-1.5">
-              <FollowedChip />
-              {version !== "v5" && <><ChapterChip /><PublicChip /></>}
-            </span>
+            {version === "v5" ? <FollowedChip /> : <>
+              <StripFigures />
+              <span className="ml-auto flex items-center gap-1.5">
+                <FollowedChip />
+                <ChapterChip /><PublicChip />
+              </span>
+            </>}
           </>
         }
         foot={
