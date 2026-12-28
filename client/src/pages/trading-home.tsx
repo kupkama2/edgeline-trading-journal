@@ -232,7 +232,7 @@ export function useHomeRows(terminal: boolean) {
       const originalRisk = match?.ref?.idea?.riskDollars;
       const r = originalRisk && originalRisk > 0 ? p.unrealized / originalRisk
         : match ? rAt(p.markPrice, match.t.entryPrice, riskStop, match.t.direction) : null;
-      positions.push({ venue, unit:originalRisk || (match && riskStop ? Math.abs((match.t.entryPrice - riskStop) * p.amt) : 0) || undefined, fee, desk:{ account:a.name, id:match?.t.id }, opened:match ? Date.parse(match.t.entryTime) : undefined, r, guarded, stop:nearest(true), target:nearest(false),
+      positions.push({ venue, old:q.isError || !!a.error || undefined, unit:originalRisk || (match && riskStop ? Math.abs((match.t.entryPrice - riskStop) * p.amt) : 0) || undefined, fee, desk:{ account:a.name, id:match?.t.id }, opened:match ? Date.parse(match.t.entryTime) : undefined, r, guarded, stop:nearest(true), target:nearest(false),
         key: JSON.stringify([a.name,p.symbol,p.positionSide]), market:p.symbol, source, href:marketLink(p.symbol, a.name, p.positionSide),
         side:p.positionSide === "BOTH" ? p.amt > 0 ? "long" : "short" : p.positionSide.toLowerCase(), size:Math.abs(p.amt), price:p.entryPrice, mark:p.markPrice, pnl:p.unrealized });
     }
@@ -322,13 +322,19 @@ export function useHomeRows(terminal: boolean) {
   }
   for (const [rows, n] of [[positions, personalOpen], [orders, personalOrders]] as const)
     for (const row of rows.slice(n)) row.venue = row.source === COACHES_HL ? "hl" : row.source === OWNIT ? "ownit" : "propr";
+  // An account that did not answer: its prices are not of now.
+  for (const row of positions.slice(personalOpen)) if (row.venue !== "ownit" && issues.includes(row.venue === "hl" ? COACHES_HL : "Propr")) row.old = true;
   const mids = useOrderMids(isPublic ? [] : [...orders, ...positions].flatMap(r => r.coin ? [r.coin] : []));
   const tickers = isPublic ? [] : [...new Set(orders.flatMap(r => r.ticker ? [r.ticker] : []))];
   const quotes = useQueries({ queries: tickers.map(url => ({
     queryKey: [url], refetchInterval: 15_000, retry: false,
     select: (data: Ticker) => data.mark ?? data.last,
   })) });
-  if (ownit) for (const [i, row] of positions.entries()) if (row.source === OWNIT) positions[i] = ownitMarked(row, row.coin ? mids[row.coin] : undefined);
+  if (ownit) for (const [i, row] of positions.entries()) if (row.source === OWNIT) {
+    const mid = row.coin ? mids[row.coin] : undefined;
+    // Its page may have been read hours ago: a price of now is from elsewhere.
+    positions[i] = { ...ownitMarked(row, mid), old: mid == null && ownitStale(ownit) };
+  }
   // What each would leave if it was closed now.
   for (const [i, row] of positions.entries()) positions[i] = closedNow(row);
   for (const row of orders) {
@@ -339,7 +345,7 @@ export function useHomeRows(terminal: boolean) {
     }
   }
   const loading = all.isLoading || own.isLoading || (terminal && status.isLoading) || books.some((b) => b.isLoading) || propr.isLoading || hl.isLoading || follow.isLoading || (!!live && desk.isLoading);
-  return { board: board.data, isPublic, accounts, journal, live, coaches, ownit, positions, orders, issues, loading, pricing: marks.isLoading };
+  return { board: board.data, isPublic, accounts, journal, live, coaches, ownit, positions, orders, issues, loading, /** Nothing to add up yet: no prices, or not told whose money each account is. */ unsummed: marks.isLoading || !settings };
 }
 
 /** The rows with their exits, the waiting ones as the trades they belong to, and a trade on several accounts as one. */
@@ -363,9 +369,10 @@ export function HomeTradeFeed({ trade, onView }: { trade: Pick<TradeView, "key" 
 }
 
 export default function TradingHome({ terminal }: { terminal: boolean }) {
-  const { board, isPublic, accounts, journal, live, coaches, ownit, positions, orders, issues, loading, pricing } = useHomeRows(terminal);
+  const { board, isPublic, accounts, journal, live, coaches, ownit, positions, orders, issues, loading, unsummed } = useHomeRows(terminal);
   const all = [...positions, ...orders];
-  const filters = HOME_FILTERS.filter((f) => f === "Hyperliquid" ? coaches || all.some((r) => r.venue === "hl") : f === "Ownit" ? ownit : f === "Prop" ? live || ownit : true);
+  const hasProp = !!live || !!ownit || all.some((r) => listed("Prop", r.venue));
+  const filters = HOME_FILTERS.filter((f) => f === "Hyperliquid" ? coaches || all.some((r) => r.venue === "hl") : f === "Ownit" ? ownit : f === "Prop" ? hasProp : true);
   const [chosen, setFilter] = useState<HomeFilter>("All");
   const [openPicked, setOpenPicked] = useState<string>();
   const [waitingPicked, setWaitingPicked] = useState<string>();
@@ -382,7 +389,7 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
   const shown = positions.filter((r) => listed(filter, r.venue));
   const pendingOrders = orders.filter((r) => listed(filter, r.venue));
   const { open, plans, waiting, unmatched } = bookOf(shown, pendingOrders, board);
-  const sums = (["real", "prop"] as const).filter((m) => (m === "prop" ? (live || ownit) && ["All", "Prop", OWNIT].includes(filter) : !["Prop", OWNIT].includes(filter))).map((money) => ({ money, risk: openRisk(open, money), pnl: openPnl(open, money) }));
+  const sums = (["real", "prop"] as const).filter((m) => (m === "prop" ? hasProp && ["All", "Prop", OWNIT].includes(filter) : !["Prop", OWNIT].includes(filter))).map((money) => ({ money, risk: openRisk(open, money), pnl: openPnl(open, money) }));
   const openHas = open.some((r) => r.key === openPicked);
   const waitingHas = waiting.some((r) => r.key === waitingPicked);
   usePositionBars(terminal && !isPublic, shown.map(onChart), plans.map(onChart));
@@ -401,7 +408,7 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
       <div role="group" aria-label="Filter positions and orders" className="flex gap-1">
         {filters.map((f) => <button key={f} type="button" aria-pressed={f === filter} onClick={() => setFilter(f)} className={`rounded-md px-3 py-1.5 text-xs font-medium ${f === filter ? "bg-secondary" : "text-muted-foreground hover:text-foreground"}`}>{f}</button>)}
       </div>
-      <OpenSums loading={loading || pricing} sums={sums}/>
+      <OpenSums loading={loading || unsummed} sums={sums}/>
       {issues.length > 0 && <p role="status" className="text-xs text-amber-500">Data may be incomplete or out of date for {issues.join(", ")}.</p>}
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <BookRows rows={open} picked={openPicked} setPicked={(key) => { if (!openHas && !waitingHas) setWaitingLeads(false); setOpenPicked(key); }} {...props}/>
