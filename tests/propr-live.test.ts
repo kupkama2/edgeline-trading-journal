@@ -5201,6 +5201,8 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       await tick();
       expect((await doc()).waiting).toMatchObject([{ id: "t1", cond: "already long ABC" }]);
       await save({ near: { t1: now() - 3 * h } });
+      // A time still to come is no new entry.
+      await put(fresh({ ...day, openedAt: iso(now() + h) }));
       await tick();
       bars.ABC = [{ t: at - 2 * h, c: 100, l: 94 }, { t: at - h, c: 100, l: 99 }, { t: at, c: 100, l: 99 }] as never;
       fake.positions = [];

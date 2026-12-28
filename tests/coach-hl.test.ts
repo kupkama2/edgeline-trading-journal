@@ -555,6 +555,8 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     expect((await doc()).waiting).toMatchObject([{ id: "t1" }]);
     expect((await doc()).near?.t1).toBeGreaterThan(0);
     await save({ near: { t1: Date.now() - 3 * h } });
+    // A time still to come is no new entry.
+    await put(call({ ...day, openedAt: iso(Date.now() + h) } as never));
     await tick();
     hl.bars.ABC = [{ t: at - 2 * h, c: 101, l: 95 }, { t: at - h, c: 101 }, { t: at, c: 101 }];
     delete hl.pos.ABC;

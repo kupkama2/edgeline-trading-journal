@@ -1602,9 +1602,10 @@ async function pass(now: number): Promise<void> {
           // His post may be read long after it went up: his own time counts, not when it was seen here.
           const own = gotInAt(his, now);
           // One that has waited, for price to come back from near his stop, say: from then on, with the candle it was in.
-          // Not once he has got in anew since.
+          // Where he has got in anew since, from then. A time still to come is a mistake.
           const waited = doc.near?.[his.id] ?? Infinity;
-          const near = Date.parse(String(his.openedAt ?? "")) > waited ? Infinity : waited;
+          const anew = Date.parse(String(his.openedAt ?? ""));
+          const near = anew > waited && anew <= now ? anew : waited;
           const got = own ?? Math.max(gaveAt, Date.parse(String(his.openedAt ?? "")) || 0, doc.inAt?.[his.id] ?? 0);
           const since = Math.min(now, got, near);
           const [bars, plan] = [await barsSince(market.coin, since, now), pilotPlan(c)!];
