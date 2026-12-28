@@ -116,6 +116,7 @@ let made = 0;
 const OTHERS_WITHIN_MS = 4_000;
 /** The delayed futures move every few minutes: read once a minute, not at every look. */
 const SHEET_EVERY_MS = 60_000;
+const SHEET_KEPT_S = 6 * 60;
 const sheetSeen = new Map<string, number>();
 /** Binance's last prices as they came in: an answer too late for one look serves the next. */
 const PERP_FRESH_MS = 30_000;
@@ -137,7 +138,7 @@ async function readPerp(coin: string): Promise<void> {
 }
 const barsOf = (doc: CandleDoc | null) => (doc?.t ?? []).map((t, i) => ({ t: t * 1000, c: doc!.c[i], h: doc!.h?.[i] ?? doc!.c[i], l: doc!.l?.[i] ?? doc!.c[i] }));
 
-/** The last futures candle there is, read again now so none already on the chart is newer; the kept one when the source does not answer. */
+/** The last futures candle there is, read again now so none already on the chart is newer; the one just kept when the source does not answer. An older one would set the alert against a price long gone. */
 async function lastSheetBar(coin: string) {
   const within = async <T,>(run: Promise<T>): Promise<T | null> => {
     let timer: NodeJS.Timeout | undefined;
@@ -145,6 +146,7 @@ async function lastSheetBar(coin: string) {
     return Promise.race([run.catch(() => null), late]).finally(() => clearTimeout(timer));
   };
   const doc = (await within(refreshSymbol(coin, "5m")))?.doc ?? (await within(keptCandles(coin, "5m")))?.doc ?? null;
+  if (!doc || Date.now() / 1000 - (doc.fetchedAt ?? 0) > SHEET_KEPT_S) return null;
   return barsOf(doc).pop() ?? null;
 }
 type Waiting = typeof priceAlerts.$inferSelect;

@@ -11,6 +11,7 @@ const sent: string[] = [];
 let ownerId = -1;
 let perp = "95";
 let slow = 0;
+let yahooDown = false;
 let futures: { t: number; h: number; l: number; c: number }[] = [];
 
 vi.mock("undici", async (orig) => {
@@ -43,6 +44,7 @@ describe.skipIf(!DB)("price alerts", () => {
       const path = String(req.url);
       if (path.startsWith("/fapi/v1/ticker/price")) return void setTimeout(() => res.end(JSON.stringify({ symbol: new URL(path, "http://x").searchParams.get("symbol"), price: perp })), slow);
       if (path.startsWith("/v8/finance/chart/")) {
+        if (yahooDown) return void ((res.statusCode = 429), res.end("{}"));
         const t = futures.map((k) => Math.floor(k.t / 1000));
         const quote = [{ open: futures.map((k) => k.c), high: futures.map((k) => k.h), low: futures.map((k) => k.l), close: futures.map((k) => k.c) }];
         return void res.end(JSON.stringify({ chart: { result: [{ timestamp: t, indicators: { quote } }] } }));
@@ -149,6 +151,27 @@ describe.skipIf(!DB)("price alerts", () => {
     futures = [{ t, h: 30012, l: 29980, c: 29985 }, { t: t + bar, h: 29996, l: 29980, c: 29990 }];
     await tg.checkAlerts(now + 2 * bar);
     expect(await fired(next.body.id)).toBe(true);
+  });
+
+  it("keeps the forming candle's high when the last trade comes as a point of its own", async () => {
+    const now = Date.now();
+    const bar = 300_000;
+    const t = Math.floor(now / bar) * bar - 4 * bar;
+    futures = [{ t, h: 40002, l: 39980, c: 39990 }, { t: t + 127_000, h: 39990, l: 39990, c: 39990 }];
+    const a = await post({ coin: "ES", feed: "sheet", price: 40001, last: 39990, text: "" });
+    futures = [{ t, h: 40002, l: 39980, c: 39985 }, { t: t + bar, h: 39990, l: 39980, c: 39985 }];
+    await tg.checkAlerts(now + 60 * 60_000);
+    expect(await fired(a.body.id)).toBe(false);
+  });
+
+  it("does not save a futures alert against old candles when the source is down", async () => {
+    const { callSheetStore } = await import("../server/storage");
+    const doc = JSON.parse((await callSheetStore.get("candles", "ES@5m"))!.body);
+    await callSheetStore.set("candles", "ES@5m", JSON.stringify({ ...doc, fetchedAt: doc.fetchedAt - 86_400 }), new Date().toISOString());
+    yahooDown = true;
+    const res = await post({ coin: "ES", feed: "sheet", price: 6950, last: 7000, text: "" });
+    yahooDown = false;
+    expect(res.status).toBe(502);
   });
 
   it("uses a Binance answer that came too late for one look at the next, and holds nothing else up", async () => {
