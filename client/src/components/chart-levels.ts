@@ -61,6 +61,8 @@ export type Level = {
   hidden?: boolean;
   /** Dragged here and waiting for its confirm: always in view, however far from the candles. */
   changed?: boolean;
+  /** Of a trade shown beside this chart's own orders: see `guest` on ChartPosition. */
+  guest?: boolean;
 };
 
 /**
