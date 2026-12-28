@@ -27,7 +27,7 @@ import { setHlAgentKey, storageFor, type DatabaseStorage } from "./storage";
 import { open, seal } from "./secrets";
 import { oneAtATime } from "./venue-sync";
 import { trackUser } from "./tracker";
-import { fetchAllMidsNow as fetchAllMids, fetchClearinghouseState, fetchFrontendOpenOrders, fetchUserFills, fetchUserFillsSince } from "./hyperliquid";
+import { fetchAllMidsNow as fetchAllMids, fetchClearinghouseState, fetchFrontendOpenOrders, shownOpenOrders, fetchUserFills, fetchUserFillsSince } from "./hyperliquid";
 import { HlNoAnswerError, hlAgentApproved, hlExchange, hlMarket, type HlMarket } from "./hl-trade";
 import { hlAddressOf } from "./hl-sign";
 
@@ -833,7 +833,7 @@ export function registerTerminalHlRoutes(app: Express): void {
       if (!pos || pos.szi === 0) return res.json({ size: 0, master: null, partials: [] });
       const long = pos.szi > 0;
       const size = Math.abs(pos.szi);
-      const book = await openOrdersFor(acct.wallet, m.coin);
+      const book = await shownOpenOrders(acct.wallet, dex);
       const { master, partials } = splitTakeProfits(book, m.coin, long, size);
       const part = (o: HlOpenOrder) => ({ oid: o.oid, price: o.triggerPx, size: o.sz, pct: Math.round((o.sz / size) * 1000) / 10 });
       res.json({

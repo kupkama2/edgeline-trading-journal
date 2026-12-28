@@ -43,7 +43,7 @@ type Tf = (typeof TFS)[number];
  */
 function useSheetBars(sym: string, tf: Tf, binancePair = false) {
   const names = useHlSymbols(true);
-  const at = positionFeed(sym, binancePair, names.data, names.isLoading);
+  const at = positionFeed(sym, binancePair, names.data, !names.isFetched);
   const first: Feed = at?.feed ?? "binance";
   const asked = at?.symbol ?? null;
   const q1 = useTerminalCandles(asked, tf, first, 60_000, "market", 60_000);
