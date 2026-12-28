@@ -1,10 +1,11 @@
 /** The coaches' trades on their Hyperliquid sub-account, as Home and the Terminal list them. */
-import { hlView } from "@shared/accounts";
+import { feeOf, hlView } from "@shared/accounts";
 import { emptyHlCoach, type HlTrade } from "@shared/coach-hl";
 import type { HlOwn } from "@shared/hl-own";
 import { opener } from "@shared/opened-by";
 import { livePart, type LivePosition } from "@shared/propr-live";
 import type { Row } from "./home-trade";
+import { HL_FEE } from "./open-risk";
 
 export const COACHES_HL = "Hyperliquid Coaches";
 /** What /api/call-sheet/hl-coach says of it. `sub`: the wallet. */
@@ -31,7 +32,7 @@ export function coachRows(d: HlCoachLive, now = Date.now(), own = false): { open
     const qty = pos?.qty ?? null;
     const stopped = !view.cells[t.id]?.why;
     open.push({
-      ...its, key: `hl-${t.id}`, market: t.instrument, gap: t.gap, opened: t.filledAt, price: v.entry, entry: v.entry, size: qty, pnl: pos?.pnl, mark: pos?.mark,
+      ...its, key: `hl-${t.id}`, market: t.instrument, gap: t.gap, opened: t.filledAt, price: v.entry, entry: v.entry, size: qty, pnl: pos?.pnl, mark: pos?.mark, fee: coin.includes(":") ? feeOf(t.ticket) : HL_FEE,
       stop: stopped ? v.stop : null, r: pos && risk > 0 ? pos.pnl / risk : null, initialRisk: risk,
       liveRisk: stopped && qty != null && v.stop != null ? (side === "short" ? -1 : 1) * (v.entry - v.stop) * qty : null,
     });
@@ -44,8 +45,14 @@ export function coachRows(d: HlCoachLive, now = Date.now(), own = false): { open
     const risk = each > 0 ? each * t.whole : undefined;
     open.push({
       key: `hl-own-${t.coin}-${t.side}`, refs: [t.ref], by: [{ me: true }], href: "/calls/hyperliquid", market: t.coin, side: t.side, source: COACHES_HL, opened: t.before ? undefined : t.since,
-      price: t.entry, entry: t.entry, size: t.qty, pnl: p?.pnl, mark: p?.mark, stop: t.stop, target: t.target, initialRisk: risk, r: p && risk ? p.pnl / risk : null, guarded: t.part,
+      price: t.entry, entry: t.entry, size: t.qty, pnl: p?.pnl, mark: p?.mark, stop: t.stop, target: t.target, initialRisk: risk, r: p && risk ? p.pnl / risk : null, fee: HL_FEE, guarded: t.part,
     });
+  }
+  // One that is not known for his yet, as while an order of theirs waits on the same market: its stop is not known either.
+  for (const p of own ? d.positions : []) {
+    if (!p.qty || d.own?.some((t) => t.coin === p.coin && t.side === p.side) || d.trades.some((t) => t.state !== "done" && t.state !== "resting" && t.ticket.coin === p.coin && t.ticket.side === p.side)) continue;
+    const entry = p.mark - (p.pnl / p.qty) * (p.side === "short" ? -1 : 1);
+    open.push({ key: `hl-own-${p.coin}-${p.side}`, href: "/calls/hyperliquid", market: p.coin, side: p.side, source: COACHES_HL, price: entry, entry, size: p.qty, pnl: p.pnl, mark: p.mark, stop: null, target: null, r: null, fee: HL_FEE, guarded: true });
   }
   return { open, waiting };
 }
