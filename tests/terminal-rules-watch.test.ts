@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createServer, type Server } from "node:http";
 
 /**
@@ -40,6 +40,8 @@ const nextEntries: (null | (() => string))[] = [];
 let duringBars: (() => Promise<unknown>) | null = null;
 /** Minute → that bar's high and low; any other minute is flat at the mid. */
 const tape = new Map<number, { h: number; l: number }>();
+/** How often the venue was asked for bars. */
+let barReads = 0;
 const exchanged: any[] = [];
 /** The wallet's fills, as the venue keeps them: written by a test where an order filled. */
 const fills: any[] = [];
@@ -76,6 +78,7 @@ function startVenue(): Promise<string> {
         if (b.type === "frontendOpenOrders") return json(book);
         if (b.type === "userFills" || b.type === "userFillsByTime") return json(fills);
         if (b.type === "candleSnapshot") {
+          barReads++;
           const act = duringBars;
           duringBars = null;
           await act?.();
@@ -431,6 +434,90 @@ describe.skipIf(!DB)("terminal rules against a stub venue", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe("with the venue's stream", () => {
+    const T = start + 80 * M;
+    let ws: { readyState: number; emit: (ev: string, ...a: any[]) => void };
+    const frame = (t: number, h: number, l: number) => ws.emit("message", JSON.stringify({ channel: "candle", data: { t, T: t + M - 1, s: "BTC", i: "1m", o: `${l}`, c: `${l}`, h: `${h}`, l: `${l}`, v: "1", n: 1 } }));
+    const pass = async (at: number) => {
+      vi.setSystemTime(at);
+      barReads = 0;
+      await rules.checkRules();
+      return barReads;
+    };
+    /** A held Fib from 90,000 to 100,000 with an alert at 0.5 (95,000), read once since the stream began. */
+    const watched = async () => {
+      vi.useFakeTimers({ toFake: ["Date"], now: T });
+      tape.clear();
+      mid = 99_000;
+      const { startHlSocket } = await import("../server/hl-socket");
+      (await import("../server/bar-store")).forgetBars();
+      startHlSocket(() => {
+        const on: Record<string, ((...a: any[]) => void)[]> = {};
+        const s = { readyState: 0, on: (ev: string, fn: any) => void (on[ev] ??= []).push(fn), send() {}, close() {}, emit: (ev: string, ...a: any[]) => on[ev]?.forEach((f) => f(...a)) };
+        return (ws = s);
+      });
+      const fib = await rules.createRule(userId, { kind: "fib", coin: "BTC", a: { t: T - 60 * M, p: 90_000 }, b: { t: T - M, p: 100_000 }, follow: false, until: 0.786, alerts: [{ from: 0.5, to: 0.5 }], confirm: true });
+      await pass(T + M + 1_000);
+      vi.setSystemTime(T + M + 2_000);
+      ws.readyState = 1;
+      ws.emit("open");
+      frame(T + M, 99_000, 99_000);
+      expect(await pass(T + M + 20_000)).toBe(1);
+      const alert = async () => (await rules.listRules(userId)).filter((x) => x.kind === "fib_alert" && (x.params as any).fibId === fib.id)[0];
+      return { fib, alert };
+    };
+    afterEach(async () => {
+      for (const x of await rules.listRules(userId)) if (x.kind === "fib" && x.status === "live") await rules.stopRule(userId, x.id);
+      (await import("../server/hl-socket")).stopHlSocket();
+      (await import("../server/bar-store")).forgetBars();
+      mid = 100_000;
+      vi.useRealTimers();
+    });
+
+    it("asks the venue nothing for an alert while the stream runs, and tells of a wick between two passes", async () => {
+      const { alert } = await watched();
+      frame(T + 2 * M, 99_000, 99_000);
+      expect(await pass(T + 2 * M + 5_000)).toBe(0);
+      expect(await pass(T + 2 * M + 20_000)).toBe(0);
+      expect((await alert()).status).toBe("live");
+      frame(T + 2 * M, 99_000, 94_900);
+      expect(await pass(T + 2 * M + 35_000)).toBe(0);
+      expect(await alert()).toMatchObject({ status: "done", note: "at 95000" });
+    });
+
+    it("counts the last trades of a minute that reach the server after a pass has seen the minute end", async () => {
+      const { alert } = await watched();
+      frame(T + 2 * M, 99_000, 99_000);
+      await pass(T + 2 * M + 45_000);
+      await pass(T + 3 * M + 50);
+      expect((await alert()).status).toBe("live");
+      frame(T + 2 * M, 99_000, 94_900);
+      frame(T + 3 * M, 99_000, 99_000);
+      await pass(T + 3 * M + 15_050);
+      expect((await alert()).status).toBe("done");
+    });
+
+    it("asks again as soon as the stream breaks, and hears of what happened meanwhile", async () => {
+      const { alert } = await watched();
+      frame(T + 2 * M, 99_000, 99_000);
+      expect(await pass(T + 2 * M + 5_000)).toBe(0);
+      ws.readyState = 3;
+      ws.emit("close");
+      tape.set(T + 2 * M, { h: 99_000, l: 94_900 });
+      expect(await pass(T + 2 * M + 20_000)).toBe(1);
+      expect((await alert()).status).toBe("done");
+    });
+
+    it("still asks the venue itself, every pass, for a Fib an order hangs on", async () => {
+      const { fib } = await watched();
+      const peg = await rules.createRule(userId, { kind: "pegged_order", account: ACCOUNT, coin: "BTC", long: true, risk: 100, source: { fib: { fibId: fib.id, coeff: 0.618 } }, stopOff: 1000, confirm: true });
+      frame(T + 2 * M, 99_000, 99_000);
+      expect(await pass(T + 2 * M + 5_000)).toBe(1);
+      expect(await pass(T + 2 * M + 20_000)).toBe(1);
+      await rules.stopRule(userId, peg.id);
+    });
   });
 
   afterAll(async () => {

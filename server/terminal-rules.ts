@@ -56,6 +56,9 @@ import { alertSide } from "@shared/telegram-text";
 import { hlPendingKey, splitHlAsset } from "@shared/hyperliquid";
 import { db, storageFor } from "./storage";
 import { fetchAllMids, readHlCandles } from "./hyperliquid";
+import { liveBars } from "./bar-store";
+import { seriesKey, streamOf } from "./candles";
+import { hlSocket } from "./hl-socket";
 import { tellOwner, telegramOn } from "./telegram";
 import { hlMarket } from "./hl-trade";
 import { cancelForRule, cancelOidFor, orderStateFor, repriceForRule, sendPlanFor } from "./terminal-hl";
@@ -138,6 +141,20 @@ async function barsAfter(coin: string, after: number, now: number) {
   const read = await readHlCandles(coin, "1m" as any, from, now, 1500);
   return read.candles.map((k) => ({ t: k.t, h: k.h, l: k.l }));
 }
+
+/**
+ * The same from the venue's stream, for a Fib no order hangs on: while the stream is unbroken nothing is asked, and
+ * otherwise it is read as above. Asked every 15 seconds, one alert alone took a thirteenth of the venue's minute, which
+ * the charts wait for.
+ */
+async function streamedAfter(coin: string, after: number, now: number) {
+  if (!hlSocket()) return barsAfter(coin, after, now);
+  const pair = { symbol: coin, market: "futures" as const, venue: "hyperliquid" as const };
+  const read = await liveBars(seriesKey(pair, "1m"), "1m", Math.max(after + 1, now - DAY), now, 1500, (from, to, _late, max, turn) => readHlCandles(coin, "1m", from, to, max, turn), { now, stream: streamOf(pair, "1m") });
+  return read ? read.candles.map((k) => ({ t: k.t, h: k.h, l: k.l })) : barsAfter(coin, after, now);
+}
+/** A streamed bar is taken for final this long after it ended: its last trades may still be on their way, and bars a chart read are used again for 15 seconds. */
+const SETTLES_MS = 20_000;
 
 /** Bar sizes by how far back they have to reach, so a long leg is still read in one go (at most 1500 bars). */
 const SPAN_BARS: [number, string][] = [
@@ -246,13 +263,15 @@ async function stepOneFib(f: Rule, rules: Rule[], mid: number | null, now: numbe
   // Neither following nor watched: nothing to read.
   if (!(s.following && p.follow) && !alerts.length && !pegged) return s;
   let bars: { t: number; h: number; l: number }[] = [];
-  if (alerts.length || pegged) bars = await barsAfter(f.coin, s.through, now).catch(() => []);
+  // What an order is priced from is asked of the venue itself.
+  if (pegged) bars = await barsAfter(f.coin, s.through, now).catch(() => []);
+  else if (alerts.length) bars = await streamedAfter(f.coin, s.through, now).catch(() => []);
   else if (mid == null || fibRead.get(f.id) !== Math.floor(now / 60_000)) {
     // Only its line on the chart moves: the price now moves it on every pass, and the bars, for a wick between two
     // passes, are read once a minute, when one has closed. Each read is a fiftieth of the venue's minute, which the
     // charts wait for.
     const key = `${f.coin} ${Math.max(s.through, now - DAY)}`;
-    if (!shared.has(key)) shared.set(key, barsAfter(f.coin, s.through, now));
+    if (!shared.has(key)) shared.set(key, streamedAfter(f.coin, s.through, now));
     bars = [...(await shared.get(key)!.catch(() => []))];
     // Done for this minute once the bar that closed with the last one is among them.
     const minute = Math.floor(now / 60_000);
@@ -264,7 +283,7 @@ async function stepOneFib(f: Rule, rules: Rule[], mid: number | null, now: numbe
     p,
     alerts.map((a) => ({ id: a.id, from: (a.params as FibAlertParams).from, to: (a.params as FibAlertParams).to, armedAt: Date.parse(a.armedAt) })),
     bars,
-    now,
+    pegged || !hlSocket() ? now : now - SETTLES_MS,
   );
   if (JSON.stringify(out.state) !== JSON.stringify(s) && !(await keepFibStep(f.id, s, out.state))) {
     // Nothing of this step counts: what is pegged to it follows the ends he set.

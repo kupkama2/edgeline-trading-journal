@@ -7,7 +7,7 @@
 export type Lane = "now" | "chart" | "late" | "beside" | "ahead" | "background";
 /** The least urgent first. */
 const ORDER: Lane[] = ["background", "ahead", "beside", "late", "chart", "now"];
-/** How long a read waits in a lane before it may use the next one's share. Somebody looks at what is read beside a chart; nobody does at the rest. */
+/** How long a read waits in a lane before it may use the next one's share. Somebody looks at what is read beside a chart. */
 const STEP_MS: Partial<Record<Lane, number>> = { beside: 30_000, ahead: 60_000 };
 
 /** Everyone who asked for the read has gone. A status of its own, so it is not logged as the venue failing. */
@@ -19,14 +19,10 @@ export class Turn {
   private askers: ((() => boolean) | undefined)[];
   private wake = () => {};
 
-  /**
-   * `gone`: whether whoever asked has left. A caller that says nothing is always waited for.
-   * `yields`: nobody looks at the answer, so whatever its lane it lets a read somebody waits for go first.
-   */
+  /** `gone`: whether whoever asked has left. A caller that says nothing is always waited for. */
   constructor(
     public lane: Lane = "now",
     gone?: () => boolean,
-    public yields = false,
   ) {
     this.askers = [gone];
   }
@@ -55,7 +51,6 @@ export class Turn {
   /** Someone else wants the same read: moved up at once if they are more urgent. */
   join(other: Turn): void {
     this.askers.push(...other.askers);
-    this.yields &&= other.yields;
     if (ORDER.indexOf(other.lane) <= ORDER.indexOf(this.lane)) return;
     this.lane = other.lane;
     this.wake();

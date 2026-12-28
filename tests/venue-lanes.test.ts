@@ -232,13 +232,10 @@ describe.skipIf(!process.env.DATABASE_URL)("whose place each read takes in the v
         expect(lanes()).toEqual(["ahead"]);
         vi.advanceTimersByTime(0.2 * 60_000);
         expect(lanes()).toEqual(["beside"]);
-        // What somebody waits for goes before it, until it is short of time.
-        expect(reads[0].turn!.yields).toBe(true);
         vi.advanceTimersByTime(3.8 * 60_000);
         expect(lanes()).toEqual(["beside"]);
         vi.advanceTimersByTime(0.2 * 60_000);
         expect(lanes()).toEqual(["late"]);
-        expect(reads[0].turn!.yields).toBe(false);
         go();
         await refreshCallSheetPrices();
       } finally {

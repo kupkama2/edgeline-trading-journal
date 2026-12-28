@@ -188,9 +188,8 @@ export function refreshCallSheetPrices(now = Date.now(), turn = new Turn()): Pro
     return running.run;
   }
   // However busy the charts are, a run is over before the next is due: what is left after a while waits with what is
-  // read beside the chart on screen, letting that go first (`yields`), and late in its time it takes its turn like
-  // the rest, never ahead of the chart itself.
-  const hurry = ([[0.3, "beside"], [0.7, "late"]] as const).map(([part, lane]) => setTimeout(() => turn.join(new Turn(lane, undefined, lane !== "late")), EVERY_MS() * part));
+  // read beside the chart on screen, and late in its time ahead of that, never of the chart itself.
+  const hurry = ([[0.3, "beside"], [0.7, "late"]] as const).map(([part, lane]) => setTimeout(() => turn.join(new Turn(lane)), EVERY_MS() * part));
   const run = (async () => {
     const kept = (await callSheetStore.ids("candles")).map((d) => d.id);
     const today = new Date(now).toISOString().slice(0, 10);
@@ -227,7 +226,7 @@ export async function callSheetPricesTick(now = Date.now()): Promise<boolean> {
   const counts = await callSheetStore.count();
   if (!counts.calls && !counts.trades) return void (lastRun = now), false;
   // Nobody is waiting for it: a chart just opened goes first, and so do the timeframes read beside it.
-  void refreshCallSheetPrices(now, new Turn("ahead", undefined, true)).catch((err) => console.error(`[call-sheet] ${String(err?.message ?? err)}`));
+  void refreshCallSheetPrices(now, new Turn("ahead")).catch((err) => console.error(`[call-sheet] ${String(err?.message ?? err)}`));
   return true;
 }
 
