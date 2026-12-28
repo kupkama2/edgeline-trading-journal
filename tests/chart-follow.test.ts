@@ -113,9 +113,22 @@ describe.skipIf(!process.env.DATABASE_URL)("the markets with a trade on", () => 
     vi.setSystemTime(Date.now() + 11 * 60_000);
     reads.length = 0;
     for (let i = 0; i < 6; i++) await tick();
-    slow = () => {};
     // Twice in six minutes, not six times.
     expect(reads.filter((r) => r === "SOL 1m")).toHaveLength(2);
+    // The same for one held from before, its stream back while the reads are refused.
+    slow = () => {};
+    vi.setSystemTime(Date.now() + 11 * 60_000);
+    await followTraded();
+    slow = () => {
+      throw new Error("refused");
+    };
+    vi.setSystemTime(Date.now() + 11 * 60_000);
+    const back = vi.spyOn(store, "readBeforeStream").mockReturnValue(true);
+    reads.length = 0;
+    for (let i = 0; i < 6; i++) await tick();
+    expect(reads.filter((r) => r === "SOL 1m")).toHaveLength(2);
+    back.mockRestore();
+    slow = () => {};
   });
 
   it("are followed from the clock that warms the charts", async () => {
