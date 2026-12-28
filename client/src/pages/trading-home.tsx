@@ -28,7 +28,7 @@ import { parseTerminalRef, rAt } from "@shared/terminal";
 import { isReviewed } from "@shared/review";
 import { isHand, type Desk } from "@shared/propr-desk";
 import { COACHES_HL, coachRows, coachTrade, coachesStale, type HlCoachLive } from "@/lib/coach-rows";
-import { OWNIT, ownitRead, ownitRows, ownitStale } from "@/lib/ownit-rows";
+import { OWNIT, ownitListed, ownitMarked, ownitRows, ownitStale } from "@/lib/ownit-rows";
 import { useFollow } from "@/components/ownit-runner";
 import { HL_COACH, PROPR_DESK, PROPR_LIVE } from "@/components/propr-act";
 import { livePart } from "@shared/propr-live";
@@ -174,10 +174,10 @@ export function useHomeRows(terminal: boolean) {
   const hl = useQuery<HlCoachLive>({ queryKey: HL_COACH, enabled: !isPublic, refetchInterval: 15000 });
   const coaches = hl.data?.enabled ? hl.data : null;
   const follow = useFollow(!isPublic);
-  const ownit = follow.data && ownitRead(follow.data) ? follow.data : null;
+  const ownit = follow.data && ownitListed(follow.data) ? follow.data : null;
   const settings = useAccountSettings().data;
   // Which positions are one trade on several accounts.
-  const board = useQuery<Board>({ queryKey: ["/api/call-sheet/accounts"], enabled: (!!live || !!coaches) && !isPublic, refetchInterval: 15000 });
+  const board = useQuery<Board>({ queryKey: ["/api/call-sheet/accounts"], enabled: (!!live || !!coaches || !!ownit) && !isPublic, refetchInterval: 15000 });
   const journal = useTrades();
   const all = useAllTrades();
   const marks = useMarks(!isPublic && !!all.data?.some((t) => (t.status === "open" || t.status === "pending") && !t.contract?.trim()));
@@ -304,12 +304,13 @@ export function useHomeRows(terminal: boolean) {
     positions.push(...its.open);
     orders.push(...its.waiting);
   }
-  const mids = useOrderMids(isPublic ? [] : orders.flatMap(r => r.coin ? [r.coin] : []));
+  const mids = useOrderMids(isPublic ? [] : [...orders, ...positions].flatMap(r => r.coin ? [r.coin] : []));
   const tickers = isPublic ? [] : [...new Set(orders.flatMap(r => r.ticker ? [r.ticker] : []))];
   const quotes = useQueries({ queries: tickers.map(url => ({
     queryKey: [url], refetchInterval: 15_000, retry: false,
     select: (data: Ticker) => data.mark ?? data.last,
   })) });
+  if (ownit) for (const [i, row] of positions.entries()) if (row.source === OWNIT) positions[i] = ownitMarked(row, row.coin ? mids[row.coin] : undefined);
   for (const row of orders) {
     if (row.coin) row.mark = mids[row.coin];
     if (row.ticker) {
@@ -343,19 +344,24 @@ export function HomeTradeFeed({ trade, onView }: { trade: Pick<TradeView, "key" 
 
 export default function TradingHome({ terminal }: { terminal: boolean }) {
   const { board, isPublic, accounts, journal, live, coaches, ownit, positions, orders, personalOpen, personalOrders, issues, loading } = useHomeRows(terminal);
-  const [filter, setFilter] = useState<"All" | "Personal" | "Propr" | "Hyperliquid" | "Ownit">("All");
+  const filters = ["All", "Personal", "Propr", ...(coaches ? ["Hyperliquid"] : []), ...(ownit ? [OWNIT] : [])];
+  const [chosen, setFilter] = useState("All");
+  // An account that is not listed any more is not left chosen.
+  const filter = filters.includes(chosen) ? chosen : "All";
   const personal = (journal.data ?? []).filter((t) => !t.paper && t.status === "closed");
   const { data: settings = [] } = useAccountSettings();
   const fees = new Set(settings.filter((a) => a.makerFee > 0 || a.takerFee > 0).map((a) => a.name.trim().toLowerCase()));
   const gaps = journalHealth(personal, Date.now(), fees);
   const stats = aggregate(statTrades(personal));
   const missing = personal.filter((t) => !isReviewed(t));
-  const visible = (rows: Row[], n: number) => filter === "Personal" ? rows.slice(0,n) : filter === "All" ? rows : rows.slice(n).filter((r) => (r.source === COACHES_HL ? "Hyperliquid" : r.source === OWNIT ? "Ownit" : "Propr") === filter);
+  const visible = (rows: Row[], n: number) => filter === "Personal" ? rows.slice(0,n) : filter === "All" ? rows : rows.slice(n).filter((r) => (r.source === COACHES_HL ? "Hyperliquid" : r.source === OWNIT ? OWNIT : "Propr") === filter);
   const shown = visible(positions, personalOpen);
   const pendingOrders = visible(orders, personalOrders);
   const { open, plans, waiting, unmatched } = bookOf(shown, pendingOrders, board);
   usePositionBars(terminal && !isPublic, shown.map(onChart), plans.map(onChart));
-  const props = { loading, partial: !!issues.length, open: terminal ? { account: accounts[0]?.name } : undefined };
+  // An Ownit page read a while ago, as it is away from his computer, says nothing against the other accounts.
+  const partial = issues.some((x) => x !== OWNIT || !ownit);
+  const props = { loading, partial, open: terminal ? { account: accounts[0]?.name } : undefined };
   if (isPublic) return <div className="space-y-4"><h1>Home</h1><p>Account details are hidden in public mode.</p><Link className={link} href="/journal">Journal</Link></div>;
   return (
     <div className="space-y-4" data-testid="trading-home">
@@ -367,7 +373,7 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
         </div>
       </div>
       <div role="group" aria-label="Filter positions and orders" className="flex gap-1">
-        {(["All","Personal","Propr",...(coaches ? ["Hyperliquid" as const] : []), ...(ownit ? ["Ownit" as const] : [])] as const).map((f) => <button key={f} type="button" aria-pressed={f === filter} onClick={() => setFilter(f)} className={`rounded-md px-3 py-1.5 text-xs font-medium ${f === filter ? "bg-secondary" : "text-muted-foreground hover:text-foreground"}`}>{f}</button>)}
+        {filters.map((f) => <button key={f} type="button" aria-pressed={f === filter} onClick={() => setFilter(f)} className={`rounded-md px-3 py-1.5 text-xs font-medium ${f === filter ? "bg-secondary" : "text-muted-foreground hover:text-foreground"}`}>{f}</button>)}
       </div>
       {issues.length > 0 && <p role="status" className="text-xs text-amber-500">Data may be incomplete or out of date for {issues.join(", ")}.</p>}
       <BookRows rows={open} {...props}/>

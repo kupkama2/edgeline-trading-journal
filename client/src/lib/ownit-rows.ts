@@ -1,65 +1,87 @@
 /** Everything on Ownit's page as the add-on last read it, as Home and the Terminal list it: the coaches' and the owner's own. */
-import { running, type FollowTrade, type OwnitOrder, type OwnitPosition } from "@shared/ownit-follow";
+import { mineOf, running, sameCoin, sameName, type FollowTrade, type OwnitOrder, type OwnitPage, type OwnitPosition } from "@shared/ownit-follow";
+import type { OwnTrades } from "@shared/ownit-own";
 import type { LiveTrade } from "@shared/propr-live";
 import type { Row } from "./home-trade";
 
 export const OWNIT = "Ownit";
 /** What /api/call-sheet/ownit/live says that a list needs. */
-export type OwnitPage = { on: boolean; readAt: number | null; trades: FollowTrade[]; page: { positions: OwnitPosition[]; orders: OwnitOrder[] } | null };
+export type OwnitShown = { on: boolean; readAt: number | null; trades: FollowTrade[]; page: OwnitPage | null; own?: OwnTrades | null };
 
-/** The page is read only while the coaches are followed, or a trade of theirs still runs: what it said before that is not claimed. */
-export const ownitRead = (d: OwnitPage): boolean => d.on || running(d).length > 0;
-/** The browser that reads it is closed, or cannot. */
-export const ownitStale = (d: OwnitPage, now = Date.now()): boolean => ownitRead(d) && now - (d.readAt ?? 0) > 5 * 60_000;
+/** There is something to list, or to wait for. A page not read for days is of a browser no longer used for it. */
+export const ownitListed = (d: OwnitShown, now = Date.now()): boolean => d.on || running(d).length > 0 || (!!d.page && now - d.page.at < 3 * 86_400_000 && d.page.positions.length + d.page.orders.length > 0);
+/** No browser reads it now, or it cannot be read: what is listed may have changed since. */
+export const ownitStale = (d: OwnitShown, now = Date.now()): boolean => ownitListed(d, now) && now - (d.page?.at ?? 0) > (d.on || running(d).length ? 5 : 10) * 60_000;
 
-const short = (coin: string) => coin.replace(/^.*:/, "").toUpperCase();
 const px = (v: string | null | undefined) => (v == null ? null : Number(v));
-const same = (a: number, b: number) => Math.abs(a - b) <= Math.abs(b) * 1e-3;
+const nameOf = (at: { coin: string; long: boolean }) => `ownit:${at.coin}:${at.long ? "long" : "short"}`;
+type OpenRow = Row & { opened?: number };
+
+/** A position at the price of its market now; without one, at the page's own. */
+export function ownitMarked(r: OpenRow, mark = r.mark): OpenRow {
+  if (mark == null || r.price == null || r.size == null) return r;
+  const pnl = (mark - r.price) * r.size * (r.side === "short" ? -1 : 1);
+  return { ...r, mark, pnl, r: r.initialRisk ? pnl / r.initialRisk : null };
+}
 
 /** `propr`: its trades by the same id, for the name the coach gave the market. */
-export function ownitRows(d: OwnitPage, propr: Pick<LiveTrade, "id" | "instrument" | "gap">[] = [], now = Date.now()): { open: (Row & { opened?: number })[]; waiting: Row[] } {
-  const open: (Row & { opened?: number })[] = [];
+export function ownitRows(d: OwnitShown, propr: Pick<LiveTrade, "id" | "instrument" | "gap">[] = []): { open: OpenRow[]; waiting: Row[] } {
+  const open: OpenRow[] = [];
   const waiting: Row[] = [];
-  if (!d.page || !ownitRead(d)) return { open, waiting };
+  if (!d.page) return { open, waiting };
   const { positions, orders } = d.page;
-  const old = ownitStale(d, now);
-  const theirs = (at: { coin: string; long: boolean }, is: (t: FollowTrade) => boolean) => running(d).find((t) => t.state !== "new" && t.long === at.long && short(t.coin) === short(at.coin) && is(t));
-  const its = (at: { coin: string; long: boolean }) => ({ source: OWNIT, href: "/calls/propr", side: at.long ? "long" : "short" });
+  // Whose is whose is told as the follower tells it.
+  const theirs = new Map<OwnitPosition | OwnitOrder, FollowTrade>();
+  for (const t of running(d)) {
+    const { pos, order } = mineOf(t, d.page);
+    if (pos) theirs.set(pos, t);
+    if (order) theirs.set(order, t);
+  }
+  // The owner's own by the name the Accounts board has for it: there the same trade elsewhere is found.
+  const own = (at: { coin: string; long: boolean }, open: boolean, entry: number | null) => (d.own?.list ?? []).find((t) => t.open === open && t.coin === at.coin && t.long === at.long && t.entry === entry)?.ref;
+  const its = (at: { long: boolean }) => ({ source: OWNIT, href: "/calls/propr", side: at.long ? "long" : "short" });
   const used = new Map<string, number>();
   /** The same name in every reading; a second one just like it is counted. */
-  const named = (...what: (string | boolean)[]) => {
-    const k = ["ownit", ...what].join("-");
+  const named = (o: OwnitOrder) => {
+    const k = [nameOf(o), o.kind, o.price, o.size].join(":");
     const n = (used.get(k) ?? 0) + 1;
     used.set(k, n);
-    return n > 1 ? `${k}-${n}` : k;
+    return n > 1 ? `${k}:${n}` : k;
   };
-  const sideOf = (at: { long: boolean }) => (at.long ? "long" : "short");
+  const leaves = (o: OwnitOrder) => o.kind === "stop" || o.kind === "target" || o.kind === "close";
 
   for (const p of positions) {
-    const t = theirs(p, (x) => x.last?.entry === p.entry && same(p.size, x.last.size));
+    const t = theirs.get(p);
     const call = t && propr.find((x) => x.id === t.id);
-    const key = named(p.coin, sideOf(p));
-    const exits = orders.filter((o) => o.long === p.long && short(o.coin) === short(p.coin) && (o.kind === "stop" || o.kind === "target" || o.kind === "close"));
+    const key = nameOf(p);
+    const beside = orders.filter((o) => sameCoin(o.coin, p.coin) && sameName(o.coin, p.coin));
+    const exits = beside.filter((o) => leaves(o) && o.long === p.long);
     const nearest = (kind: "stop" | "target") => {
       const at = exits.filter((o) => o.kind === kind && Number(o.price) > 0).map((o) => Number(o.price));
       return at.length ? (p.long === (kind === "stop") ? Math.max(...at) : Math.min(...at)) : null;
     };
     const entry = Number(p.entry);
-    const mark = Number(p.mark);
-    const pnl = old ? undefined : (mark - entry) * p.size * (p.long ? 1 : -1);
-    open.push({
-      ...its(p), key, refs: [t?.id ?? key], market: call?.instrument ?? p.coin, gap: call?.gap, opened: t?.openedAt, price: entry, entry, size: p.size,
-      stop: px(p.stop) ?? nearest("stop"), target: px(p.target) ?? nearest("target"), mark: old ? undefined : mark, pnl, r: t && t.risk > 0 && pnl != null ? pnl / t.risk : null, initialRisk: t?.risk,
-    });
-    for (const o of exits) waiting.push({ ...its(p), key: named(o.coin, sideOf(o), o.kind, o.price ?? "", String(o.size)), parent: key, market: o.coin, kind: o.kind === "close" ? "limit" : o.kind, price: px(o.price), size: o.size });
+    const stop = px(p.stop) ?? nearest("stop");
+    // Stops for more than is on: one is of an order still waiting, and the position's own is the one the page gives it.
+    const more = p.stop != null && exits.filter((o) => o.kind === "stop").reduce((n, o) => n + o.size, 0) > p.size * 1.001;
+    open.push(ownitMarked({
+      ...its(p), key, refs: [t?.id ?? own(p, true, Number(p.entry)) ?? key], market: call?.instrument ?? p.coin, coin: p.coin, gap: call?.gap, opened: t?.openedAt, price: entry, entry, size: p.size,
+      stop, target: px(p.target) ?? nearest("target"), mark: Number(p.mark), initialRisk: t?.risk,
+      ...(more ? { liveRisk: (entry - stop!) * p.size * (p.long ? 1 : -1) } : {}),
+      // Of a kind the page does not name: it may be a stop.
+      guarded: beside.some((o) => o.kind === "other"),
+    }));
+    for (const o of exits) waiting.push({ ...its(p), key: named(o), parent: key, market: o.coin, kind: o.kind === "close" ? "limit" : o.kind, price: px(o.price), size: o.size || null });
   }
   for (const o of orders) {
-    if (o.kind !== "limit") continue;
-    const t = theirs(o, (x) => px(o.price) != null && same(Number(o.price), x.entry) && o.size <= x.size * 1.001);
-    const key = named(o.coin, sideOf(o), "limit", o.price ?? "", String(o.size));
     const price = px(o.price);
-    // The page does not say whether a part filled is still in its size.
-    waiting.push({ ...its(o), key, refs: [t?.id ?? key], pending: true, kind: "entry", market: o.coin, coin: t?.coin ?? o.coin, price, entry: price, size: o.filled > 0 ? null : o.size, stop: px(o.stop), target: px(o.target) });
+    if (o.kind === "limit") {
+      const t = theirs.get(o);
+      const key = named(o);
+      // The page does not say whether a part filled is still in its size.
+      waiting.push({ ...its(o), key, refs: [t?.id ?? own(o, false, price) ?? key], pending: true, kind: "entry", market: o.coin, coin: t?.coin ?? o.coin, price, entry: price, size: o.filled > 0 ? null : o.size, stop: px(o.stop), target: px(o.target) });
+    } else if (o.kind === "other" || !positions.some((p) => p.long === o.long && sameCoin(o.coin, p.coin) && sameName(o.coin, p.coin)))
+      waiting.push({ ...its(o), key: named(o), market: o.coin, kind: o.kind === "close" ? "limit" : o.kind === "other" ? "order" : o.kind, price, size: o.size || null });
   }
   return { open, waiting };
 }

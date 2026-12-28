@@ -37,6 +37,20 @@ describe.skipIf(!process.env.DATABASE_URL)("the record of Propr's trades on Owni
     expect((await post({ do: "next", runner: "browser-2", snap })).status).toBe(409);
     expect((await post({ do: "next", runner: "browser-1", snap })).body).toEqual({ step: null });
   });
+  it("keeps a reading to be shown while nothing is followed, of one account, and changes nothing else", async () => {
+    const at = async () => (await fetch(url)).json();
+    const on = { ...snap, positions: [{ coin: "ABC", long: true, size: 1, entry: "10", mark: "11", stop: null, target: null }] };
+    expect((await post({ do: "seen", snap: on })).status).toBe(200);
+    expect(await at()).toMatchObject({ on: false, runner: null, readAt: null, trades: [], page: { account: snap.account, positions: on.positions, orders: [] }, own: { list: [{ coin: "ABC", open: true, entry: 10 }] } });
+    expect((await post({ do: "seen", snap: { ...snap, account: "other 100000" } })).status).toBe(409);
+    expect((await at()).page.positions).toHaveLength(1);
+    // Started: the browser it was started in reads it, and no other.
+    await post({ do: "start", runner: "browser-1", snap });
+    expect((await at()).page.positions).toEqual([]);
+    expect((await post({ do: "seen", snap: on })).status).toBe(409);
+    await post({ do: "next", runner: "browser-1", snap: on });
+    expect((await at()).page.positions).toHaveLength(1);
+  });
   it("saves a step as handed out before it gives it, and Propr's record stays as it was", async () => {
     const { callSheetStore } = await import("../server/storage");
     const before = await callSheetStore.get("meta", "proprLive", true);
