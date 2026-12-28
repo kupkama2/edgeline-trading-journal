@@ -1,6 +1,6 @@
 import { waitingPlans, waitingSetId } from "@/lib/waiting-plans";
 import { oneTrade, placeName, riskOf, unguarded } from "@/lib/one-trade";
-import { HOME_FILTERS, accountOf, listed, closedNow, openPnl, openRisk, stillOn, type HomeFilter, type Venue } from "@/lib/open-risk";
+import { HOME_FILTERS, accountOf, listed, closedNow, openPnl, openRisk, stillOn, type HomeFilter, type Money, type Venue } from "@/lib/open-risk";
 import { OpenSums } from "@/components/open-sums";
 import { feeOf, type Board } from "@shared/accounts";
 import { PROPR_FEE } from "@shared/propr";
@@ -333,7 +333,8 @@ export function useHomeRows(terminal: boolean) {
   if (ownit) for (const [i, row] of positions.entries()) if (row.source === OWNIT) {
     const mid = row.coin ? mids[row.coin] : undefined;
     // Its page may have been read hours ago: a price of now is from elsewhere.
-    positions[i] = { ...ownitMarked(row, mid), old: mid == null && ownitStale(ownit) };
+    const at = ownitMarked(row, mid);
+    positions[i] = { ...at, old: at.mark !== mid && ownitStale(ownit) };
   }
   // What each would leave if it was closed now.
   for (const [i, row] of positions.entries()) positions[i] = closedNow(row);
@@ -345,7 +346,12 @@ export function useHomeRows(terminal: boolean) {
     }
   }
   const loading = all.isLoading || own.isLoading || (terminal && status.isLoading) || books.some((b) => b.isLoading) || propr.isLoading || hl.isLoading || follow.isLoading || (!!live && desk.isLoading);
-  return { board: board.data, isPublic, accounts, journal, live, coaches, ownit, positions, orders, issues, loading, /** Nothing to add up yet: no prices, or not told whose money each account is. */ unsummed: marks.isLoading || !settings };
+  // Accounts that never answered: what is on them is not known, not even which markets.
+  const silent: Record<Money, string[]> = {
+    real: [...(all.isError && !all.data ? ["Journal"] : []), ...(terminal && status.isError && !status.data ? ["Terminal"] : []), ...books.flatMap((q, i) => (q.data || !(q.isError || accounts[i].error) || accounts[i].env === "testnet" ? [] : [accounts[i].name])), ...(hl.isError && !hl.data ? [COACHES_HL] : [])],
+    prop: [...(propr.isError && !propr.data ? ["Propr"] : []), ...(follow.isError && !follow.data ? [OWNIT] : [])],
+  };
+  return { silent, board: board.data, isPublic, accounts, journal, live, coaches, ownit, positions, orders, issues, loading, /** Nothing to add up yet: no prices, or not told whose money each account is. */ unsummed: marks.isLoading || !settings };
 }
 
 /** The rows with their exits, the waiting ones as the trades they belong to, and a trade on several accounts as one. */
@@ -369,9 +375,9 @@ export function HomeTradeFeed({ trade, onView }: { trade: Pick<TradeView, "key" 
 }
 
 export default function TradingHome({ terminal }: { terminal: boolean }) {
-  const { board, isPublic, accounts, journal, live, coaches, ownit, positions, orders, issues, loading, unsummed } = useHomeRows(terminal);
+  const { silent, board, isPublic, accounts, journal, live, coaches, ownit, positions, orders, issues, loading, unsummed } = useHomeRows(terminal);
   const all = [...positions, ...orders];
-  const hasProp = !!live || !!ownit || all.some((r) => listed("Prop", r.venue));
+  const hasProp = !!live || !!ownit || silent.prop.length > 0 || all.some((r) => listed("Prop", r.venue));
   const filters = HOME_FILTERS.filter((f) => f === "Hyperliquid" ? coaches || all.some((r) => r.venue === "hl") : f === "Ownit" ? ownit : f === "Prop" ? hasProp : true);
   const [chosen, setFilter] = useState<HomeFilter>("All");
   const [openPicked, setOpenPicked] = useState<string>();
@@ -389,7 +395,7 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
   const shown = positions.filter((r) => listed(filter, r.venue));
   const pendingOrders = orders.filter((r) => listed(filter, r.venue));
   const { open, plans, waiting, unmatched } = bookOf(shown, pendingOrders, board);
-  const sums = (["real", "prop"] as const).filter((m) => (m === "prop" ? hasProp && ["All", "Prop", OWNIT].includes(filter) : !["Prop", OWNIT].includes(filter))).map((money) => ({ money, risk: openRisk(open, money), pnl: openPnl(open, money) }));
+  const sums = (["real", "prop"] as const).filter((m) => (m === "prop" ? hasProp && ["All", "Prop", OWNIT].includes(filter) : !["Prop", OWNIT].includes(filter))).map((money) => ({ money, missing: filter === OWNIT ? [] : silent[money], risk: openRisk(open, money), pnl: openPnl(open, money) }));
   const openHas = open.some((r) => r.key === openPicked);
   const waitingHas = waiting.some((r) => r.key === waitingPicked);
   usePositionBars(terminal && !isPublic, shown.map(onChart), plans.map(onChart));
