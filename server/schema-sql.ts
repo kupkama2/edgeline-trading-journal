@@ -217,6 +217,7 @@ ALTER TABLE price_alerts ADD COLUMN IF NOT EXISTS made_by TEXT NOT NULL DEFAULT 
 -- Whose price it watches: every alert was a Hyperliquid market's before the Terminal's other charts had them.
 ALTER TABLE price_alerts ADD COLUMN IF NOT EXISTS feed TEXT NOT NULL DEFAULT 'hyperliquid';
 ALTER TABLE price_alerts ADD COLUMN IF NOT EXISTS seen_to TEXT;
+ALTER TABLE price_alerts ADD COLUMN IF NOT EXISTS seen_ex DOUBLE PRECISION;
 CREATE TABLE IF NOT EXISTS terminal_rules (
   id SERIAL PRIMARY KEY,
   user_id INTEGER NOT NULL,

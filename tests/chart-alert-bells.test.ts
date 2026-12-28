@@ -32,9 +32,13 @@ describe("horizontal lines among the drawings", () => {
 
 describe("a typed price", () => {
   it("reads a decimal comma and a thousands comma", () => {
-    expect(["0,25", "1,5", "7,000", "89,209.33", "4512.25"].map(typedPrice)).toEqual([0.25, 1.5, 7000, 89209.33, 4512.25]);
+    expect(["0,25", "1,5", "7,000", "89,209.33", "4512.25"].map((t) => typedPrice(t, null))).toEqual([0.25, 1.5, 7000, 89209.33, 4512.25]);
+  });
+  it("reads 2,345 as the one nearer the market", () => {
+    expect(typedPrice("2,345", 2.3)).toBe(2.345);
+    expect(typedPrice("2,345", 2300)).toBe(2345);
   });
   it("is none for what is no price", () => {
-    expect(["", "0", "1.2.3", "1,2,3"].map(typedPrice)).toEqual([NaN, NaN, NaN, NaN]);
+    expect(["", "0", "1.2.3", "1,2,3"].map((t) => typedPrice(t, 100))).toEqual([NaN, NaN, NaN, NaN]);
   });
 });

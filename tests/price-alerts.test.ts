@@ -136,6 +136,21 @@ describe.skipIf(!DB)("price alerts", () => {
     expect(await fired(saved.body.id)).toBe(true);
   });
 
+  it("counts the candle still forming only for what it does after the alert", async () => {
+    const now = Date.now();
+    const bar = 300_000;
+    const t = now - 4 * bar;
+    futures = [{ t, h: 30002, l: 29980, c: 29990 }];
+    // One it had already touched and come back from, one it had not reached.
+    const touched = await post({ coin: "YM", feed: "sheet", price: 30001, last: 29990, text: "" });
+    const next = await post({ coin: "YM", feed: "sheet", price: 30010, last: 29990, text: "" });
+    await tg.checkAlerts(now + 2 * 60_000);
+    expect(await fired(touched.body.id)).toBe(false);
+    futures = [{ t, h: 30012, l: 29980, c: 29985 }, { t: t + bar, h: 29996, l: 29980, c: 29990 }];
+    await tg.checkAlerts(now + 2 * bar);
+    expect(await fired(next.body.id)).toBe(true);
+  });
+
   it("uses a Binance answer that came too late for one look at the next, and holds nothing else up", async () => {
     perp = "95";
     const a = await tg.addAlert(ownerId, { coin: "ZZSLOWUSDT", feed: "binance", price: 90, last: 95 });

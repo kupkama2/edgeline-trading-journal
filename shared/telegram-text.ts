@@ -77,12 +77,14 @@ export function closeHit(a: Pick<PriceAlert, "price" | "side">, tf: AlertCloseTf
   return k && alertHit(a, k.c) ? k.c : null;
 }
 /**
- * A delayed market, read every so often: did any candle later than `since` trade at the price? The
+ * A delayed market, read every so often: did any candle later than the last one `seen` trade at the price? The
  * wick counts, or a touch between two reads would be missed. Earlier candles do not count: the alert may be set
- * back to where the price just was. Returns the last price.
+ * back to where the price just was. The one still forming then counts once it goes further than it had (`seen.ex`). Returns the last price.
  */
-export function wickHit(a: Pick<PriceAlert, "price" | "side">, bars: { t: number; h: number; l: number; c: number }[], since: number): number | null {
-  const later = bars.filter((k) => k.t > since);
-  return later.some((k) => alertHit(a, a.side === "above" ? k.h : k.l)) ? later[later.length - 1].c : null;
+export function wickHit(a: Pick<PriceAlert, "price" | "side">, bars: { t: number; h: number; l: number; c: number }[], seen: { t: number; ex?: number | null }): number | null {
+  const up = a.side === "above";
+  const further = (k: { h: number; l: number }) => seen.ex != null && (up ? k.h > seen.ex : k.l < seen.ex);
+  const later = bars.filter((k) => k.t > seen.t || (k.t === seen.t && further(k)));
+  return later.some((k) => alertHit(a, up ? k.h : k.l)) ? later[later.length - 1].c : null;
 }
 export const alertText = (a: PriceAlert, mid: number): string => `${a.coin} ${a.closeTf ? `${a.closeTf} close ${a.side}` : a.side === "above" ? "up to" : "down to"} ${px(a.price)}${a.text.trim() ? `\n${a.text.trim()}` : ""}\nnow ${px(mid)}${a.feed === "sheet" ? " (15 min late)" : ""}`;

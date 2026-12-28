@@ -936,6 +936,8 @@ export const priceAlerts = pgTable("price_alerts", {
   feed: text("feed").notNull().default("hyperliquid"),
   /** A delayed market's last candle when the alert was made: later ones count, though they began before it. */
   seenTo: text("seen_to"),
+  /** How far that candle had gone towards the price by then: its high for 'above', its low for 'below'. */
+  seenEx: doublePrecision("seen_ex"),
 });
 
 /**

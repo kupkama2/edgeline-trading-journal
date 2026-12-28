@@ -11,6 +11,7 @@ import { z } from "zod";
 import { FormData, fetch as undiciFetch } from "undici";
 import { priceAlerts, trades } from "@shared/schema";
 import { TF_MS, alertHit, alertSide, alertText, closeHit, closedText, openedText, wickHit, type AlertCloseTf, type AlertFeed, type ToldTrade } from "@shared/telegram-text";
+import type { CandleDoc } from "@shared/call-sheet";
 import { cut } from "@shared/propr-told";
 import { accounts, db, onTradeTold } from "./storage";
 import { fetchAllMids, readHlCandles } from "./hyperliquid";
@@ -126,11 +127,25 @@ async function readPerp(coin: string): Promise<void> {
   if (perpAsking.has(coin)) return;
   perpAsking.add(coin);
   try {
+    // The time it was asked for: a slow answer is not newer than an alert made while it was on its way.
+    const at = Date.now();
     const last = await fetchPerpPrice(coin);
-    if (last != null) perpSeen.set(coin, { at: Date.now(), last });
+    if (last != null) perpSeen.set(coin, { at, last });
   } finally {
     perpAsking.delete(coin);
   }
+}
+const barsOf = (doc: CandleDoc | null) => (doc?.t ?? []).map((t, i) => ({ t: t * 1000, c: doc!.c[i], h: doc!.h?.[i] ?? doc!.c[i], l: doc!.l?.[i] ?? doc!.c[i] }));
+
+/** The last futures candle there is, read again now so none already on the chart is newer; the kept one when the source does not answer. */
+async function lastSheetBar(coin: string) {
+  const within = async <T,>(run: Promise<T>): Promise<T | null> => {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<null>((r) => (timer = setTimeout(() => r(null), OTHERS_WITHIN_MS)));
+    return Promise.race([run.catch(() => null), late]).finally(() => clearTimeout(timer));
+  };
+  const doc = (await within(refreshSymbol(coin, "5m")))?.doc ?? (await within(keptCandles(coin, "5m")))?.doc ?? null;
+  return barsOf(doc).pop() ?? null;
 }
 type Waiting = typeof priceAlerts.$inferSelect;
 
@@ -152,9 +167,9 @@ async function reachedElsewhere(waiting: Waiting[], now: number): Promise<Map<nu
       if (now - (sheetSeen.get(coin) ?? 0) < SHEET_EVERY_MS) return;
       sheetSeen.set(coin, now);
       const doc = (await keptCandles(coin, "5m", now)).doc;
-      const bars = (doc?.t ?? []).map((t, i) => ({ t: t * 1000, c: doc!.c[i], h: doc!.h?.[i] ?? doc!.c[i], l: doc!.l?.[i] ?? doc!.c[i] }));
+      const bars = barsOf(doc);
       for (const a of list) {
-        const at = wickHit({ price: a.price, side: a.side as "above" | "below" }, bars, Date.parse(a.seenTo ?? a.createdAt) || now);
+        const at = wickHit({ price: a.price, side: a.side as "above" | "below" }, bars, { t: Date.parse(a.seenTo ?? a.createdAt) || now, ex: a.seenEx });
         if (at != null) hit.set(a.id, at);
       }
     }),
@@ -269,10 +284,11 @@ export async function listAlerts(userId: number): Promise<AlertRow[]> {
 }
 
 /** A new alert: its side set from where the price is now, so it fires on the way there. */
-export async function addAlert(userId: number, a: { coin: string; price: number; last: number; text?: string; tradeId?: number | null; closeTf?: AlertCloseTf | null; by?: string; feed?: AlertFeed; seenTo?: string | null }): Promise<AlertRow> {
+export async function addAlert(userId: number, a: { coin: string; price: number; last: number; text?: string; tradeId?: number | null; closeTf?: AlertCloseTf | null; by?: string; feed?: AlertFeed; seen?: { t: number; h: number; l: number } | null }): Promise<AlertRow> {
+  const side = alertSide(a.price, a.last);
   const [row] = await db
     .insert(priceAlerts)
-    .values({ userId, coin: a.coin, price: a.price, side: alertSide(a.price, a.last), text: (a.text ?? "").trim(), createdAt: new Date().toISOString(), tradeId: a.tradeId ?? null, closeTf: a.closeTf ?? null, madeBy: a.by ?? "", feed: a.feed ?? "hyperliquid", seenTo: a.seenTo ?? null })
+    .values({ userId, coin: a.coin, price: a.price, side, text: (a.text ?? "").trim(), createdAt: new Date().toISOString(), tradeId: a.tradeId ?? null, closeTf: a.closeTf ?? null, madeBy: a.by ?? "", feed: a.feed ?? "hyperliquid", seenTo: a.seen ? new Date(a.seen.t).toISOString() : null, seenEx: a.seen ? (side === "above" ? a.seen.h : a.seen.l) : null })
     .returning();
   made++;
   noneWaiting = false;
@@ -295,10 +311,9 @@ export function registerAlertRoutes(app: Express): void {
     if (!p.success) return res.status(400).json({ message: "An alert needs a market and a price." });
     // A Binance chart can be drawn by the browser alone where Binance refuses this server: an alert here would never be told.
     if (p.data.feed === "binance" && (await fetchPerpPrice(p.data.coin).catch(() => null)) == null) return res.status(502).json({ message: "Binance does not give this server the price, so the alert could not be watched." });
-    // Read again now, so that no candle already on the chart counts as a new touch.
-    const doc = p.data.feed === "sheet" ? (await refreshSymbol(p.data.coin, "5m").catch(() => null))?.doc : null;
-    const seen = doc?.t?.[doc.t.length - 1];
-    const row = await addAlert(req.userId!, { coin: p.data.coin, seenTo: seen ? new Date(seen * 1000).toISOString() : null, feed: p.data.feed, price: p.data.price, last: p.data.last, text: p.data.text });
+    const seen = p.data.feed === "sheet" ? await lastSheetBar(p.data.coin) : null;
+    if (p.data.feed === "sheet" && !seen) return res.status(502).json({ message: "The futures source does not answer, so the alert could not be watched." });
+    const row = await addAlert(req.userId!, { coin: p.data.coin, seen, feed: p.data.feed, price: p.data.price, last: seen?.c ?? p.data.last, text: p.data.text });
     res.json({ id: row.id, telegram: telegramOn() });
   });
   app.delete("/api/terminal/alerts/:id", async (req: Request, res: Response) => {

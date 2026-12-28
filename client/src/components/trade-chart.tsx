@@ -3473,9 +3473,9 @@ export function Candles({
           onPointerDown={(e) => e.stopPropagation()}
           onSubmit={(e) => {
             e.preventDefault();
-            if (alertDraft.busy || !(typedPrice(alertDraft.price) > 0)) return;
+            if (alertDraft.busy || !(typedPrice(alertDraft.price, lastClose) > 0)) return;
             setAlertDraft({ ...alertDraft, busy: true });
-            alerts.add(typedPrice(alertDraft.price), alertDraft.text.trim()).then(
+            alerts.add(typedPrice(alertDraft.price, lastClose), alertDraft.text.trim()).then(
               () => setAlertDraft(null),
               () => setAlertDraft((d) => (d ? { ...d, busy: false } : d)),
             );
@@ -3505,7 +3505,7 @@ export function Candles({
             className="min-w-0 flex-1 rounded border border-border/60 bg-background px-2 py-1 text-[12px] outline-none focus:border-primary"
             data-testid="chart-alert-text"
           />
-          <button type="submit" disabled={alertDraft.busy || !(typedPrice(alertDraft.price) > 0)} className="shrink-0 rounded bg-primary px-2 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-40" data-testid="chart-alert-save">
+          <button type="submit" disabled={alertDraft.busy || !(typedPrice(alertDraft.price, lastClose) > 0)} className="shrink-0 rounded bg-primary px-2 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-40" data-testid="chart-alert-save">
             Set
           </button>
         </form>
