@@ -1,0 +1,267 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { FOLLOW, emptyFollow, followNext, followResult, ownitTicket, type OwnitLive, type OwnitOrder, type OwnitPosition, type OwnitSnap, type OwnitStep } from "@shared/ownit-follow";
+import { emptyLive, type LiveTrade, type ProprLive } from "@shared/propr-live";
+
+const T0 = Date.UTC(2026, 0, 5, 12);
+let now = T0;
+let doc: OwnitLive;
+let live: ProprLive;
+let snap: OwnitSnap;
+
+const propr = (over: Partial<LiveTrade> = {}, ticket: Partial<LiveTrade["ticket"]> = {}): LiveTrade => ({
+  id: "2026-01-05-demo-1", source: "demo", instrument: "ABC", leverage: 2, sz: 2, at: T0 - 60_000, posted: T0 - 90_000, plan: { entry: 100, stop: 90 },
+  state: "resting", stop: 90, took: [], sends: [], n: 0,
+  ticket: { coin: "ABC", side: "long", entry: 100, stop: 90, target: 130, size: 10, risk: 100, ...ticket }, ...over,
+});
+const filled = (over: Partial<LiveTrade> = {}, q = 10, out = 0): LiveTrade => propr({ state: "open", filledAt: now, did: { a: { q, px: 100, oid: "1" }, ...(out ? { b: { q: out, px: 110, out: true as const, oid: "2" } } : {}) }, ...over });
+const order = (over: Partial<OwnitOrder> = {}): OwnitOrder => ({ coin: "ABC", long: true, kind: "limit", size: 10, price: 100, stop: 90, target: 130, ...over });
+const position = (over: Partial<OwnitPosition> = {}): OwnitPosition => ({ coin: "ABC", long: true, size: 10, entry: 100, mark: 105, stop: 90, target: 130, ...over });
+
+const look = (after = 20_000): OwnitStep | null => followNext(doc, live, snap, (now += after));
+/** Looks until a step comes; null after five. */
+const next = (): OwnitStep | null => {
+  for (let i = 0; i < 5; i++) {
+    const s = look();
+    if (s) return s;
+  }
+  return null;
+};
+const did = (s: OwnitStep | null, r = {}) => followResult(doc, s!.id, { ok: true, submitted: true, text: "ok", ...r }, (now += 5_000));
+/** A trade placed and resting on Ownit. */
+const placed = () => {
+  live.trades = [propr()];
+  did(next());
+  snap.orders = [order()];
+  look();
+};
+/** And filled on both sides. */
+const on = () => {
+  placed();
+  live.trades = [filled({ filledAt: now })];
+  snap.orders = [];
+  snap.positions = [position()];
+  look();
+};
+
+beforeEach(() => {
+  now = T0;
+  doc = { ...emptyFollow(), on: true, from: T0, account: "me", size: 100_000, runner: "browser-1" };
+  live = { ...emptyLive(25_000), on: true };
+  snap = { account: "me", size: 100_000, equity: 100_000, room: 3_000, positions: [], orders: [] };
+});
+
+describe("taking a trade", () => {
+  it("places Propr's waiting order with its own numbers, only once two readings agree, and never twice", () => {
+    live.trades = [propr()];
+    expect(look()).toBeNull();
+    const s = look()!;
+    expect(s).toMatchObject({ do: "place", symbol: "ABC", isLong: true, entry: "100", sl: "90", tp: "130", size: "10" });
+    // Still out: nothing else is given.
+    expect(look()).toBeNull();
+    did(s, { ok: false, text: "NOT confirmed. Check Ownit." });
+    expect(next()).toBeNull();
+    expect(doc.trades[0]).toMatchObject({ state: "done", why: "never seen on Ownit" });
+    expect(next()).toBeNull();
+  });
+  it("sizes the two coaches with a size of their own here to it, and nobody else", () => {
+    expect(ownitTicket(propr({ source: "haven-mayne" }))).toMatchObject({ t: { size: 50, risk: 500 } });
+    expect(ownitTicket(propr({ source: "rp-tims" }))).toMatchObject({ t: { size: 50 } });
+    expect(ownitTicket(propr())).toMatchObject({ t: { size: 10 } });
+  });
+  it("tries again only where nothing was pressed, three times", () => {
+    live.trades = [propr()];
+    for (let i = 0; i < 3; i++) {
+      const s = next();
+      expect(s?.do).toBe("place");
+      did(s, { ok: false, text: "Ownit not ready, nothing submitted: the form didn't keep the values" });
+    }
+    expect(next()).toBeNull();
+    expect(doc.trades[0].state).toBe("done");
+  });
+  it("knows a trade that filled at once by its position", () => {
+    live.trades = [propr()];
+    const s = next();
+    snap.positions = [position()];
+    did(s, { ok: false, text: "NOT confirmed. No matching order appeared" });
+    look();
+    expect(doc.trades[0].state).toBe("open");
+  });
+  it("counts a step nobody answered as not known, and does not repeat it", () => {
+    live.trades = [propr()];
+    expect(next()?.do).toBe("place");
+    now += FOLLOW.unanswered;
+    expect(next()).toBeNull();
+    expect(doc.trades[0].state).toBe("done");
+  });
+  it.each<[string, () => void]>([
+    ["one without a target", () => (live.trades = [propr({}, { target: null })])],
+    ["one Propr was in before the start", () => (live.trades = [filled({ filledAt: T0 - 1 })])],
+    ["one Propr has not had answered", () => (live.trades = [propr({ sends: [{ orders: [], sent: 1, refused: "no" }] })])],
+    ["one that is closing", () => (live.trades = [propr({ how: "the coach is out" })])],
+    ["on a market with an order of the owner's", () => (snap.orders = [order({ coin: "xyz:ABC", price: 50 })])],
+    ["on a market with a position of the owner's, the other way too", () => (snap.positions = [position({ long: false })])],
+    ["with too little left to the loss limit", () => (snap.room = 1_050)],
+    ["on another account", () => (snap.account = "other")],
+    ["when switched off", () => (doc.on = false)],
+  ])("does not take %s", (_, set) => {
+    live.trades = [propr()];
+    set();
+    expect(next()).toBeNull();
+    expect(doc.trades).toHaveLength(0);
+  });
+  it("holds one trade a market", () => {
+    placed();
+    live.trades = [propr(), propr({ id: "other", at: T0 }, { entry: 95, stop: 85 })];
+    expect(next()).toBeNull();
+    expect(doc.trades).toHaveLength(1);
+    expect(doc.skipped).toMatchObject([{ id: "other", why: "another coach trade is on that market" }]);
+  });
+  it("stops altogether when the add-on only fills the form in", () => {
+    live.trades = [propr()];
+    did(next(), { submitted: false });
+    expect(doc).toMatchObject({ on: false, halted: expect.stringContaining("Submit automatically") });
+  });
+});
+
+describe("while its order waits", () => {
+  beforeEach(placed);
+  it.each<[string, () => void]>([
+    ["Propr's order is gone", () => (live.trades = [])],
+    ["the coach is out", () => (live.trades = [propr({ state: "done", how: "the coach is out" })])],
+    ["Propr got in long ago", () => (live.trades = [filled({ filledAt: now - FOLLOW.late })])],
+    ["it was sent again with another entry", () => (live.trades = [propr({ at: now }, { entry: 98 })])],
+    ["it is switched off", () => (doc.on = false)],
+  ])("takes it back when %s", (_, set) => {
+    set();
+    const s = next();
+    expect(s).toMatchObject({ do: "cancel", entry: "100", size: "10" });
+    did(s);
+    // Not forgotten before it is off Ownit's list.
+    look();
+    expect(doc.trades[0].state).toBe("resting");
+    snap.orders = [];
+    look();
+    expect(doc.trades.filter((t) => t.state === "resting")).toHaveLength(0);
+  });
+  it("does nothing on one reading that lacks it", () => {
+    live.trades = [];
+    expect(look(9_000)).toBeNull();
+    live.trades = [propr()];
+    expect(next()).toBeNull();
+  });
+  it("keeps it when Propr sent the same order again", () => {
+    live.trades = [propr({ at: now })];
+    expect(next()).toBeNull();
+    expect(doc.trades[0].at).toBe(live.trades[0].at);
+  });
+  it("moves its stop", () => {
+    live.trades = [propr({ stop: 92 })];
+    expect(next()).toMatchObject({ do: "exits", sl: "92" });
+  });
+  it("does not send it again when the owner took it back on Ownit", () => {
+    snap.orders = [];
+    expect(next()).toBeNull();
+    expect(next()).toBeNull();
+    expect(doc.trades[0]).toMatchObject({ state: "done", why: "gone from Ownit" });
+  });
+});
+
+describe("while it is on", () => {
+  beforeEach(on);
+  it("leaves a trade that stands as Propr's does alone", () => {
+    expect(doc.trades[0].state).toBe("open");
+    expect(next()).toBeNull();
+  });
+  it("moves the stop and the target to where Propr has them", () => {
+    live.trades = [filled({ stop: 100, mine: { target: 140 } })];
+    expect(next()).toMatchObject({ do: "exits", sl: "100", tp: "140" });
+  });
+  it("takes the same share off, once", () => {
+    live.trades = [filled({}, 10, 5)];
+    const s = next();
+    expect(s).toMatchObject({ do: "reduce", pct: 50 });
+    did(s);
+    snap.positions = [position({ size: 5 })];
+    expect(next()).toBeNull();
+    // A quarter of the whole more is half of what is left.
+    live.trades = [filled({}, 10, 7.5)];
+    expect(next()).toMatchObject({ do: "reduce", pct: 50 });
+  });
+  it.each(["the coach is out", "4h close below 90", "closed by you", "stop or target"])("closes it when Propr's ended: %s", (how) => {
+    live.trades = [filled({ state: "done", closedAt: now, how })];
+    const s = next();
+    expect(s).toMatchObject({ do: "close", pct: 100 });
+    did(s);
+    snap.positions = [];
+    expect(next()).toBeNull();
+    expect(doc.trades[0]).toMatchObject({ state: "done", why: how, endedBy: "propr", left: 0 });
+    // And it is not entered again.
+    live.trades = [propr({ at: now })];
+    expect(next()).toBeNull();
+  });
+  it.each(["its stop was refused", "the challenge ended", "loss limit"])("leaves it to its own stop when that was Propr's alone: %s", (how) => {
+    live.trades = [filled({ state: "done", closedAt: now, how })];
+    expect(next()).toBeNull();
+    expect(doc.trades[0].state).toBe("open");
+  });
+  it("says it ended on Ownit when no step of ours closed it, and keeps the fill Ownit lists", () => {
+    expect(doc.trades[0]).toMatchObject({ fill: 100, left: 10, risk: 100 });
+    snap.positions = [];
+    expect(next()).toBeNull();
+    expect(doc.trades[0]).toMatchObject({ state: "done", endedBy: "ownit" });
+  });
+  it("does not take a missing record for the coach being out", () => {
+    live.trades = [];
+    expect(next()).toBeNull();
+    expect(doc.trades[0].state).toBe("open");
+  });
+  it("keeps following it when switched off", () => {
+    doc.on = false;
+    live.trades = [filled({ state: "done", closedAt: now, how: "the coach is out" })];
+    expect(next()?.do).toBe("close");
+  });
+  it("touches nothing once the owner has added to it", () => {
+    snap.positions = [position({ size: 25 })];
+    live.trades = [filled({ state: "done", closedAt: now, how: "the coach is out" })];
+    expect(next()).toBeNull();
+    expect(doc.trades[0].why).toContain("your own");
+  });
+  it("closes one that has no stop, not on the first reading of it", () => {
+    snap.positions = [position({ stop: null })];
+    expect(look(9_000)).toBeNull();
+    expect(look(9_000)).toBeNull();
+    expect(next()).toMatchObject({ do: "close" });
+  });
+  it("takes a stop that only the orders list shows", () => {
+    snap.positions = [position({ stop: null, target: null })];
+    snap.orders = [order({ kind: "stop", price: 90, stop: null, target: null }), order({ kind: "target", price: 130, stop: null, target: null })];
+    expect(next()).toBeNull();
+  });
+  it("comes off and switches off near the loss limit", () => {
+    snap.room = 390;
+    expect(next()).toMatchObject({ do: "close" });
+    expect(doc).toMatchObject({ on: false, halted: "Ownit's loss limit is near" });
+  });
+  it("takes back what is left of its order before it closes, and after", () => {
+    snap.orders = [order({ size: 4 })];
+    snap.positions = [position({ size: 6 })];
+    live.trades = [filled({ state: "done", closedAt: now, how: "the coach is out" })];
+    const s = next();
+    expect(s).toMatchObject({ do: "cancel", size: "4" });
+    did(s, { ok: false, text: "still there" });
+    snap.positions = [];
+    const again = next();
+    expect(again?.do).toBe("cancel");
+    did(again);
+    snap.orders = [];
+    expect(next()).toBeNull();
+    expect(doc.trades[0].state).toBe("done");
+  });
+  it("rests between tries once Ownit refused three times", () => {
+    live.trades = [filled({ stop: 100 })];
+    for (let i = 0; i < 3; i++) did(next(), { ok: false, text: "no edit button" });
+    expect(next()).toBeNull();
+    now += FOLLOW.rest;
+    expect(next()?.do).toBe("exits");
+  });
+});

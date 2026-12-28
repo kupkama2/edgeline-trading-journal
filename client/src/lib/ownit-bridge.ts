@@ -6,6 +6,7 @@
  * button is its own setting ("Submit automatically"), which it reports here so the button can say what will happen.
  */
 import { useEffect, useState } from "react";
+import type { OwnitSnap } from "@shared/ownit-follow";
 
 export interface OwnitTicket {
   symbol: string;
@@ -26,6 +27,8 @@ export interface OwnitBridge {
   submit: boolean;
   /** 0.18 or later: it can move an Ownit stop or target. */
   exits: boolean;
+  /** 0.23 or later: it can read Ownit's positions and orders, and take one waiting order back. */
+  read: boolean;
 }
 /** What the add-on on this page said it can do, for code outside a component. */
 const can = { exits: false, reduce: false, entry: false };
@@ -67,7 +70,7 @@ export function useOwnitBridge(): OwnitBridge | null {
   useEffect(() => {
     const on = (ev: MessageEvent) => {
       if (ev.source !== window || ev.origin !== location.origin || ev.data?.source !== "trade-ticket" || ev.data.type !== "ready") return;
-      setReady({ version: String(ev.data.version ?? ""), submit: ev.data.submit !== false, exits: ev.data.exits === true });
+      setReady({ version: String(ev.data.version ?? ""), submit: ev.data.submit !== false, exits: ev.data.exits === true, read: ev.data.read === true });
     };
     window.addEventListener("message", on);
     const off = onOwnitLinkLost(() => setReady(null));
@@ -185,3 +188,12 @@ export const sendOwnitReduce = (reduce: { symbol: string; isLong: boolean; pct: 
  */
 export const sendOwnitEntry = (move: { symbol: string; isLong: boolean; from: string; to: string }, timeoutMs = 90_000) =>
   askAddOn("ownit-entry", "ownit-entry-result", { move }, timeoutMs);
+
+/** Ownit's account, positions and orders as its page shows them (add-on 0.23). Nothing is changed there. */
+export async function readOwnit(timeoutMs = 30_000): Promise<{ snap: OwnitSnap } | { text: string }> {
+  const r = (await askAddOn("ownit-read", "ownit-read-result", {}, timeoutMs)) as OwnitResult & { snap?: OwnitSnap };
+  return r.ok && r.snap ? { snap: r.snap } : { text: r.text || "Ownit could not be read." };
+}
+/** Take one waiting Ownit limit back, the one at this price and of this size (add-on 0.23). `none`: no such limit there. */
+export const sendOwnitCancel = (cancel: { symbol: string; isLong: boolean; price: string; size: string }, timeoutMs = 60_000) =>
+  askAddOn("ownit-cancel", "ownit-cancel-result", { cancel }, timeoutMs);
