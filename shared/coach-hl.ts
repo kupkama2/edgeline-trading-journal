@@ -94,6 +94,8 @@ export interface HlCoachDoc {
   alone?: Record<string, number>;
   /** Calls the owner was told there is not enough money for. */
   short?: string[];
+  /** Calls the owner was told went out smaller, as the money covered no more. */
+  less?: string[];
 }
 export const emptyHlCoach = (): HlCoachDoc => ({ on: false, account: null, sub: null, from: 0, risk: { ...HL_COACHES }, trades: [], decisions: [] });
 

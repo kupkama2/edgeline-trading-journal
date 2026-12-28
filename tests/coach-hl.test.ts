@@ -65,13 +65,13 @@ interface Row {
   /** Held until its parent has filled whole. */
   parent?: number;
 }
-const COINS = ["BTC", "ABC", "DEF"];
+const COINS = ["BTC", "ABC", "DEF", "BIG"];
 const OTHER = ["xyz:GOLD", "xyz:SP500"];
 class FakeHl {
   rows: Row[] = [];
   pos: Record<string, { q: number; px: number }> = {};
   fills: any[] = [];
-  marks: Record<string, number> = { BTC: 100_000, ABC: 101, DEF: 50, "xyz:GOLD": 3000, "xyz:SP500": 7000 };
+  marks: Record<string, number> = { BTC: 100_000, ABC: 101, DEF: 50, BIG: 50, "xyz:GOLD": 3000, "xyz:SP500": 7000 };
   money = { main: 20_000, xyz: 5_000, spot: 0 };
   mode = "default";
   sub: string | null = SUB;
@@ -175,7 +175,7 @@ class FakeHl {
     if (b.type === "allMids") return Object.fromEntries((b.dex ? OTHER : COINS).map((c) => [c, String(this.marks[c])]));
     if (b.type === "perpDexs") return [null, { name: "xyz" }];
     if (b.type === "meta" || b.type === "metaAndAssetCtxs") {
-      const universe = (b.dex ? OTHER : COINS).map((name) => ({ name, szDecimals: name === "BTC" ? 5 : 3, maxLeverage: 20 }));
+      const universe = (b.dex ? OTHER : COINS).map((name) => ({ name, szDecimals: name === "BTC" ? 5 : name === "BIG" ? 0 : 3, maxLeverage: 20 }));
       return b.type === "meta" ? { universe } : [{ universe }, universe.map((u) => ({ markPx: String(this.marks[u.name]) }))];
     }
     if (b.type === "candleSnapshot") return (this.bars[b.req.coin] ?? []).map((k) => ({ t: k.t, T: k.t + 899_999, s: b.req.coin, i: b.req.interval, o: String(k.c), h: String(k.h ?? k.c), l: String(k.l ?? k.c), c: String(k.c), v: "1", n: 1 }));
@@ -590,6 +590,66 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     expect((await doc()).waiting).toMatchObject([{ id: "t2" }]);
     expect((await doc()).waiting![0].cond).toMatch(/^needs \$\d+ more in Coaches$/);
     expect(hl.on.some((r) => r.coin === "DEF")).toBe(false);
+  });
+  it("takes a lot less where rounding puts the size that fits over the money", async () => {
+    await begin();
+    // Whole coins alone: at the share that fits, 43 of them, which 382 does not carry.
+    hl.money.main = 382;
+    await put(call({ instrument: "BIG", entry: 49, stop: 42, target: 90 }));
+    await tick();
+    expect((await trade()).ticket.size).toBe(42);
+    expect(hl.on.map((r) => r.sz)).toEqual([42]);
+  });
+  it("tells of the wait, and then of the smaller trade, each once and only when it is so", async () => {
+    await begin();
+    const told = (what: RegExp) => hl.told.filter((x) => what.test(x));
+    hl.money.main = 200;
+    await put(call({ status: "open", entry: 101, stop: 96, target: 115 }));
+    await tick();
+    await tick();
+    expect(told(/ABC long waits: it needs \$\d+ more in the sub-account Coaches, or \$\d+ for half of it\.$/)).toHaveLength(1);
+    // Enough now, but nobody is there to sell: nothing went out, and nothing is said.
+    hl.money.main = 550;
+    hl.part = 0;
+    await tick();
+    expect(told(/covers no more/)).toEqual([]);
+    hl.part = null;
+    await tick();
+    await tick();
+    await tick();
+    expect(hl.pos.ABC.q).toBeGreaterThan(0);
+    expect(told(/covers no more/)).toHaveLength(1);
+    expect(told(/ABC long waits/)).toHaveLength(1);
+  });
+  it("tells of the wait after a smaller order found nobody and the money went", async () => {
+    await begin();
+    hl.money.main = 550;
+    hl.part = 0;
+    await put(call({ status: "open", entry: 101, stop: 96, target: 115 }));
+    await tick();
+    hl.money.main = 200;
+    await tick();
+    await tick();
+    expect(hl.told.filter((x) => /ABC long waits/.test(x))).toHaveLength(1);
+    expect(hl.told.filter((x) => /covers no more/.test(x))).toEqual([]);
+  });
+  it("keeps the wider stop of a candle's close on a smaller trade", async () => {
+    await begin();
+    await put(loma({ invalidation: "H4 close below 90" } as never));
+    await tick();
+    const full = await trade();
+    hl.exchange({ type: "cancel", cancels: hl.on.map((r) => ({ a: 1, o: r.oid })) });
+    await store.set("meta", "hlCoach", JSON.stringify({ ...(await doc()), trades: [], decisions: [] }), iso(Date.now()));
+    hl.money.main = 300;
+    await tick();
+    const t = await trade();
+    expect(t.ticket.size).toBeLessThan(full.ticket.size);
+    expect(t.ticket.size).toBeGreaterThan(full.ticket.size / 2 - 0.01);
+    expect(t.stop).toBe(full.stop);
+    expect(t.stop).toBeLessThan(90);
+    expect(t.soft).toEqual(full.soft);
+    expect(t.ticket.risk / t.ticket.size).toBeCloseTo(full.ticket.risk / full.ticket.size, 1);
+    expect(hl.rows.filter((r) => r.trig != null && !r.tp).every((r) => r.trig === full.stop)).toBe(true);
   });
   it("makes every part of a zone smaller alike when the money covers no more", async () => {
     await begin();

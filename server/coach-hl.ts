@@ -23,7 +23,7 @@ import type { Express, Request, Response } from "express";
 import { z } from "zod";
 import { ownOf, postedAtSec } from "@shared/call-sheet-trades";
 import type { CoachTrade } from "@shared/call-sheet-view";
-import { HL_COACHES, HL_DAY_LOSSES, HL_RISK_MAX, HL_RISK_MIN, HL_SUB_NAME, besideCrypto, emptyHlCoach, heldOf, hlLeverage, hlFits, hlMissing, hlTarget, pxOrder, pxPosition, wholeOf, type HlCoachDoc, type HlHeld, type HlOp, type HlTrade } from "@shared/coach-hl";
+import { HL_COACHES, HL_DAY_LOSSES, HL_LEAST, HL_RISK_MAX, HL_RISK_MIN, HL_SUB_NAME, besideCrypto, emptyHlCoach, heldOf, hlLeverage, hlFits, hlMissing, hlTarget, pxOrder, pxPosition, wholeOf, type HlCoachDoc, type HlHeld, type HlOp, type HlTrade } from "@shared/coach-hl";
 import { hlCancelAction, hlCloseOrder, hlExitOrder, hlLeverageAction, hlOrderAction, hlPlanOrders, hlPrice, hlSize, hlStatusWord, hlWire, type HlOrderWire } from "@shared/hl-orders";
 import { parseClearinghouseState, type HlOpenOrder } from "@shared/hyperliquid";
 import type { DeskAct, DeskCheck } from "@shared/propr-desk";
@@ -884,23 +884,28 @@ async function take(x: Ctx, calls: Map<string, CoachTrade>, mid: (coin: string) 
       const held = heldBy(x, m.coin);
       const asks = (k: ProprTicket): HlHeld => ({ coin: m.coin, notional: wholeOf(k), risk: k.risk, leverage: levered(), max: venue.maxLeverage, own: !cross });
       const missing = hlMissing(equity, held, asks(ticket));
+      let less: string | null = null;
       if (missing > 0) {
-        const once = (text: string) => {
-          if (doc.short?.includes(his.id)) return;
-          doc.short = [his.id, ...(doc.short ?? [])].slice(0, 50);
-          tell(text);
-        };
-        // The size that fits, by the owner's choice: a smaller trade now, not a full one that is missed.
-        const share = hlFits(equity, held, asks(ticket));
-        const less = share ? await judge(x, his, c, m, book, gap, share) : null;
-        if (!less?.ticket || hlMissing(equity, held, asks(less.ticket)) > 0) {
-          wait(`needs $${missing} more in Coaches`);
-          once(`${ticket.coin} ${ticket.side} waits: it needs $${missing} more in the sub-account Coaches.`);
+        // The size that fits, by the owner's choice: a smaller trade now, not a full one that is missed. Rounded to the
+        // market's lots it can come out a little over its share: a hundredth less then.
+        let fits: Awaited<ReturnType<typeof judge>> | null = null;
+        for (let of = Math.round(hlFits(equity, held, asks(ticket)) * 100); !fits && of >= HL_LEAST * 100; of--) {
+          const at = await judge(x, his, c, m, book, gap, of / 100);
+          if (!at.ticket) break;
+          if (hlMissing(equity, held, asks(at.ticket)) === 0) fits = at;
+        }
+        if (!fits?.ticket) {
+          const least = hlMissing(equity, held, { ...asks(ticket), notional: wholeOf(ticket) * HL_LEAST, risk: ticket.risk * HL_LEAST });
+          wait(`needs $${least || missing} more in Coaches`);
+          if (!doc.short?.includes(his.id)) {
+            doc.short = [his.id, ...(doc.short ?? [])].slice(0, 50);
+            tell(`${ticket.coin} ${ticket.side} waits: it needs $${missing} more in the sub-account Coaches${least ? `, or $${least} for half of it` : ""}.`);
+          }
           continue;
         }
-        once(`${ticket.coin} ${ticket.side} goes out at ${usd(less.ticket.risk)} risk, not ${usd(ticket.risk)}: the money in Coaches covers no more.`);
-        ticket = less.ticket;
-        wide = less.wide;
+        less = `${ticket.coin} ${ticket.side} goes out at ${usd(fits.ticket.risk)} risk, not ${usd(ticket.risk)}: the money in Coaches covers no more.`;
+        ticket = fits.ticket;
+        wide = fits.wide;
       }
       // Set while nothing is on the coin. Said twice it is the same, so a lost answer only means the next pass says it again.
       try {
@@ -933,11 +938,17 @@ async function take(x: Ctx, calls: Map<string, CoachTrade>, mid: (coin: string) 
       await go(x, t, { cloid: id("entry"), kind: "entry" }, wires.map((o, i) => named(o, id(parts[i]))), "normalTpsl");
       // Looked at again in a moment: one that filled in part has no stop until then.
       if (ticket.market) again = true;
+      // Said once the venue has it, not before: the order may still be refused.
+      if (less && t.state !== "done" && !t.hl.op && !doc.less?.includes(his.id)) {
+        doc.less = [his.id, ...(doc.less ?? [])].slice(0, 50);
+        tell(less);
+      }
     } catch (err) {
       console.error(`[coach-hl] ${his.instrument}: ${said(err)}`);
     }
   }
   if (doc.short) doc.short = doc.short.filter((id) => calls.has(id));
+  if (doc.less) doc.less = doc.less.filter((id) => calls.has(id));
   await keep();
 }
 
