@@ -129,6 +129,7 @@ export function ProprAct({ act, card, quiet, every }: { act: DeskAct; card: stri
           {error && <span className="text-[11px] text-loss">{error}</span>}
         </div>
       )}
+      {off && error && <p className="text-[11px] text-loss">{error}</p>}
     </div>
   );
 }
