@@ -1,13 +1,15 @@
 import type { Request, Response } from "express";
-import { boardOf, hlView, joinHand, liveView, type AccountView, type Board, type Call, type HandTrade, type Said } from "@shared/accounts";
+import { boardOf, hlView, joinHand, liveView, ownitView, type AccountView, type Board, type Call, type HandTrade, type Said } from "@shared/accounts";
 import type { CoachTrade } from "@shared/call-sheet-view";
 import { positionLedger } from "@shared/fills";
 import { positionQty } from "@shared/metrics";
+import { ownitHand } from "@shared/ownit-own";
 import { PROPR_FEE, gotInAt, saidSec } from "@shared/propr";
 import { currentStop } from "@shared/stops";
 import { receiptOwners } from "@shared/call-venues";
 import { venueLinks } from "./call-venues";
 import { coachHlOn, readHl } from "./coach-hl";
+import { readFollow } from "./ownit-follow";
 import { proprLiveOn, proprReadAt, readLive } from "./propr-live";
 import { accounts, callSheetStore, storageFor } from "./storage";
 
@@ -59,17 +61,19 @@ async function readHand(now: number, sub?: string | null): Promise<HandTrade[]> 
 export async function accountsRoute(_req: Request, res: Response) {
   res.set("Cache-Control", "private, no-cache");
   const now = Date.now();
-  const hl = await readHl();
+  const [hl, ownit] = await Promise.all([readHl(), readFollow()]);
   const [live, enabled, hand, before, said] = await Promise.all([readLive(), proprLiveOn(), readHand(now, hl?.sub), read<Record<string, string>>(FOUND), read<Said>(SAID)]);
   const views: AccountView[] = [];
   if (live) views.push(liveView("propr", live, enabled, proprReadAt() || null, now));
   if (hl) views.push(hlView(hl, coachHlOn(), now));
+  // It is shown once something of it was read.
+  if (ownit.account || ownit.own) views.push(ownitView(ownit, now, live));
   // The owner's Accounts override wins. An unresolved daily post or conflicting receipts
   // must not fall through to a price guess. These choices do not enter the guess cache.
   const receipts = hand.length && _req.userId ? receiptOwners(await venueLinks(_req.userId)) : {};
   const identity = { ...receipts, ...said };
   const known = new Set([...Object.values(before), ...Object.values(identity).filter((x) => x != null)]);
-  const all = joinHand(views, hand, await readCalls(now, known), identity, before);
+  const all = joinHand(views, [...hand, ...ownitHand(ownit, now)], await readCalls(now, known), identity, before);
   if (Object.entries(all.found).some(([ref, row]) => before[ref] !== row)) await keep(FOUND, { ...before, ...all.found });
   res.json(boardOf(all.views, all.loose) satisfies Board);
 }
@@ -78,7 +82,7 @@ export async function accountsRoute(_req: Request, res: Response) {
 export async function sameTradeRoute(req: Request, res: Response) {
   const { ref, to } = (req.body ?? {}) as { ref?: unknown; to?: unknown };
   const ok = (x: unknown): x is string => typeof x === "string" && x.length > 0 && x.length <= 200;
-  if (!ok(ref) || !/^(journal|me):/.test(ref) || (to != null && !ok(to)) || to === ref) return res.status(400).json({ message: "Only a trade you placed yourself can be moved." });
+  if (!ok(ref) || !/^(journal|me|ownit):/.test(ref) || (to != null && !ok(to)) || to === ref) return res.status(400).json({ message: "Only a trade you placed yourself can be moved." });
   const said = new Map(Object.entries(await read<Said>(SAID)));
   said.delete(ref);
   if (to !== undefined) said.set(ref, to as string | null);

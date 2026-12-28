@@ -13,7 +13,7 @@ it("labels distinct stops with the account rather than drawing a shared exit", (
   expect(view.levels.map(l => l.title)).toEqual(["Entry", "Propr SL", "Main SL"]);
 });
 it("traces every entry of a grouped trade without inventing calls for personal trades", () => {
-  const personal = row({ refs: ["me:1", "journal:3"], desk: { id: 4 } });
+  const personal = row({ refs: ["me:1", "journal:3", "ownit:ABC:long:1"], desk: { id: 4 } });
   expect(coachRefs({ ...both, places: [propr, { ...own, entries: [personal, personal] }] }))
     .toEqual({ journalIds: [3, 4], proprIds: ["a"] });
 });

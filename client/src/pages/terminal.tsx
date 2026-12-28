@@ -272,6 +272,8 @@ function TerminalScreen({ view, trade, setTrade }: { view: View } & Carried) {
   const [, navigate] = useLocation();
   const [account, setAccount] = useState<string | null>(() => view.current?.account || bookRoute?.account || null);
   const accounts = status.data?.accounts ?? [];
+  // Answered or failed once. Asked again after a failure it reads as loading anew: the desk is not taken away for that.
+  const asked = status.isFetched;
   useEffect(() => {
     if (!account && accounts.length) setAccount(accounts[0].name);
   }, [accounts, account]);
@@ -296,7 +298,7 @@ function TerminalScreen({ view, trade, setTrade }: { view: View } & Carried) {
           {!focus && <Crosshair className="h-5 w-5 text-primary" />}
           <h1 className={focus ? "sr-only" : "text-xl font-bold tracking-tight"}>Terminal</h1>
           {focus && acct && accounts.length === 1 && <span className="text-sm font-semibold">{acct.name}</span>}
-          {focus && !accounts.length && !status.isLoading && <span className="text-xs font-medium text-muted-foreground" title="No trading key connected. Manage keys in Settings.">Chart only</span>}
+          {focus && !accounts.length && asked && <span className="text-xs font-medium text-muted-foreground" title="No trading key connected. Manage keys in Settings.">Chart only</span>}
           {acct && <EnvBadge env={acct.env} />}
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -323,7 +325,7 @@ function TerminalScreen({ view, trade, setTrade }: { view: View } & Carried) {
         </div>
       </div>
 
-      {!focus && accounts.length === 0 && !status.isLoading && (
+      {!focus && accounts.length === 0 && asked && (
         <p className="text-xs text-muted-foreground" data-testid="text-terminal-no-key">
           Chart only: no account holds a trading key. Save a Binance key in Settings to send orders from here.
         </p>
@@ -342,14 +344,14 @@ function TerminalScreen({ view, trade, setTrade }: { view: View } & Carried) {
           </span>
         </Card>
       )}
-      {account && !acct && !status.isLoading && (
+      {account && !acct && asked && (
         <p role="alert" className="p-3 text-sm text-amber-500">This account is unavailable. <button type="button" className="underline" onClick={() => { setAccount(accounts[0]?.name ?? null); navigate("/terminal"); }}>Open Terminal</button></p>
       )}
       {acct && acct.hedgeMode === false && <HedgeModeBar account={acct.name} />}
 
       {acct && <Desk key={acct.name} view={view} trade={trade} setTrade={setTrade} setAccount={setAccount} account={acct.name} env={acct.env} hedge={acct.hedgeMode !== false} free={acct.balance?.available ?? null} quote={acct.balance?.asset ?? "USDT"} />}
       {/* Without a key the chart still stands, on Hyperliquid's markets: levels, drawings and indicators need no account. */}
-      {!acct && accounts.length === 0 && !status.isLoading && <Desk view={view} trade={trade} setTrade={setTrade} setAccount={setAccount} account="" env="live" hedge={false} free={null} quote="USDC" />}
+      {!acct && accounts.length === 0 && asked && <Desk view={view} trade={trade} setTrade={setTrade} setAccount={setAccount} account="" env="live" hedge={false} free={null} quote="USDC" />}
     </div>
   );
 }
@@ -533,7 +535,7 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
   useEffect(() => setPicked(null), [symbol]);
   const rule = useMemo(() => rules.find((r) => r.symbol === symbol) ?? null, [rules, symbol]);
   // Not a Binance perpetual but one of Hyperliquid's markets, by the venue's own name whatever case was typed: charted, not traded from here.
-  const { data: hlNames = NO_NAMES, isPending: hlPending } = useHlSymbols(true);
+  const { data: hlNames = NO_NAMES, isFetched: hlFetched } = useHlSymbols(true);
   // "ANT", "Anthropic" or "xyz:ANT" all open xyz:ANT: a name stands for its ticker, a bare ticker finds its book.
   const hlSymbol = useMemo(() => (rule ? null : resolveHlName(symbol, hlNames)), [rule, hlNames, symbol]);
   // Neither: a market the Call Sheet reads from its delayed source, the index futures the coaches quote (ES, NQ).
@@ -1180,7 +1182,7 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
   // A trade picked in the list goes on the chart, on its own market; picked again, it comes off.
   const pickTrade = (picked: TradeView, row: TradeRow) => {
     if (carried?.key === picked.key) return takeOff();
-    const to = pickOf(row, hlNames, hlPending || rulesPending, (s) => rules.some((r) => r.symbol === s));
+    const to = pickOf(row, hlNames, !hlFetched || rulesPending, (s) => rules.some((r) => r.symbol === s));
     if (!to) return;
     choices.current++;
     setTrade(to.at && { ...picked, ...to.at, on: to.on, tf: interval, frame: "full" });
@@ -1409,7 +1411,7 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
   const newsClose = useSteady(() => setPicked(null));
 
   const watchlist = (handle?: React.ReactNode) => <Watchlist handle={handle} charted={charted} resolve={listMarket}
-    ready={!hlPending && hlNames.length > 0} onBinance={onBinance} markets={listable} onOpen={listOpenRow} onFold={listFold} />;
+    ready={hlFetched && hlNames.length > 0} onBinance={onBinance} markets={listable} onOpen={listOpenRow} onFold={listFold} />;
   const quoteBar = (
     <div className={focusLayout ? "flex shrink-0 items-center gap-2 border-r bg-card px-2 text-xs max-sm:flex-wrap max-sm:py-1" : "flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 bg-card px-3 py-1.5"} data-testid="bar-terminal-ticker">
       <div className="flex min-w-0 items-center gap-4">
@@ -2054,7 +2056,7 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
               ? <WatchlistDock storageKey={tabKey+".watchlist"}>{watchlist}</WatchlistDock>
               : watchlist())}
             {!listOpen && !phone && (
-              <FoldedWatchlist charted={charted} resolve={listMarket} ready={!hlPending && hlNames.length > 0} onBinance={onBinance} markets={listable} onOpen={listOpenRow} onUnfold={listUnfold} />
+              <FoldedWatchlist charted={charted} resolve={listMarket} ready={hlFetched && hlNames.length > 0} onBinance={onBinance} markets={listable} onOpen={listOpenRow} onUnfold={listUnfold} />
             )}
             </div>
           </div>

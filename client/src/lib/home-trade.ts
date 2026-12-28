@@ -21,7 +21,7 @@ export function coachRefs(r: Row) {
   const journals = refs.flatMap(x => /^journal:\d+$/.test(x) ? [Number(x.slice(8))] : []);
   return {
     journalIds: Array.from(new Set([...journals, ...legs(r).flatMap(p => p.desk?.id ?? [])])),
-    proprIds: refs.filter(id => !/^(?:me|lv|journal):/.test(id)),
+    proprIds: refs.filter(id => !/^(?:me|lv|journal|ownit):/.test(id)),
   };
 }
 /** The row as a chart draws it, here and on the Terminal. */

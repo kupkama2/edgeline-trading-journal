@@ -99,7 +99,7 @@ export async function guardStops(s: DatabaseStorage, acct: AccountSettings, user
         if (!key2) throw new Error("the stored key could not be opened");
         const m = await hlMarket(p.coin);
         const px = hlPrice(p.stop!, m.szDecimals);
-        const action = hlOrderAction([hlExitOrder(m.asset, p.long, px, p.size, "sl")], "positionTpsl");
+        const action = hlOrderAction([hlExitOrder(m.asset, p.long, px, p.size, "sl", m.szDecimals)], "positionTpsl");
         const at = new Date(now).toISOString();
         let res: any;
         try {
@@ -163,7 +163,7 @@ async function mergeExits(s: DatabaseStorage, acct: AccountSettings, p: GuardPos
     if (mid == null || !Number.isFinite(mid)) return;
     const through = want === "sl" ? (p.long ? plan.px >= mid : plan.px <= mid) : p.long ? plan.px <= mid : plan.px >= mid;
     if (through) return;
-    await exchangeLogged(s, acct, key, p.tradeId, hlOrderAction([hlExitOrder(m.asset, p.long, plan.px, p.size, want)], "positionTpsl"), now);
+    await exchangeLogged(s, acct, key, p.tradeId, hlOrderAction([hlExitOrder(m.asset, p.long, plan.px, p.size, want, m.szDecimals)], "positionTpsl"), now);
   }
   if (plan.cancel.length) await exchangeLogged(s, acct, key, p.tradeId, hlCancelAction(plan.cancel.map((oid) => ({ asset: m.asset, oid }))), now);
 }

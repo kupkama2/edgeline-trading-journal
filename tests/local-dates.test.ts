@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { trade } from "./helpers";
+// Read here, not first inside a test: on a busy machine that alone took the test's five seconds.
+import "../shared/csv";
+import "../shared/periods";
+import "../shared/review";
 
 /**
  * Days and weeks on the trader's own clock, wherever it is.
