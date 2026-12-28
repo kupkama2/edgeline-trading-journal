@@ -121,7 +121,7 @@ function BookRows({ rows, orders, loading, partial, open }: { rows: Row[]; order
                         <TradeTerminalChart personal focus symbol={r.market} binancePair={r.href.startsWith("/terminal/")} height={390} testId="home-chart"
                           management={r.management} position={box} from={box?.from || null}
                           levels={view!.levels}
-                          terminal={open && { binance: (symbol) => r.href.startsWith("/terminal/") || !!pairs?.some(p => p.symbol === symbol), open: (at) => { handTrade({ ...view!, ...at }); navigate(r.href.startsWith("/terminal/") ? r.href : "/terminal"); } }}
+                          terminal={open && { binance: (symbol) => r.href.startsWith("/terminal/") || !!pairs?.some(p => p.symbol === symbol), open: (at) => { handTrade({ ...view!, ...at, on: r.desk ?? {} }); navigate(r.href.startsWith("/terminal/") ? r.href : "/terminal"); } }}
                           fallback={<p className="p-3 text-xs text-muted-foreground">No chart available for this market.</p>}/>
                       </Suspense>
                       {r.places && <div className="divide-y divide-border/60 text-xs tabular-nums" data-testid="home-places">
@@ -157,7 +157,7 @@ function BookRows({ rows, orders, loading, partial, open }: { rows: Row[]; order
 }
 
 /** Every open and waiting trade of the accounts and the journal, a row each. */
-function useHomeRows(terminal: boolean) {
+export function useHomeRows(terminal: boolean) {
   const { isPublic } = usePublicMode();
   const status = useTerminalStatus(terminal && !isPublic);
   const accounts = terminal && !isPublic ? status.data?.accounts ?? [] : [];
@@ -208,7 +208,7 @@ function useHomeRows(terminal: boolean) {
       const originalRisk = match?.ref?.idea?.riskDollars;
       const r = originalRisk && originalRisk > 0 ? p.unrealized / originalRisk
         : match ? rAt(p.markPrice, match.t.entryPrice, riskStop, match.t.direction) : null;
-      positions.push({ opened:match ? Date.parse(match.t.entryTime) : undefined, r, guarded, stop:nearest(true), target:nearest(false),
+      positions.push({ desk:{ account:a.name, id:match?.t.id }, opened:match ? Date.parse(match.t.entryTime) : undefined, r, guarded, stop:nearest(true), target:nearest(false),
         key: JSON.stringify([a.name,p.symbol,p.positionSide]), market:p.symbol, source, href:marketLink(p.symbol, a.name, p.positionSide),
         side:p.positionSide === "BOTH" ? p.amt > 0 ? "long" : "short" : p.positionSide.toLowerCase(), size:Math.abs(p.amt), price:p.entryPrice, mark:p.markPrice, pnl:p.unrealized });
     }
@@ -223,7 +223,7 @@ function useHomeRows(terminal: boolean) {
       const opening = !!pending || (!o.reduceOnly && !o.closePosition && (o.positionSide === "BOTH" ? !pos || (o.side === "BUY") === (pos.side === "long") : (o.positionSide === "LONG") === (o.side === "BUY")));
       const exit = !opening && pos && closes(o)
         && o.side === (pos.side === "long" ? "SELL" : "BUY");
-      orders.push({ parent: exit ? pos.key : undefined, pending: opening, tradeId:waitingSetId(a.name, pending?.setId),
+      orders.push({ desk:{ account:a.name, id:pending?.id }, parent: exit ? pos.key : undefined, pending: opening, tradeId:waitingSetId(a.name, pending?.setId),
         extraTargets:armed?.targets.slice(1).map(t => Number(t.stopPrice)).filter(px => px > 0),
         ticker: !pos && !o.reduceOnly && !o.closePosition ? tickerUrl(a.name, o.symbol) : undefined,
         entry:pending?.entryPrice ?? pos?.price, mark:pos?.mark, stop:pending ? Number(armed?.stop.stopPrice) || pending.initialStop : opening ? null : pos?.stop, target:pending ? Number(armed?.targets[0]?.stopPrice) || pending.initialTarget : opening ? null : pos?.target,
@@ -241,7 +241,7 @@ function useHomeRows(terminal: boolean) {
     const mark = marks.data?.[t.id];
     const ledger = t.status === "open" && t.fills?.length ? positionLedger(t) : null;
     const value = t.status === "open" && mark ? standingOf(t,mark.price) : null;
-    (t.status === "open" ? positions : orders).push({ opened:t.status === "open" ? Date.parse(t.entryTime) : undefined, pending:t.status === "pending", tradeId:waitingSetId(t.account, t.setId), refs:["journal:" + t.id], entry:t.entryPrice, r:value?.currentR, pnl:value?.pnl, mark:t.status === "pending" && (mark?.stale || marks.isError) ? undefined : mark?.price, stop:currentStop(t), target:t.initialTarget, key:"journal-" + t.id, market:t.symbol, side:t.direction, source:t.account ? t.account + " · Journal" : "Journal",
+    (t.status === "open" ? positions : orders).push({ opened:t.status === "open" ? Date.parse(t.entryTime) : undefined, pending:t.status === "pending", tradeId:waitingSetId(t.account, t.setId), refs:["journal:" + t.id], desk:ref?.venue === "binance" ? { account:ref.account, id:t.id } : undefined, entry:t.entryPrice, r:value?.currentR, pnl:value?.pnl, mark:t.status === "pending" && (mark?.stale || marks.isError) ? undefined : mark?.price, stop:currentStop(t), target:t.initialTarget, key:"journal-" + t.id, market:t.symbol, side:t.direction, source:t.account ? t.account + " · Journal" : "Journal",
       price:ledger?.avgEntry ?? t.entryPrice, size:ledger?.openQty ?? positionQty(t), multiplier:t.pointValue ?? 1, href:"/trade/" + t.id, kind:"Entry" });
   }
   const personalOpen = positions.length;
@@ -299,7 +299,7 @@ function useHomeRows(terminal: boolean) {
 }
 
 /** The rows with their exits, the waiting ones as the trades they belong to, and a trade on several accounts as one. */
-function bookOf(shown: Row[], waiting: Row[], board?: Board) {
+export function bookOf(shown: Row[], waiting: Row[], board?: Board) {
   const { exits, separate } = groupExits(shown, waiting);
   const { plans, unmatched } = waitingPlans(separate);
   return { open: oneTrade<Row>(shown.map(p => ({ ...p, exits: exits.get(p.key) })), board), plans, waiting: oneTrade<Row>(plans, board), unmatched };
