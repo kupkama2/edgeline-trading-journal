@@ -3,26 +3,34 @@
  * loses at its stop. Read from the accounts' own records; nothing here decides or sends anything.
  */
 import { callLinks, type LinkState } from "./call-audit";
+import { PROPR_FEE } from "./propr";
 import { livePart, ownEntry, ownQty, type LivePosition, type LiveTrade, type ProprLive } from "./propr-live";
 
 /** In the order they are shown. One is shown once it has a record of its own. */
 export const ACCOUNTS = { propr: "Propr", hl: "Hyperliquid", ownit: "Ownit" } as const;
 export type AccountId = keyof typeof ACCOUNTS;
 
-/** What a running trade's own part loses at the stop in force, before costs. Below nothing: that much is kept at the stop. */
-export function ownRisk(t: LiveTrade, part: LivePosition | undefined): number | null {
-  const qty = part?.qty ?? t.qty;
-  // Over all it got in at: `fill` is only the first of them.
-  const entry = ownQty(t) != null ? ownEntry(t) : t.fill ?? t.ticket.entry;
-  return qty && qty > 0 && t.stop > 0 && entry > 0 ? (t.ticket.side === "short" ? -1 : 1) * (entry - t.stop) * qty : null;
+/** What a trade that is on holds now. Null just after its fill, before the account has said how much. */
+function held(t: LiveTrade, pos: LivePosition | undefined): number | null {
+  // Not in the account's list: by its own orders, as the most it ever held may have been sold in part since.
+  return (t.shared ? ownQty(t) : null) ?? pos?.qty ?? ownQty(t) ?? t.qty ?? null;
 }
-export const partHeld = (t: LiveTrade, positions: LivePosition[]): LivePosition | undefined =>
+/**
+ * What it loses at the stop in force, the costs of both ways included as they are in the size it was sent at: filled
+ * and left alone it is still the 1R it was as an order. Below nothing: that much is kept at the stop.
+ */
+function atStop(t: LiveTrade, qty: number | null): number {
+  if (qty == null) return t.ticket.risk;
+  const entry = ownQty(t) != null ? ownEntry(t) : t.fill ?? t.ticket.entry;
+  return ((t.ticket.side === "short" ? -1 : 1) * (entry - t.stop) + entry * 2 * PROPR_FEE) * qty;
+}
+const partHeld = (t: LiveTrade, positions: LivePosition[]): LivePosition | undefined =>
   livePart(t, positions.find((p) => p.id === t.positionId) ?? positions.find((p) => p.coin === t.ticket.coin && p.side === t.ticket.side)) ?? undefined;
 
 /** One call on one account. */
 export interface AccountCell {
   state: LinkState;
-  /** Dollars lost at the stop by what is on; below nothing when the stop keeps some of it. Null: on, and not known. */
+  /** Dollars lost at the stop by what is on, costs included; below nothing when the stop keeps some of it. Null: it has no stop. */
   open?: number | null;
   /** Dollars the orders still resting would lose at the stop. */
   rest?: number;
@@ -47,6 +55,10 @@ export interface AccountRow {
   gap?: number;
   /** When it was filled, or sent (ms). */
   from?: number;
+  /** From its entry to the stop it was sent with: 1R of price. */
+  riskUnit?: number;
+  /** What it waits for, with no order out yet. */
+  cond?: string;
   cells: Partial<Record<AccountId, AccountCell>>;
 }
 export interface AccountView {
@@ -55,12 +67,14 @@ export interface AccountView {
   halted?: string;
   /** When the account was last read (ms). */
   at: number | null;
-  /** Positions on it that no trade here follows: their risk is in no figure. */
+  /** Positions on it, or parts of one, that no trade here follows: their risk is in no figure. */
   extra?: number;
   rows: Omit<AccountRow, "cells">[];
   cells: Record<string, AccountCell>;
 }
 
+/** Passes a surplus on a shared position has to last. */
+const LASTS = 9;
 /** The record of an account that Edgeline sends to itself, as one of the board's. */
 export function liveView(id: AccountId, doc: ProprLive, enabled: boolean, at: number | null, now: number): AccountView {
   const running = doc.trades.filter((t) => t.state !== "done");
@@ -74,19 +88,20 @@ export function liveView(id: AccountId, doc: ProprLive, enabled: boolean, at: nu
     const open = t.state === "open";
     const pos = open ? partHeld(t, positions) : undefined;
     if (pos) mine.add(pos.id);
-    rows.push({ id: t.id, source: t.source, instrument: t.instrument, side: k.side, coin: k.coin, entry: t.fill ?? k.entry, stop: t.mine?.stop ?? t.stop, target: t.mine?.target ?? (t.noTarget ? null : k.target), ...(t.gap ? { gap: t.gap } : {}), from: t.filledAt ?? t.at });
+    rows.push({ id: t.id, source: t.source, instrument: t.instrument, side: k.side, coin: k.coin, entry: t.fill ?? k.entry, stop: t.stop, target: t.mine?.target ?? (t.noTarget ? null : k.target), ...(t.gap ? { gap: t.gap } : {}), from: t.filledAt ?? t.at, riskUnit: Math.abs((t.fill ?? k.entry) - k.stop) });
     cells[t.id] = {
       ...cells[t.id],
       unit: k.risk,
       // The stop in the record is not on the account's book: what it can lose is not known.
-      ...(open ? { open: t.noStopTold ? null : ownRisk(t, pos), ...(t.noStopTold ? { why: "no stop" } : {}) } : {}),
+      ...(open ? { open: t.noStopTold ? null : atStop(t, held(t, pos)), ...(t.noStopTold ? { why: "no stop" } : {}) } : {}),
       ...(open ? (t.rest ? { rest: t.rest } : {}) : { rest: k.risk }),
       ...(pos ? { pnl: pos.pnl } : {}),
     };
   }
   // Switched off, nothing is waited for: the list is as it was when it stopped.
-  for (const w of works ? doc.waiting ?? [] : []) if (!rows.some((r) => r.id === w.id)) rows.push({ id: w.id, source: w.source, instrument: w.instrument, side: w.side, entry: w.entry });
-  const extra = positions.filter((p) => !mine.has(p.id)).length;
+  for (const w of works ? doc.waiting ?? [] : []) if (!rows.some((r) => r.id === w.id)) rows.push({ id: w.id, source: w.source, instrument: w.instrument, side: w.side, entry: w.entry, ...(w.cond ? { cond: w.cond } : {}) });
+  // More on a shared position than its trades hold is said once it has lasted, as the sender does.
+  const extra = positions.filter((p) => !mine.has(p.id) || (doc.extra?.[p.id] ?? 0) >= LASTS).length;
   return { id, on: works, ...(doc.halted ? { halted: doc.halted } : {}), at, ...(extra ? { extra } : {}), rows, cells };
 }
 
@@ -107,6 +122,8 @@ export interface BoardRow extends AccountRow {
   waiting: Risk;
 }
 export interface Board {
+  /** Positions on all accounts that are in no figure. */
+  extra: number;
   open: Risk;
   waiting: Risk;
   accounts: AccountSum[];
@@ -140,6 +157,7 @@ export function boardOf(views: AccountView[]): Board {
   rows.sort((a, b) => rank[a.state] - rank[b.state] || b.open.usd - a.open.usd || b.waiting.usd - a.waiting.usd || a.instrument.localeCompare(b.instrument));
   const sum = (of: "open" | "waiting"): Risk => ({ usd: cents(rows.reduce((x, r) => x + r[of].usd, 0)), r: rows.reduce((x, r) => x + r[of].r, 0) });
   return {
+    extra: views.reduce((n, v) => n + (v.extra ?? 0), 0),
     open: sum("open"),
     waiting: sum("waiting"),
     accounts: views.map(({ rows: _, cells, ...v }) => {

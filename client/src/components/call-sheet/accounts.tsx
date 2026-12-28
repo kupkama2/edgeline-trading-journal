@@ -43,24 +43,25 @@ function Cell({ c, name }: { c: AccountCell; name: string }) {
   );
 }
 
-const Total = ({ name, risk, unknown }: { name: string; risk: Risk; unknown?: number }) => (
-  <span className="flex flex-col items-end" data-testid={`accounts-${name.toLowerCase()}`}>
+const Total = ({ name, risk, unknown, extra }: { name: string; risk: Risk; unknown?: number; extra?: number }) => (
+  <span className="flex flex-col items-end self-start" data-testid={`accounts-${name.toLowerCase()}`}>
     <b className="text-xl tracking-tight sm:text-2xl">{fmtAmount(risk.usd)}</b>
     <span className="text-sm text-muted-foreground" title="Each trade counts as 1R, whatever its size and on however many accounts">{rCount(risk.r)}</span>
     {!!unknown && <span className="text-xs text-loss">+ {unknown} without a stop</span>}
+    {!!extra && <span className="text-xs text-amber-500" title="Open on an account but not followed by Edgeline, so its risk is not known here">+ {extra} not counted</span>}
   </span>
 );
 const sumGrid = "grid grid-cols-[minmax(0,1fr)_7rem_7rem] items-center gap-x-4 sm:grid-cols-[minmax(0,1fr)_9rem_9rem]";
 
 function AccountLine({ a, late }: { a: AccountSum; late: boolean }) {
-  const old = a.at != null && (late || Date.now() - a.at > 5 * 60_000);
+  const old = late || a.at == null || Date.now() - a.at > 5 * 60_000;
   return (
     <div className={`${sumGrid} border-t border-border/60 py-2 text-right text-sm`} data-testid={`account-${a.id}`}>
       <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-left">
         {PAGE[a.id] ? <a href={`#/calls/${PAGE[a.id]}`} className="font-medium hover:underline">{ACCOUNTS[a.id]}</a> : <span className="font-medium">{ACCOUNTS[a.id]}</span>}
         {!a.on && <span className={`text-xs ${a.halted ? "text-loss" : "text-muted-foreground"}`}>{a.halted ?? "off"}</span>}
-        {old && <span className="text-xs text-amber-500">read {fmtCallTime(a.at! / 1000)}</span>}
-        {!!a.extra && <span className="text-xs text-muted-foreground" title="On the account, but not followed by Edgeline: not in these figures">{a.extra} by hand, not counted</span>}
+        {old && <span className="text-xs text-amber-500" title="These figures may be out of date">{a.at == null ? "not read since the server started" : `read ${fmtCallTime(a.at / 1000)}`}</span>}
+        {!!a.extra && <span className="text-xs text-muted-foreground" title="On the account, but not followed by Edgeline: not in these figures">{a.extra} not followed</span>}
       </span>
       <span>{usd(a.open)}{a.unknown > 0 && <span className="text-loss"> +?</span>}</span>
       <span>{usd(a.waiting)}</span>
@@ -77,7 +78,7 @@ function Row({ row, ids, mark, sheet, go }: { row: BoardRow; ids: AccountId[]; m
   const at = (n: number | null | undefined) => (n == null ? null : n + gap);
   const stop = row.stop ?? (row.coin ? null : call?.stop);
   const target = row.target === undefined ? call?.target : row.target;
-  const cond = row.state === "waiting" ? ids.map((id) => row.cells[id]?.why).find(Boolean) : undefined;
+  const why = ids.map((id) => row.cells[id]?.why).find(Boolean);
   const pnl = (id: AccountId) => row.cells[id]?.pnl;
   // The unfolded trade says "Propr" over a record: one that is only on another account opens as the coach's own.
   const onPropr = ["open", "order", "waiting"].includes(row.cells.propr?.state ?? "none");
@@ -113,7 +114,7 @@ function Row({ row, ids, mark, sheet, go }: { row: BoardRow; ids: AccountId[]; m
           <TradeRange {...(ahead ? { order: row.entry } : { entry: row.entry })} mark={mark} stop={stop} target={target} short={row.side === "short"} />
         </span>
         {row.state === "waiting" ? (
-          <span className="col-[3/-1] truncate text-xs text-muted-foreground max-sm:col-[2/-1]" title={cond}>{cond ?? (mark != null ? <EntryGap entry={row.entry} mark={mark} /> : "market closed")}</span>
+          <span className="col-[3/-1] truncate text-xs text-muted-foreground max-sm:col-[2/-1]" title={row.cond ?? why}>{row.cond ?? (mark != null ? <EntryGap entry={row.entry} mark={mark} /> : why)}</span>
         ) : <>
           <span className="font-medium">
             {row.state === "open" ? (ids.some((id) => row.cells[id]?.open === null) ? (row.open.usd > 0 ? `${fmtAmount(row.open.usd)} +?` : "?") : fmtAmount(row.open.usd)) : fmtAmount(row.waiting.usd)}
@@ -123,7 +124,7 @@ function Row({ row, ids, mark, sheet, go }: { row: BoardRow; ids: AccountId[]; m
         </>}
       </button>
       {shown && <TradeExpansion symbol={row.instrument} onClose={() => setShown(false)}>
-        {call ? <TradeUnfold ctx={ctx} t={call} go={go} belowChart={below} ours={!onPropr ? undefined : row.coin && row.from ? { from: row.from, ahead, entry: row.entry + gap, stop: at(stop), target: at(target) } : true} /> : <>
+        {call ? <TradeUnfold ctx={ctx} t={call} go={go} belowChart={below} ours={!onPropr ? undefined : row.coin && row.from ? { from: row.from, ahead, riskUnit: row.riskUnit, entry: row.entry + gap, stop: at(stop), target: at(target) } : true} /> : <>
           <Suspense fallback={<div className="h-96 animate-pulse bg-secondary" />}>
             <TradeTerminalChart symbol={row.instrument} focus height={420} from={row.from ? row.from / 1000 : undefined}
               levels={[
@@ -171,10 +172,10 @@ export default function AccountsSection({ sheet, go }: SectionProps) {
       <div className="rounded-xl border border-card-border bg-card p-4 tabular-nums shadow-sm">
         <div className={`${sumGrid} pb-3 text-right`}>
           <span className={`text-left ${heading}`}>All accounts</span>
-          <span className={heading} title="Lost if every stop is hit, before costs. Gains a stop has locked in are not taken off.">Open risk</span>
-          <span className={heading} title="Lost if every order out also fills and is stopped. Calls that wait with no order out are not in it.">Waiting risk</span>
+          <span className={heading} title="Lost if every stop is hit, costs included. Gains a stop has locked in are not taken off.">Open risk</span>
+          <span className={heading} title="Lost if every order out also fills and is stopped, costs included. Calls that wait with no order out are not in it.">Waiting risk</span>
           <span />
-          <Total name="Open" risk={b.open} unknown={b.accounts.reduce((n, a) => n + a.unknown, 0)} />
+          <Total name="Open" risk={b.open} unknown={b.accounts.reduce((n, a) => n + a.unknown, 0)} extra={b.extra} />
           <Total name="Waiting" risk={b.waiting} />
         </div>
         {b.accounts.map((a) => <AccountLine key={a.id} a={a} late={late} />)}

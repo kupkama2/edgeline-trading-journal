@@ -4,7 +4,7 @@ import type { LiveTrade, ProprLive } from "@shared/propr-live";
 import { cellText } from "@/components/call-sheet/accounts";
 
 const NOW = 1_800_000_000_000;
-const trade = (id: string, x: Partial<LiveTrade> = {}): LiveTrade => ({ id, source: "coach-a", instrument: "ABC", ticket: { coin: "ABC", side: "long", entry: 100, stop: 95, target: 115, size: 20, risk: 100 }, leverage: 2, at: 1, posted: 1, plan: { entry: 100, stop: 95 }, state: "resting", stop: 95, took: [], sends: [], n: 0, ...x });
+const trade = (id: string, x: Partial<LiveTrade> = {}): LiveTrade => ({ id, source: "coach-a", instrument: "ABC", ticket: { coin: "ABC", side: "long", entry: 100, stop: 95, target: 115, size: 20, risk: 103 }, leverage: 2, at: 1, posted: 1, plan: { entry: 100, stop: 95 }, state: "resting", stop: 95, took: [], sends: [], n: 0, ...x });
 const doc = (trades: LiveTrade[], x: Partial<ProprLive> = {}): ProprLive => ({ on: true, account: "a", size: 25_000, from: 0, trades, decisions: [], ...x });
 const pos = (id: string, qty: number, pnl = 0) => ({ id, coin: "ABC", side: "long", mark: 101, pnl, qty });
 const on = (id: string, x: Partial<LiveTrade> = {}) => trade(id, { state: "open", positionId: `p-${id}`, filledAt: 2, fill: 100, qty: 20, ...x });
@@ -21,29 +21,29 @@ describe("the accounts' board", () => {
       propr(doc([on("a"), trade("b")], { positions: [pos("p-a", 20)] })),
       other("hl", { a: { state: "open", open: 500, unit: 500 }, c: { state: "order", rest: 300, unit: 300 } }),
     ]);
-    expect(b.open).toEqual({ usd: 600, r: 1 });
-    expect(b.waiting).toEqual({ usd: 400, r: 2 });
-    expect(b.accounts.map((a) => [a.id, a.open, a.waiting])).toEqual([["propr", 100, 100], ["hl", 500, 300]]);
+    expect(b.open).toEqual({ usd: 603, r: 1 });
+    expect(b.waiting).toEqual({ usd: 403, r: 2 });
+    expect(b.accounts.map((a) => [a.id, a.open, a.waiting])).toEqual([["propr", 103, 103], ["hl", 500, 300]]);
     expect(b.rows.map((r) => [r.id, r.state, r.cells.propr?.state, r.cells.hl?.state])).toEqual([["a", "open", "open", "open"], ["c", "order", "none", "order"], ["b", "order", "order", "none"]]);
   });
   it("splits one trade's 1R where it is on at one account and still an order at another", () => {
-    const b = boardOf([propr(doc([on("a")], { positions: [pos("p-a", 20)] })), other("hl", { a: { state: "order", rest: 300, unit: 300 } })]);
+    const b = boardOf([propr(doc([on("a")], { positions: [pos("p-a", 20)] })), other("hl", { a: { state: "order", rest: 309, unit: 309 } })]);
     expect(b.rows).toHaveLength(1);
     expect(b.rows[0].state).toBe("open");
-    expect(b.open).toEqual({ usd: 100, r: 0.25 });
-    expect(b.waiting).toEqual({ usd: 300, r: 0.75 });
+    expect(b.open).toEqual({ usd: 103, r: 0.25 });
+    expect(b.waiting).toEqual({ usd: 309, r: 0.75 });
   });
   it("counts what is left at the stop in force, and the rest of a zone as waiting", () => {
     const half = on("a", { stop: 98 });
     const zone = on("b", { rest: 40 });
     const b = boardOf([propr(doc([half, zone], { positions: [pos("p-a", 10), pos("p-b", 12)] }))]);
-    expect(b.rows.find((r) => r.id === "a")).toMatchObject({ open: { usd: 20, r: 0.2 }, waiting: { usd: 0, r: 0 } });
-    expect(b.rows.find((r) => r.id === "b")).toMatchObject({ open: { usd: 60, r: 0.6 }, waiting: { usd: 40, r: 0.4 } });
+    expect(b.rows.find((r) => r.id === "a")).toMatchObject({ open: { usd: 21.5 }, waiting: { usd: 0, r: 0 } });
+    expect(b.rows.find((r) => r.id === "b")).toMatchObject({ open: { usd: 61.8 }, waiting: { usd: 40 } });
   });
   it("does not set a gain one stop keeps against another trade's risk", () => {
     const b = boardOf([propr(doc([on("a", { stop: 110 }), on("b")], { positions: [pos("p-a", 20), pos("p-b", 20)] }))]);
-    expect(b.open.usd).toBe(100);
-    expect(b.rows.find((r) => r.id === "a")!.cells.propr!.open).toBe(-200);
+    expect(b.open.usd).toBe(103);
+    expect(b.rows.find((r) => r.id === "a")!.cells.propr!.open).toBeCloseTo(-197);
   });
   it("says a stop is missing, and never as no risk", () => {
     const b = boardOf([propr(doc([on("a", { noStopTold: true })], { positions: [pos("p-a", 20)] }))]);
@@ -63,13 +63,33 @@ describe("the accounts' board", () => {
     expect(b.waiting).toEqual({ usd: 0, r: 0 });
     expect(boardOf([propr(doc([], { waiting, on: false, halted: "loss limit" }))])).toMatchObject({ rows: [], accounts: [{ on: false, halted: "loss limit" }] });
   });
-  it("tells of positions nobody here follows", () => {
-    expect(boardOf([propr(doc([on("a")], { positions: [pos("p-a", 20), { ...pos("x", 5), coin: "XYZ" }] }))]).accounts[0].extra).toBe(1);
+  it("tells of positions nobody here follows, beside the total too", () => {
+    expect(boardOf([propr(doc([on("a")], { positions: [pos("p-a", 20), { ...pos("x", 5), coin: "XYZ" }] }))])).toMatchObject({ extra: 1, accounts: [{ extra: 1 }] });
   });
   it("gives trades that share a position each its own part", () => {
     const own = (id: string, q: number) => on(id, { positionId: "p", shared: true, qty: q, did: { [id]: { q, px: 100, oid: id } } });
     const b = boardOf([propr(doc([own("a", 20), own("b", 10)], { positions: [pos("p", 30)] }))]);
-    expect(b.rows.map((r) => r.open.usd)).toEqual([100, 50]);
+    expect(b.rows.map((r) => r.open.usd)).toEqual([103, 51.5]);
     expect(b.accounts[0].extra).toBeUndefined();
+    // What the account holds beyond them is said once it has lasted.
+    const more = (n: number) => boardOf([propr(doc([own("a", 20), own("b", 10)], { positions: [pos("p", 45)], extra: { p: n } }))]).extra;
+    expect([more(1), more(9)]).toEqual([0, 1]);
+  });
+  it("counts a trade as the order it was until the account says what filled, not as one without a stop", () => {
+    const b = boardOf([propr(doc([on("a", { qty: undefined })], { positions: [] }))]);
+    expect(b.open).toEqual({ usd: 103, r: 1 });
+    expect(b.accounts[0].unknown).toBe(0);
+  });
+  it("goes by its own orders once its position is off the list, not by the most it ever held", () => {
+    const sold = (q: number) => on("a", { did: { in: { q: 20, px: 100, oid: "1" }, out: { q, px: 104, out: true, oid: "2" } } });
+    expect(boardOf([propr(doc([sold(10)], { positions: [] }))]).open.usd).toBe(51.5);
+    // Its whole part of a shared position is gone while the other trade holds on.
+    expect(boardOf([propr(doc([{ ...sold(20), shared: true, positionId: "p" }], { positions: [pos("p", 10)] }))]).accounts[0]).toMatchObject({ open: 0, unknown: 0 });
+  });
+  it("takes a short, a wider stop on the book and the first stop's distance as they are", () => {
+    const short = on("a", { ticket: { coin: "ABC", side: "short", entry: 100, stop: 105, target: 80, size: 20, risk: 203 }, stop: 110, soft: { tf: "4h", price: 105, hard: 110 } });
+    const b = boardOf([propr(doc([short], { positions: [{ ...pos("p-a", 20), side: "short" }] }))]);
+    expect(b.open).toEqual({ usd: 203, r: 1 });
+    expect(b.rows[0]).toMatchObject({ stop: 110, riskUnit: 5 });
   });
 });
