@@ -7,7 +7,7 @@ import { groupExits } from "@/lib/group-exits";
 import { useFold } from "@/components/fold";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { store } from "@/lib/scoped-storage";
-import { inOrder, nextSort, readSort, sortRows, type Sort, type SortBy } from "@/lib/sort-rows";
+import { accountOf, inOrder, nextSort, readSort, sortRows, type Sort, type SortBy } from "@/lib/sort-rows";
 import { tradeGrid } from "@/components/trade-line";
 import { isStop, onChart, orderName, tradeView, viewOf, type Row } from "@/lib/home-trade";
 import { currentStop } from "@shared/stops";
@@ -74,18 +74,18 @@ function useSort(id: string, allowed: SortBy[]) {
 }
 
 /** One of the two lists. With a chart open it takes the full width; `first` puts it before the other one. */
-function BookRows({ rows: given, orders, picked, setPicked, first, loading, partial, open }: { rows: Row[]; orders?: boolean; /** The row whose chart is open. */ picked?: string; setPicked: (key?: string) => void; first?: boolean; loading: boolean; partial: boolean; /** The Terminal, for who has it. */ open?: { account?: string } }) {
+function BookRows({ rows: given, filter, orders, picked, setPicked, first, loading, partial, open }: { rows: Row[]; /** The accounts shown. */ filter: string; orders?: boolean; /** The row whose chart is open. */ picked?: string; setPicked: (key?: string) => void; first?: boolean; loading: boolean; partial: boolean; /** The Terminal, for who has it. */ open?: { account?: string } }) {
   const [, navigate] = useLocation();
   const name = orders ? "Waiting to fill" : "Open trades";
   const [unfolded, toggle] = useFold(orders ? "home-waiting" : "home-open");
   const sorts = orders ? WAITING_SORTS : OPEN_SORTS;
   const [sort, setSort] = useSort(orders ? "home-waiting" : "home-open", sorts);
   // While a chart is open its list keeps its order: a price that moves doesn't move the chart.
-  const held = useRef<string[]>([]);
+  const held = useRef<{ filter: string; keys: string[] } | null>(null);
   const sorted = sortRows(given, sort, partial || loading);
-  const rows = sort && held.current.length && given.some((r) => r.key === picked) ? inOrder(sorted, held.current) : sorted;
-  useEffect(() => { held.current = rows.map((r) => r.key); });
-  const by = (next: Sort | null) => { held.current = []; setSort(next); };
+  const rows = sort && held.current?.filter === filter && given.some((r) => r.key === picked) ? inOrder(sorted, held.current.keys) : sorted;
+  useEffect(() => { held.current = { filter, keys: rows.map((r) => r.key) }; });
+  const by = (next: Sort | null) => { held.current = null; setSort(next); };
   const Turn = sort?.desc ? ArrowDown : ArrowUp;
   const head = (key: SortBy, label: ReactNode, side: string) => (
     <span className={side}>
@@ -108,7 +108,7 @@ function BookRows({ rows: given, orders, picked, setPicked, first, loading, part
             {name} <span className="font-normal text-muted-foreground">{loading ? "…" : rows.length}</span>
           </button>
         </h2>
-        {unfolded && !!rows.length && <span className="hidden text-[11px] text-muted-foreground sm:inline">● Now　│ Entry</span>}
+        {unfolded && !!rows.length && <span className={`hidden text-[11px] text-muted-foreground sm:inline ${rows.length > 1 ? "" : "mr-5"}`}>● Now　│ Entry</span>}
         {unfolded && rows.length > 1 && <DropdownMenu>
           <DropdownMenuTrigger data-fold aria-label={`Sort ${name}`} className="ml-3 mr-2 inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground sm:mr-3">
             {sort ? <>{SORTS[sort.by]}<Turn size={12}/></> : <><ArrowDownUp size={12}/>Sort</>}
@@ -152,7 +152,7 @@ function BookRows({ rows: given, orders, picked, setPicked, first, loading, part
                           <ChartCandlestick size={14} className="hidden text-muted-foreground sm:max-lg:block xl:block"/>
                         </span>
                         <span className="text-[11px] text-muted-foreground">
-                          {!r.places && r.source.startsWith("Propr") ? <><span className="sm:hidden">Propr</span><span className="max-sm:hidden">{r.source}</span></> : r.places ? r.source : r.source === COACHES_HL || r.source === OWNIT ? r.source : r.source.endsWith("Testnet") ? "Testnet" : "Personal"}
+                          {!r.places && r.source.startsWith("Propr") ? <><span className="sm:hidden">Propr</span><span className="max-sm:hidden">{r.source}</span></> : accountOf(r)}
                         </span>
                       </span>
                     </span>
@@ -418,7 +418,7 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
   const waitingHas = waiting.some((r) => r.key === waitingPicked);
   usePositionBars(terminal && !isPublic, shown.map(onChart), plans.map(onChart));
   const partial = otherIssues(issues, !!ownit);
-  const props = { loading, partial, open: terminal ? { account: accounts[0]?.name } : undefined };
+  const props = { filter, loading, partial, open: terminal ? { account: accounts[0]?.name } : undefined };
   if (isPublic) return <div className="space-y-4"><h1>Home</h1><p>Account details are hidden in public mode.</p><Link className={link} href="/journal">Journal</Link></div>;
   return (
     <div className="space-y-4" data-testid="trading-home">

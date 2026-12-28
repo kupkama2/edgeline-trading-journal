@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Row } from "../client/src/lib/home-trade";
-import { inOrder, nextSort, readSort, sortRows, valueOf, type SortBy } from "../client/src/lib/sort-rows";
+import { accountOf, inOrder, nextSort, readSort, sortRows, valueOf, type SortBy } from "../client/src/lib/sort-rows";
 
 const row = (key: string, x: Partial<Row> & { opened?: number } = {}): Row => ({ key, market: key, side: "long", source: "Propr", price: 100, size: 1, stop: 90, href: "/", ...x });
 const keys = (rows: Row[], by: SortBy, desc: boolean, partial = false) => sortRows(rows, { by, desc }, partial).map((r) => r.key).join(" ");
@@ -30,9 +30,18 @@ describe("Home's lists in the order picked", () => {
   });
 
   it("puts the nearest entry, the oldest trade and the first letter where they belong", () => {
-    expect(keys([row("far", { mark: 150 }), row("near", { mark: 101 })], "entry", false)).toBe("near far");
+    expect(keys([row("far", { price: 1, mark: 1.5 }), row("near", { price: 90000, mark: 91000 })], "entry", false)).toBe("near far");
     expect(keys([row("old", { opened: 1 }), row("new", { opened: 9 }), row("unknown")], "opened", true)).toBe("new old unknown");
+    // On two accounts it began with the first of them.
+    const both = row("both", { opened: 9, places: [row("a", { opened: 9 } as Partial<Row>), row("b", { opened: 2 } as Partial<Row>)] });
+    expect(keys([row("mid", { opened: 5 }), both], "opened", false)).toBe("both mid");
     expect(keys([row("ZEC"), row("BTC")], "market", false)).toBe("BTC ZEC");
+  });
+
+  it("sorts accounts by the name the row shows", () => {
+    const rows = [row("d", { source: "Vantage · Journal" }), row("c", { source: "Propr · Auto" }), row("b", { source: "Apex" }), row("a", { source: "Ownit" })];
+    expect(rows.map(accountOf)).toEqual(["Personal", "Propr · Auto", "Personal", "Ownit"]);
+    expect(keys(rows, "account", false)).toBe("a d b c");
   });
 
   it("changes neither the list it was given nor the order of equals", () => {
