@@ -4,6 +4,7 @@ import { createServer, type Server } from "node:http";
 import type { Turn } from "../server/read-turn";
 
 /** The candles a trade's high and low are read from, answered when the test says so. */
+let quick = false;
 const reads: { symbol: string; lane?: string; answer: (bars: { h: number; l: number }[]) => void; fail: () => void }[] = [];
 vi.mock("../server/candles", async (original) => ({
   ...(await original<typeof import("../server/candles")>()),
@@ -15,6 +16,7 @@ vi.mock("../server/candles", async (original) => ({
         answer: (bars) => done({ candles: bars.map((b) => ({ t: at - 60_000, o: 100, c: 100, v: 1, ...b })) }),
         fail: () => fail(new Error("refused")),
       });
+      if (quick) reads[reads.length - 1].answer([{ h: 120, l: 95 }]);
     }),
 }));
 
@@ -85,4 +87,19 @@ describe.skipIf(!DB)("the marks while a trade's candles queue at the venue", () 
     // A failed read is not asked again at once either.
     expect(reads).toHaveLength(2);
   });
+
+  it("has them in the same answer when the candles come at once, and nothing of before a refresh", async () => {
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => now + 6 * 60_000);
+    expect(await marks()).toMatchObject({ hi: 111, lo: 99 });
+    expect(reads).toHaveLength(3);
+    // Asked again from scratch while that read still queues: its answer is no longer wanted.
+    await fetch(`${base}/api/markets/refresh`, { method: "POST" });
+    quick = true;
+    expect(await marks()).toMatchObject({ price: 105, hi: 120, lo: 95 });
+    reads[2].answer([{ h: 500, l: 1 }]);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(await marks()).toMatchObject({ price: 105, hi: 120, lo: 95 });
+    expect(reads).toHaveLength(4);
+  }, 30_000);
 });

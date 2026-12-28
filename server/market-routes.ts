@@ -66,7 +66,7 @@ const EXCURSION_WAIT_MS = 500;
 function readExcursion(key: string, pair: PairRef, from: number, at: number): Promise<void> {
   const flying = excursionReads.get(key);
   if (flying) return flying;
-  const run = (async () => {
+  const run: Promise<void> = (async () => {
     const age = at - from;
     const interval = age <= 2 * 86_400_000 ? "15m" : age <= 30 * 86_400_000 ? "1h" : "4h";
     const old = excursionHeld.get(key);
@@ -78,11 +78,21 @@ function readExcursion(key: string, pair: PairRef, from: number, at: number): Pr
     } catch {
       // No history to read: the bar shows where price is, not where it went.
     }
+    return held;
+  })().then((held) => {
+    // Everything was asked for again meanwhile: this read is of before that.
+    if (excursionReads.get(key) !== run) return;
     if (excursionHeld.size > 500) excursionHeld.clear();
     excursionHeld.set(key, held);
-  })().finally(() => excursionReads.delete(key));
+    excursionReads.delete(key);
+  });
   excursionReads.set(key, run);
   return run;
+}
+
+function forgetExcursions(): void {
+  excursionHeld.clear();
+  excursionReads.clear();
 }
 
 /**
@@ -477,7 +487,7 @@ export function registerMarketRoutes(app: Express): void {
     // prices looked wrong hands back the same held prices.
     forgetRefusals();
     lastReadable.clear();
-    excursionHeld.clear();
+    forgetExcursions();
     // The live series too: a price read again from the venue, not cut from what is held (server/bar-store.ts).
     forgetBars();
     const [cat, hl] = await Promise.all([
@@ -730,7 +740,7 @@ export function registerMarketRoutes(app: Express): void {
       forgetRefusals();
       forgetCandles();
       lastReadable.clear();
-      excursionHeld.clear();
+      forgetExcursions();
     }
     const cat = await ensureCatalogue(force).catch(() => []);
     const hl = await ensureHyperliquid(force).catch(() => []);
