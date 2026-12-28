@@ -1,4 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
+import { CALL_LINKS } from "@/components/propr-act";
+import { useLayout } from "@/lib/layout";
 import { usePublicMode } from "@/lib/public-mode";
 import type { CallLink, CallLinks as Links, LinkState } from "@shared/call-audit";
 import type { CoachTrade } from "@shared/call-sheet-view";
@@ -8,21 +10,22 @@ import { tradeReading } from "@shared/trade-reading";
 export const LINK_WORD: Record<LinkState, string> = {
   waiting: "waiting", order: "order out", open: "open", closed: "closed", unfilled: "not filled", skipped: "skipped", sent: "sent", off: "off", none: "not in",
 };
-const LINKS = ["/api/call-sheet/links"];
 type Venue = keyof Links;
 const NAME: Record<Venue, string> = { pilot: "Pilot", propr: "Propr" };
 
-/** Asked again while the page is open. One place asks: a row each would be hundreds of clocks. */
+/** V5 only, as its rows are. Asked again while the page is open. One place asks: a row each would be hundreds of clocks. */
 export function useCallLinksClock() {
   const { isPublic } = usePublicMode();
-  useQuery<Links>({ queryKey: LINKS, enabled: !isPublic, refetchInterval: 30_000, refetchOnWindowFocus: true });
+  const focus = useLayout().version === "v5";
+  useQuery<Links>({ queryKey: CALL_LINKS, enabled: focus && !isPublic, refetchInterval: 30_000, refetchOnWindowFocus: true });
 }
 
 /** One call in Pilot and Propr. Undefined where nothing is known: not read yet, no record kept, or a visitor looking. */
 export function useCallLink(id: string): Partial<Record<Venue, CallLink>> {
   const { isPublic } = usePublicMode();
+  const focus = useLayout().version === "v5";
   const { data } = useQuery<Links, Error, Partial<Record<Venue, CallLink>>>({
-    queryKey: LINKS, enabled: !isPublic, staleTime: 30_000,
+    queryKey: CALL_LINKS, enabled: focus && !isPublic, staleTime: 30_000,
     // A row is drawn anew only when its own call changes.
     select: (d) => ({ ...(d.pilot && { pilot: d.pilot[id] ?? { state: "none" } }), ...(d.propr && { propr: d.propr[id] ?? { state: "none" } }) }),
   });

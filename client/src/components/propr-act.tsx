@@ -5,6 +5,8 @@ import type { DeskAct, DeskCheck } from "@shared/propr-desk";
 import { apiRequest } from "@/lib/queryClient";
 
 export const PROPR_LIVE = ["/api/call-sheet/propr/live"];
+/** How each call stands in Pilot and Propr: asked again after anything done on the account. */
+export const CALL_LINKS = ["/api/call-sheet/links"];
 export const PROPR_DESK = ["/api/call-sheet/propr/desk"];
 
 /** When something was last pressed (ms): the page asks sooner for a while after (livePollMs). */
@@ -81,6 +83,7 @@ export function useProprSend(card: string) {
     }
     void qc.invalidateQueries({ queryKey: PROPR_LIVE });
     void qc.invalidateQueries({ queryKey: PROPR_DESK });
+    void qc.invalidateQueries({ queryKey: CALL_LINKS });
     return ok;
   };
   return { ...state, send };

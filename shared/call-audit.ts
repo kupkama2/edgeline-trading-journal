@@ -60,7 +60,8 @@ export function pilotOutcome(id: string, t: CoachTrade | undefined, doc: PilotDo
     const via = p.strategy ?? (p.via === "trigger" ? "condition" : p.via === "stop" ? "breakout" : p.via);
     const reason = p.strategy ? "Level strategy" : p.tier === 2 ? "Inferred levels" : "Coach levels";
     return {
-      state: p.state === "done" ? p.filledAt ? "closed" : "unfilled" : p.state,
+      // Switched off, a trade that waits is waited for by nobody.
+      state: p.state === "done" ? p.filledAt ? "closed" : "unfilled" : p.state === "waiting" && !enabled ? "off" : p.state,
       box:paperBox(p),
       status: p.state === "done" ? p.filledAt ? "Closed" : "Unfilled" : p.state === "open" ? "Filled" : "Waiting",
       detail: [reason, via, p.how].filter(Boolean).join(" · "),
@@ -104,7 +105,8 @@ export function proprOutcome(id: string, t: CoachTrade | undefined, doc: ProprLi
   };
   if (d) return { state: d.ticket ? "sent" : "skipped", status: d.ticket ? "Approved" : "Skipped", detail: d.why || (d.ticket ? "Ticket recorded. No fill record" : "No reason saved"), at: Date.parse(d.at) };
   // Switched off, nothing is waited for: the list is as it was when it stopped.
-  if (w) return { state: doc?.on ? "waiting" : "off", status: doc?.on ? "Waiting" : "Last waiting", detail: w.cond || (w.off != null ? (w.off * 100).toFixed(1) + "% from entry" : "Awaiting entry conditions") };
+  const works = enabled && !!doc?.on;
+  if (w) return { state: works ? "waiting" : "off", status: works ? "Waiting" : "Last waiting", detail: w.cond || (w.off != null ? (w.off * 100).toFixed(1) + "% from entry" : "Awaiting entry conditions") };
   const posted = t && saidSec(t);
   const detail = !doc ? "No live record available" : !enabled || !doc.on ? doc.halted || "Automation is currently off"
     : t?.wallet ? "Wallet calls are excluded" : t && posted == null ? "Missing post time"
@@ -117,7 +119,7 @@ export type CallLink = { state: LinkState; why?: string; /** Of a paper trade: i
 /** By the call's id. A record that is not kept at all is null: nothing can be said of any call then. */
 export type CallLinks = { pilot: Record<string, CallLink> | null; propr: Record<string, CallLink> | null };
 
-export function callLinks(pilot: PilotDoc | null, live: ProprLive | null, now: number): CallLinks {
+export function callLinks(pilot: PilotDoc | null, live: ProprLive | null, on: { pilot: boolean; propr: boolean }, now: number): CallLinks {
   const all = <T extends { id: string }>(lists: (T[] | undefined)[], one: (id: string) => CallLink) => {
     const out: Record<string, CallLink> = {};
     for (const { id } of lists.flatMap((l) => l ?? [])) out[id] ??= one(id);
@@ -128,10 +130,10 @@ export function callLinks(pilot: PilotDoc | null, live: ProprLive | null, now: n
     pilot: pilot && all([pilot.positions], (id) => {
       const p = pilot.positions.find((x) => x.id === id)!;
       const pending = p.state === "waiting" && (p.firstAs ? p.first == null || p.via === "trigger" : !p.via || p.via === "trigger");
-      return { ...link(pilotOutcome(id, undefined, pilot, true, now), p.how && p.filledAt && p.r != null ? `${p.how} · ${fmtR(p.r)}` : p.how), ...(pending ? { cond: true as const } : {}) };
+      return { ...link(pilotOutcome(id, undefined, pilot, on.pilot, now), p.how && p.filledAt && p.r != null ? `${p.how} · ${fmtR(p.r)}` : p.how), ...(pending ? { cond: true as const } : {}) };
     }),
     propr: live && all<{ id: string }>([live.trades, live.waiting, live.decisions], (id) => {
-      const o = proprOutcome(id, undefined, live, true, now);
+      const o = proprOutcome(id, undefined, live, on.propr, now);
       return link(o, o.state === "closed" || o.state === "unfilled" ? live.trades.find((x) => x.id === id)?.how : ["waiting", "skipped"].includes(o.state) ? o.detail : undefined);
     }),
   };

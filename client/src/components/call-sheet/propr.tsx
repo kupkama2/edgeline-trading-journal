@@ -19,7 +19,7 @@ import { deskRisk, managedPosition, ownRisk, riskText, type ManagedPosition } fr
 import { cutSeen, cutWaits, fillCost, fillTally, liveCurve, livePart, livePollMs, scaleWanted, severalOn, type PaperTrade, type LivePosition, type LiveTest, type LiveTrade, type ProprLive } from "@shared/propr-live";
 import { isHand, shortCoin, type Desk, type DeskAct, type DeskOrder, type DeskPosition } from "@shared/propr-desk";
 import { hlWire } from "@shared/hl-orders";
-import { PROPR_DESK, PROPR_LIVE, ProprAct, lastPress, plain, useProprSend } from "@/components/propr-act";
+import { CALL_LINKS, PROPR_DESK, PROPR_LIVE, ProprAct, lastPress, plain, useProprSend } from "@/components/propr-act";
 import { ChallengeRange } from "@/components/challenge-range";
 import { EquityCurve } from "@/components/equity-curve";
 import { SymbolIcon } from "@/components/symbol-icon";
@@ -43,9 +43,9 @@ type Waiting = NonNullable<ProprLive["waiting"]>[number];
 const SHOWN = 20;
 const LIVE = PROPR_LIVE;
 
-const Row = ({ id, coach, instrument, side, at, cls = "", children }: { id: string; coach: string; instrument: string; side: string; at: string | number; cls?: string; children: React.ReactNode }) => (
+const Row = ({ id, coach, instrument, side, at, cls = "", children }: { id: string; coach: string | null; instrument: string; side: string; at: string | number; cls?: string; children: React.ReactNode }) => (
   <div className="flex items-center gap-3 px-1 py-1.5 text-sm tabular-nums" data-testid={`propr-row-${id}`}>
-    <span className="w-28 shrink-0 truncate text-muted-foreground max-sm:hidden">{coach}</span>
+    {coach != null && <span className="w-28 shrink-0 truncate text-muted-foreground max-sm:hidden">{coach}</span>}
     <span className="w-16 shrink-0 truncate font-medium">{instrument}</span>
     <span className="w-12 shrink-0"><SideWord side={side} /></span>
     <span className="shrink-0 text-[11px] text-muted-foreground">{fmtCallTime(at)}</span>
@@ -55,9 +55,10 @@ const Row = ({ id, coach, instrument, side, at, cls = "", children }: { id: stri
 /** A call not taken, or what would have been sent for it, and why. Its call a click away, where the sheet still has it. */
 function SkipRow({ x, sheet, go }: { x: ProprDecision; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
   const [shown, setShown] = useState(false);
+  const focus = useLayout().version === "v5";
   const call = sheet.ctx.trades.find((t) => t.id === x.id);
-  const row = <Row id={x.id} coach={coachName(sheet.ctx, x.source)} instrument={x.instrument} side={x.side} at={x.at} cls={x.ticket ? "" : "text-muted-foreground"}>{x.ticket ? fmtFees(x.ticket.risk) : x.why}</Row>;
-  if (!call) return row;
+  const row = <Row id={x.id} coach={focus ? coachName(sheet.ctx, x.source) : null} instrument={x.instrument} side={x.side} at={x.at} cls={x.ticket ? "" : "text-muted-foreground"}>{x.ticket ? fmtFees(x.ticket.risk) : x.why}</Row>;
+  if (!focus || !call) return row;
   return (
     <div>
       <button type="button" onClick={() => setShown((v) => !v)} aria-expanded={shown} className="block w-full text-left hover:bg-secondary/50">{row}</button>
@@ -293,6 +294,7 @@ export const TradeRow = memo(function TradeRow({ start = false, t, mid, pos, pap
       () => true,
       (e) => (setErr(plain(e)), false),
     );
+    void qc.invalidateQueries({ queryKey: CALL_LINKS });
     await qc.invalidateQueries({ queryKey: LIVE });
     setBusy(false);
     return ok;
@@ -324,6 +326,7 @@ export const TradeRow = memo(function TradeRow({ start = false, t, mid, pos, pap
         setErr(plain(e));
       }
     }
+    void qc.invalidateQueries({ queryKey: CALL_LINKS });
     await qc.invalidateQueries({ queryKey: LIVE });
     setBusy(false);
   };
@@ -484,6 +487,7 @@ function Live({ d, unread, sheet, go, only }: { /** One trade alone, opened, as 
     } catch (e) {
       setErr(plain(e));
     }
+    void qc.invalidateQueries({ queryKey: CALL_LINKS });
     await qc.invalidateQueries({ queryKey: LIVE });
     setBusy(null);
   };
@@ -580,22 +584,33 @@ function Live({ d, unread, sheet, go, only }: { /** One trade alone, opened, as 
         {extra}
       </section>
     );
+  const stale = old && <span className="text-xs text-amber-500">read {fmtCallTime(d.at! / 1000)}</span>;
+  // What is wrong with the account is said on one trade's page too: its price and its controls stand on the same reading.
+  const wrong = <>
+    {deskErr && <p className="text-xs text-loss">The account's orders could not be read: {plain(deskErr, true)}</p>}
+    {(err ?? d.halted ?? failed) && <p className="text-xs text-loss" data-testid="propr-problem">{err ?? d.halted ?? `Test failed: ${failed}`}</p>}
+  </>;
   if (only) {
     const one = [open, resting, done].map((l) => l.filter((t) => t.id === only)).find((l) => l.length);
     const waits = d.waiting.find((w) => w.id === only);
     if (one || waits) return (
       <section className="space-y-3" data-testid="propr-one">
-        <a href="#/calls/propr" className="text-xs text-sky-400 underline-offset-2 hover:underline">← All trades</a>
+        <div className="flex flex-wrap items-center gap-3">
+          <a href="#/calls/propr" className="text-xs text-sky-400 underline-offset-2 hover:underline">← All trades</a>
+          {!d.on && <span className="text-xs text-muted-foreground">Automation off</span>}
+          {stale}
+        </div>
+        {wrong}
         {one ? group({ open: "Open", resting: "Orders", done: "Closed" }[one[0].state], one) : <WaitRow key={only} start w={waits!} sheet={sheet} go={go} />}
       </section>
     );
   }
   return (
     <section className="space-y-5" data-testid="propr-live">
-      {only && <p className="text-xs text-muted-foreground">That call has no order or trade on Propr.</p>}
+      {only && <p className="text-xs text-muted-foreground">{d.trades.some((t) => t.id === only) ? "Its order did not fill." : "That call has no order or trade on Propr."}</p>}
       <div className="flex flex-wrap items-center gap-2">
         <h3 className={title}>Live account <span className="font-normal normal-case tracking-normal">{d.size > 0 ? `${fmtFees(d.size)} · ` : ""}{d.on ? "Automation on" : "Automation off"}</span></h3>
-        {old && <span className="text-xs text-amber-500">read {fmtCallTime(d.at! / 1000)}</span>}
+        {stale}
         <span className="ml-auto flex flex-wrap justify-end gap-2">
           {d.on && <button type="button" aria-expanded={adding} onClick={() => setAdding((x) => !x)} className="rounded-md border border-border px-3 py-2 text-xs font-medium hover:bg-secondary" data-testid="propr-new-open">New trade</button>}
           {ready && d.testOther?.state !== "passed" && button("testOther", "Test other markets", false)}
@@ -609,8 +624,7 @@ function Live({ d, unread, sheet, go, only }: { /** One trade alone, opened, as 
         </span>
       </div>
       {d.on && adding && <NewTrade />}
-      {deskErr && <p className="text-xs text-loss">The account's orders could not be read: {plain(deskErr, true)}</p>}
-      {(err ?? d.halted ?? failed) && <p className="text-xs text-loss" data-testid="propr-problem">{err ?? d.halted ?? `Test failed: ${failed}`}</p>}
+      {wrong}
       {d.size > 0 && d.total != null && (
         <div className="space-y-4 rounded-xl border border-card-border bg-card p-4 shadow-sm">
           <div className="grid items-center gap-x-8 gap-y-4 md:grid-cols-[auto_minmax(0,1fr)]">

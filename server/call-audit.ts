@@ -86,7 +86,7 @@ export async function callAudit(req: Request, res: Response) {
 export async function callLinksRoute(_req: Request, res: Response) {
   res.set("Cache-Control", "private, no-cache");
   const [pilot, live] = await Promise.all([read<PilotDoc>("meta", "pilot"), read<ProprLive>("meta", "proprLive")]);
-  res.json(callLinks(pilot, live, Date.now()));
+  res.json(callLinks(pilot, live, { pilot: process.env.PILOT !== "off", propr: process.env.PROPR_LIVE !== "off" }, Date.now()));
 }
 
 // Same private collection used by the chat. Return metadata only, never lesson bodies.

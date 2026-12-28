@@ -108,14 +108,18 @@ it("lists how each call stands in Pilot and Propr, telling a wait from an order 
   const live = { on: true, account: "private", waiting: [{ id: "waits", cond: "first below 90" }],
     trades: [{ id: "rests", state: "resting", ticket: { entry: 100 }, at: 1 }, { id: "won", state: "open", filledAt: 2, ticket: {}, pnl: 77 }],
     decisions: [{ id: "never", ticket: null, why: "seen too late", at: post.postedAt }, { id: "rests", ticket: {}, at: post.postedAt }] };
-  const links = callLinks(pilot as never, live as never, now);
+  const on = { pilot: true, propr: true };
+  const links = callLinks(pilot as never, live as never, on, now);
   expect(links.pilot).toEqual({
     waits: { state: "waiting", cond: true }, step: { state: "waiting", cond: true }, rests: { state: "waiting" },
     won: { state: "closed", why: "target · +1.30R" }, never: { state: "unfilled", why: "expired" },
   });
   expect(links.propr).toEqual({ waits: { state: "waiting", why: "first below 90" }, rests: { state: "order" }, won: { state: "open" }, never: { state: "skipped", why: "seen too late" } });
   // Switched off, its list of waiting calls is only what it was when it stopped.
-  expect(callLinks(null, { ...live, on: false } as never, now)).toMatchObject({ pilot: null, propr: { waits: { state: "off" } } });
+  expect(callLinks(null, { ...live, on: false } as never, on, now)).toMatchObject({ pilot: null, propr: { waits: { state: "off" } } });
+  // The same with the server's own switch off. An order that is out, or a trade that is on, still is.
+  const off = callLinks(pilot as never, live as never, { pilot: false, propr: false }, now);
+  expect([off.pilot!.waits.state, off.pilot!.won.state, off.propr!.waits.state, off.propr!.rests.state, off.propr!.won.state]).toEqual(["off", "closed", "off", "order", "open"]);
   db.set("meta/proprLive", JSON.stringify(live));
   const res = { set: vi.fn(), json: vi.fn() };
   await callLinksRoute({} as never, res as never);
