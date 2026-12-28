@@ -19,6 +19,8 @@ export interface Meant {
   moved?: { stop?: number | null; target?: number | null };
 }
 const TOGETHER = 2 * 3600_000;
+/** Got into this close together, a price that has run is still the same trade: the stop says so. By how many of the nearer stop's distance. */
+const CHASED = { within: 30 * 60_000, by: 1.5 };
 const near = (a: number, b: number, off: number) => Math.abs(a - b) <= off;
 const name = (s: string) => s.replace(/^[a-z]+:/, "").trim().toUpperCase();
 
@@ -27,7 +29,8 @@ const names = (m: Meant) => [m.symbol, ...(m.coin ? [m.coin] : [])].map(name);
 /** How far apart the entries are, or null when they are not one trade. */
 export function sameTrade(a: Meant, b: Meant): number | null {
   if (!names(a).some((x) => names(b).includes(x)) || a.side !== b.side || !(a.entry > 0) || !(b.entry > 0) || a.stop == null || b.stop == null) return null;
-  if (b.at - (a.to ?? a.at) > TOGETHER || a.at - (b.to ?? b.at) > TOGETHER) return null;
+  const later = Math.max(b.at - (a.to ?? a.at), a.at - (b.to ?? b.at));
+  if (later > TOGETHER) return null;
   const wide = Math.min(Math.abs(a.entry - a.stop), Math.abs(b.entry - b.stop));
   // Each venue rounds a price to its own step.
   const step = Math.max(a.entry * 0.0002, wide * 0.02);
@@ -35,5 +38,6 @@ export function sameTrade(a: Meant, b: Meant): number | null {
   const same = (k: "stop" | "target") => was(a, k).some((x) => was(b, k).some((y) => (x == null || y == null ? x === y : near(x, y, step))));
   if (!same("stop") || !same("target")) return null;
   const apart = Math.abs(a.entry - b.entry);
-  return apart <= Math.max(a.entry * 0.005, wide / 4) ? apart : null;
+  const right = (a.entry - a.stop) * (b.entry - b.stop) > 0;
+  return apart <= Math.max(a.entry * 0.005, wide / 4) || (right && later <= CHASED.within && apart <= wide * CHASED.by) ? apart : null;
 }

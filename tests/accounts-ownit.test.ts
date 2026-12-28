@@ -71,21 +71,21 @@ describe("Ownit on the accounts' board", () => {
     });
     it("follows an order into its fill as one trade, counted once", () => {
       const doc = follow();
-      seeOwn(doc, snap([], [{ price: "50" }, { price: "47" }]), NOW - 60_000);
+      seeOwn(doc, snap([], [{ price: "50" }, { price: "47", stop: "44" }]), NOW - 60_000);
       const [ref, other] = doc.own!.list.map((t) => t.ref);
       expect(row(doc)[0].cells.ownit).toMatchObject({ state: "order", rest: 20 });
       // Some of it, then all.
-      seeOwn(doc, snap([{ size: 1 }], [{ price: "50", filled: 0.25 }, { price: "47" }]), NOW - 40_000);
+      seeOwn(doc, snap([{ size: 1 }], [{ price: "50", filled: 0.25 }, { price: "47", stop: "44" }]), NOW - 40_000);
       expect(row(doc)[0]).toMatchObject({ open: { usd: 5, r: 0.25 }, waiting: { usd: 15, r: 0.75 } });
       // His word on it is for both parts, and holds when it is whole.
       const apart = () => joinHand([ownitView(doc, NOW)], ownitHand(doc, NOW), [call], { [ref]: null });
       expect([apart().loose.filter((h) => h.ref === ref).length, boardOf(apart().views).rows.length]).toEqual([1, 0]);
-      seeOwn(doc, snap([{}], [{ price: "47" }]), NOW - 20_000);
+      seeOwn(doc, snap([{}], [{ price: "47", stop: "44" }]), NOW - 20_000);
       expect(row(doc)[0]).toMatchObject({ open: { usd: 20 }, waiting: { usd: 0 } });
       expect(apart().loose.map((h) => h.ref)).toContain(ref);
       const once = follow();
-      seeOwn(once, snap([], [{ price: "50" }, { price: "47" }]), NOW - 60_000);
-      seeOwn(once, snap([{}], [{ price: "47" }]), NOW);
+      seeOwn(once, snap([], [{ price: "50" }, { price: "47", stop: "44" }]), NOW - 60_000);
+      seeOwn(once, snap([{}], [{ price: "47", stop: "44" }]), NOW);
       expect(once.own!.list.map((t) => [t.ref, t.open])).toEqual([[other, false], [ref, true]]);
       expect(ownitHand(once, NOW)[1]).toMatchObject({ to: NOW });
     });
@@ -102,6 +102,26 @@ describe("Ownit on the accounts' board", () => {
       seeOwn(doc, snap([{ size: 3, entry: "55" }]), NOW + 20_000);
       expect(doc.own!.list[0].since).toBe(NOW + 20_000);
     });
+    it("measures an order from the stop it has now, and one that filled from the stop it filled with", () => {
+      const doc = follow();
+      seeOwn(doc, snap([], [{ price: "50" }]), NOW - 60_000);
+      seeOwn(doc, snap([], [{ price: "45", stop: "40", target: "70" }]), NOW - 40_000);
+      expect(row(doc, [{ ...call, entry: 45, stop: 40 }])[0]).toMatchObject({ waiting: { usd: 20, r: 1 } });
+      seeOwn(doc, snap([{ entry: "45", stop: "40" }]), NOW - 20_000);
+      seeOwn(doc, snap([{ entry: "45", stop: "42.5" }]), NOW);
+      expect(row(doc, [{ ...call, entry: 45, stop: 40 }])[0]).toMatchObject({ open: { usd: 10, r: 0.5 } });
+    });
+    it("keeps the other orders as one fills into a position, though the list of orders was missed", () => {
+      const doc = follow();
+      seeOwn(doc, snap([{}], [{ price: "49" }, { price: "48" }]), NOW - 60_000);
+      const refs = doc.own!.list.map((t) => t.ref);
+      seeOwn(doc, snap([{ size: 8, entry: "49.5" }]), NOW - 40_000);
+      seeOwn(doc, snap([{ size: 8, entry: "49.5" }], [{ price: "48" }]), NOW - 20_000);
+      expect(doc.own!.list.map((t) => t.ref)).toEqual([refs[1], refs[2]]);
+      // Added to with the browser closed: his exits tell it.
+      seeOwn(doc, snap([{ size: 12, entry: "49" }]), NOW + HOUR);
+      expect(doc.own!.list[0].ref).toBe(refs[2]);
+    });
     it("knows an order again whose price was moved, and one the page missed once", () => {
       const doc = follow();
       seeOwn(doc, snap([{ entry: "46" }], [{}]), NOW);
@@ -116,9 +136,10 @@ describe("Ownit on the accounts' board", () => {
       const doc = follow();
       seeOwn(doc, snap([{}]), NOW - HOUR);
       expect(ownitHand(doc, NOW)).toHaveLength(1);
-      doc.on = false;
-      expect(ownitHand(doc, NOW)).toEqual([]);
-      expect(ownitHand(doc, NOW - HOUR + 60_000)).toHaveLength(1);
+      expect(ownitView(doc, NOW).at).toBe(NOW);
+      expect(ownitHand(doc, NOW + 12 * HOUR)).toEqual([]);
+      seeOwn(doc, { ...snap(), account: "other" }, NOW);
+      expect(doc.own!.list).toEqual([]);
       const mixed = follow({ trades: [trade()] });
       seeOwn(mixed, snap([{ coin: "ABC", size: 50 }]), NOW);
       expect(ownitView(mixed, NOW).extra).toBeUndefined();

@@ -135,7 +135,6 @@ export function registerOwnitFollowRoutes(app: Express): void {
             if (d.on) return { message: "Ownit shows another account than it was started on. Stop first." };
             // Those stay with their own stops and targets where they are.
             for (const t of running(d)) Object.assign(t, { state: "done", doneAt: 0, why: "on another Ownit account" });
-            d.own = undefined;
           }
           if (!d.on) d.from = now;
           Object.assign(d, { on: true, runner: w.runner, account: w.snap.account, size: w.snap.size, halted: undefined, flat: undefined, low: 0, note: undefined, wanted: {} });

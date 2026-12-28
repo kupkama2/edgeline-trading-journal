@@ -16,7 +16,7 @@ export interface OwnTrade {
   entry: number;
   stop: number | null;
   target: number | null;
-  /** The stop and target it was first seen with. */
+  /** The stop and target it was got into with: as an order, those it has now. */
   first: { stop: number | null; target: number | null };
   /** When it was first seen (ms), and whether it was there already when reading began: Ownit gives no times. */
   since: number;
@@ -28,6 +28,8 @@ export interface OwnTrade {
 }
 export interface OwnTrades {
   at: number;
+  /** The account they are on. */
+  account?: string;
   list: OwnTrade[];
   beside?: number;
 }
@@ -53,6 +55,8 @@ const filledFrom = (order: Seen, t: Seen) => !order.open && t.open && sameWay(or
 export function seeOwn(doc: OwnitLive, snap: OwnitSnap, now: number): void {
   const follows = running(doc).filter((t) => t.state !== "new");
   const ours = new Set(follows.map((t) => base(t.coin)));
+  // Another account's are none of these.
+  if (doc.own && (doc.own.account ?? snap.account) !== snap.account) doc.own = undefined;
   const before = !doc.own || now - doc.own.at > GAP;
   const exit = (kind: "stop" | "target", p: Pick<Seen, "coin" | "long">) => {
     const all = snap.orders.filter((o) => o.kind === kind && sameWay(o, p));
@@ -63,9 +67,9 @@ export function seeOwn(doc: OwnitLive, snap: OwnitSnap, now: number): void {
   const positions: Seen[] = free(snap.positions).flatMap((p) => (Number(p.entry) > 0 ? [{ coin: p.coin, long: p.long, open: true, size: p.size, entry: Number(p.entry), stop: num(p.stop ?? exit("stop", p)), target: num(p.target ?? exit("target", p)) }] : []));
   const old = (doc.own?.list ?? []).filter((t) => !ours.has(base(t.coin)));
   const list: OwnTrade[] = [];
-  /** Positions new or larger than at the last reading: an order may have gone into them. */
-  const grown: Seen[] = [];
-  const keep = (was: OwnTrade, t: Seen) => list.push(Object.assign(was, t, { whole: Math.max(was.whole, t.size), gone: 0 }));
+  /** Positions new or larger than at the last reading, and by how much: an order may have gone into them. */
+  const grown: { t: Seen; by: number }[] = [];
+  const keep = (was: OwnTrade, t: Seen) => list.push(Object.assign(was, t, { whole: Math.max(was.whole, t.size), gone: 0 }, t.open ? {} : { first: { stop: t.stop, target: t.target } }));
   const known = (t: Seen, is: (was: OwnTrade) => boolean) => old.filter((x) => !list.includes(x) && sameWay(x, t) && is(x)).sort((a, b) => Math.abs(a.entry - t.entry) - Math.abs(b.entry - t.entry))[0];
   const add = (t: Seen, of?: OwnTrade) => {
     const ref = `ownit:${t.coin}:${t.long ? "long" : "short"}:${now}`;
@@ -83,9 +87,10 @@ export function seeOwn(doc: OwnitLive, snap: OwnitSnap, now: number): void {
     else add(t);
   }
   for (const t of positions) {
-    // At another price it is the same one only if it was added to since the last reading.
-    const was = known(t, (x) => x.open && (atPrice(t.entry, x.entry) || (!before && !x.gone && t.size > x.size * 1.001)));
-    if (!was || t.size > was.size) grown.push(t);
+    // At another price it is the same one only if it was added to: seen at the last reading, or with the exits it had.
+    const added = (x: OwnTrade) => t.size > x.size * 1.001 && ((!before && !x.gone) || (t.stop != null && t.stop === x.stop && t.target === x.target));
+    const was = known(t, (x) => x.open && (atPrice(t.entry, x.entry) || added(x)));
+    if (!was || t.size > was.size) grown.push({ t, by: t.size - (was?.size ?? 0) });
     if (was) {
       keep(was, t);
       continue;
@@ -97,13 +102,21 @@ export function seeOwn(doc: OwnitLive, snap: OwnitSnap, now: number): void {
   // Beside its filled part, an order is only for what is left.
   for (const t of list) if (!t.open && list.some((x) => x.open && x.ref === t.ref)) t.whole = t.size;
   // Another position has its place, or as an order it went into one that grew: kept, it would count twice.
-  for (const t of old) if (!list.includes(t) && !(t.open ? positions : grown).some((p) => sameWay(p, t)) && (t.gone = (t.gone ?? 0) + 1) < GONE) list.push(t);
+  const into = (t: OwnTrade) => {
+    const p = grown.find((x) => sameWay(x.t, t) && t.size <= x.by * 1.01);
+    if (p) p.by -= t.size;
+    return !!p;
+  };
+  // The nearest to be reached first.
+  for (const t of old.filter((x) => !list.includes(x)).sort((a, b) => (b.entry - a.entry) * (a.long ? 1 : -1)))
+    if (!(t.open ? positions.some((p) => sameWay(p, t)) : into(t)) && (t.gone = (t.gone ?? 0) + 1) < GONE) list.push(t);
   const beside = snap.positions.filter((p) => ours.has(base(p.coin)) && p.size > follows.filter((t) => sameWay(t, p)).reduce((x, t) => x + t.size, 0) * 1.01).length;
-  doc.own = { at: now, list, ...(beside ? { beside } : {}) };
+  doc.own = { at: now, account: snap.account, list, ...(beside ? { beside } : {}) };
 }
 
-/** Nothing reads Ownit any more: what was there then says nothing of now. */
-const over = (doc: OwnitLive, now: number) => !doc.on && !running(doc).length && now - (doc.own?.at ?? 0) > GAP;
+/** Not read for this long, what was there says nothing of now. Before that the page says when it was read (ms). */
+const OLD = 12 * 3600_000;
+const over = (doc: OwnitLive, now: number) => now - (doc.own?.at ?? 0) > OLD;
 /** Positions on the follower's markets that hold more than its trades. */
 export const ownitBeside = (doc: OwnitLive, now: number): number => (over(doc, now) ? 0 : doc.own?.beside ?? 0);
 /** As the board takes them. */
