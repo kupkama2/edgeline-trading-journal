@@ -107,6 +107,9 @@ describe("pilot: one trade through the bars", () => {
     expect(voidOf({ ...t, firstPrice: 46500, trigger: "only if BTC drops there before taking out 51,100" } as CoachTrade)?.price).toBe(51100);
     expect(voidOf({ ...t, firstPrice: 46500, trigger: "only a long if we dip before reaching 51.1k." } as CoachTrade)?.price).toBe(51100);
     for (const x of ["only before taking 110% of it", "only before breaking 150m high", "only before reaching 98", "only before the close", "back above 100", "only before taking out 1100", "only before touching the 110 EMA", "only before taking 110 points", "dip to 99 before taking out 110", "doesn't matter if it dips before taking out 110"]) expect(says(x), x).toBeNull();
+    expect(says("only if it drops to 98.5 before taking out 110.5")?.price).toBe(110.5);
+    // The owner's condition may lie past the coach's ending price: that one still ends it.
+    expect(says("4h close above 112", { condBy: "you", triggerPrice: 112, triggerDir: "above", coachTrigger: "only if it dips before taking out 110" })?.price).toBe(110);
     // His own entry or trigger is not what ends it.
     expect(says("only if it dips to 99 before breaking above 100")).toBeNull();
     expect(says("only if it dips before breaking 102", { triggerPrice: 103, triggerDir: "above" })).toBeNull();

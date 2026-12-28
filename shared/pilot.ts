@@ -202,7 +202,7 @@ export function firstOf(t: CoachTrade): { price: number; dir: "above" | "below" 
   return isNum(price) && price > 0 && (dir === "above" || dir === "below") ? { price, dir } : null;
 }
 /** "only if it drops there before taking out 51,100": the price, and not a share, a timeframe or an average. Without the "only" it may be a plain order of events. */
-const BEFORE = /\bonly\b[^.;]*\bbefore\s+(?:(?:it|price|btc|eth)\s+)?(?:tak(?:es?|ing)|reach(?:es|ing)|hit(?:s|ting)|tag(?:s|ging)|break(?:s|ing)|touch(?:es|ing)|sweep(?:s|ing)|trad(?:es|ing))\s+(?:(?:out|above|below|over|under|through|at)\s+)?(?:the\s+)?\$?(\d[\d,]*(?:\.\d+)?)(k\b)?(?![\d,.]*\s*(?:%|(?:[mhdwr]|ema|sma|ma|day|hour|week|month|points?|ticks?)\b))/i;
+const BEFORE = /\bonly\b(?:[^.;]|\.(?=\d))*\bbefore\s+(?:(?:it|price|btc|eth)\s+)?(?:tak(?:es?|ing)|reach(?:es|ing)|hit(?:s|ting)|tag(?:s|ging)|break(?:s|ing)|touch(?:es|ing)|sweep(?:s|ing)|trad(?:es|ing))\s+(?:(?:out|above|below|over|under|through|at)\s+)?(?:the\s+)?\$?(\d[\d,]*(?:\.\d+)?)(k\b)?(?![\d,.]*\s*(?:%|(?:[mhdwr]|ema|sma|ma|day|hour|week|month|points?|ticks?)\b))/i;
 /**
  * The price that ends a two-step plan if it comes before the first step ("only if BTC drops there before taking out
  * 51,100"): `offPrice` where the scan saved it, else read from the coach's own condition. It lies on the other side of
@@ -215,7 +215,7 @@ export function voidOf(t: CoachTrade): { price: number; dir: "above" | "below" }
   const text = t.condBy === "you" ? said.coachTrigger : said.trigger;
   const m = isNum(said.offPrice) ? null : BEFORE.exec(typeof text === "string" ? text : "");
   const price = isNum(said.offPrice) ? said.offPrice : m ? Number(m[1].replace(/,/g, "")) * (m[2] ? 1000 : 1) : null;
-  if (price == null || !(price > first.price / 2 && price < first.price * 2) || [first.price, t.entry, t.triggerPrice].some((x) => isNum(x) && (first.dir === "below" ? price <= x : price >= x))) return null;
+  if (price == null || !(price > first.price / 2 && price < first.price * 2) || [first.price, t.entry, t.condBy === "you" ? null : t.triggerPrice].some((x) => isNum(x) && (first.dir === "below" ? price <= x : price >= x))) return null;
   return { price, dir: first.dir === "below" ? "above" : "below" };
 }
 export function pilotPlan(t0: CoachTrade): PilotPlan | null {
