@@ -5,7 +5,8 @@
  */
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
-import { emptyFollow, followNext, followResult, followQuiet, running, type OwnitLive } from "@shared/ownit-follow";
+import { emptyFollow, followNext, followResult, followQuiet, pageOf, running, type OwnitLive, type OwnitSnap } from "@shared/ownit-follow";
+import { seeOwn } from "@shared/ownit-own";
 import { sql } from "./db";
 import { readLive } from "./propr-live";
 import { callSheetStore } from "./storage";
@@ -16,7 +17,7 @@ const LOCK = 7_205_514;
 const said = (err: unknown) => String((err as Error)?.message ?? err).slice(0, 200);
 
 /** The record, always from the database. One that cannot be read is an error, never an empty one. */
-async function readFollow(): Promise<OwnitLive> {
+export async function readFollow(): Promise<OwnitLive> {
   const [row] = await sql<{ body: string | null }[]>`SELECT (SELECT body FROM call_sheet_docs WHERE collection = 'meta' AND id = 'ownitLive') AS body`;
   if (!row) throw new Error("meta/ownitLive could not be read");
   if (row.body == null) return emptyFollow();
@@ -70,6 +71,16 @@ async function change<T>(fn: (d: OwnitLive) => Promise<T> | T, needed: (got: T) 
   return got && got.out;
 }
 
+/** The owner's own trades there. Only for show: it never keeps a step from being given. */
+function see(d: OwnitLive, snap: OwnitSnap, now: number): void {
+  try {
+    seeOwn(d, snap, now);
+  } catch (err) {
+    d.own = undefined;
+    console.error(`[ownit] own trades: ${said(err)}`);
+  }
+}
+
 /** The browser it runs in may be closed, and then nothing asks: looked at here every minute. */
 export function startOwnitWatch(everyMs = 60_000): void {
   setInterval(() => {
@@ -94,6 +105,7 @@ const runner = z.string().min(8).max(64);
 const press = z.discriminatedUnion("do", [
   z.object({ do: z.literal("start"), runner, snap: snapshot }),
   z.object({ do: z.literal("stop") }),
+  z.object({ do: z.literal("seen"), snap: snapshot }),
   z.object({ do: z.literal("next"), runner, snap: snapshot }),
   z.object({ do: z.literal("result"), runner, id: z.string().max(60), result: z.object({ ok: z.boolean(), text: z.string().max(2000), pressed: z.boolean().optional(), submitted: z.boolean().optional(), none: z.boolean().optional() }) }),
 ]);
@@ -103,7 +115,7 @@ export function registerOwnitFollowRoutes(app: Express): void {
     res.setHeader("Cache-Control", "private, no-cache");
     try {
       const d = await readFollow();
-      res.json({ on: d.on, halted: d.halted ?? null, note: d.note ?? null, runner: d.runner, readAt: d.readAt ?? null, equity: d.equity ?? null, room: d.room ?? null, trades: d.trades, skipped: d.on ? d.skipped ?? [] : [] });
+      res.json({ on: d.on, halted: d.halted ?? null, note: d.note ?? null, runner: d.runner, readAt: d.readAt ?? null, equity: d.equity ?? null, room: d.room ?? null, page: d.page ?? null, own: d.own ?? null, trades: d.trades, skipped: d.on ? d.skipped ?? [] : [] });
     } catch (err) {
       res.status(502).json({ message: said(err) });
     }
@@ -119,6 +131,15 @@ export function registerOwnitFollowRoutes(app: Express): void {
           d.on = false;
           return {};
         }
+        if (w.do === "seen") {
+          // Followed trades are read by the browser they were started in, and by no other.
+          if (d.on || running(d).length) return { message: "Ownit is being followed." };
+          // Browsers may be signed in to different accounts: they do not take turns while there is something to show of one.
+          if (d.page && d.page.positions.length + d.page.orders.length && d.page.account !== w.snap.account && now - d.page.at < 12 * 3600_000) return { message: "Another Ownit account is shown." };
+          d.page = pageOf(w.snap, now);
+          see(d, w.snap, now);
+          return {};
+        }
         if (w.do === "start") {
           if (d.account && d.account !== w.snap.account) {
             if (d.on) return { message: "Ownit shows another account than it was started on. Stop first." };
@@ -126,7 +147,9 @@ export function registerOwnitFollowRoutes(app: Express): void {
             for (const t of running(d)) Object.assign(t, { state: "done", doneAt: 0, why: "on another Ownit account" });
           }
           if (!d.on) d.from = now;
+          d.page = pageOf(w.snap, now);
           Object.assign(d, { on: true, runner: w.runner, account: w.snap.account, size: w.snap.size, halted: undefined, flat: undefined, low: 0, note: undefined, wanted: {} });
+          see(d, w.snap, now);
           return {};
         }
         if (d.runner !== w.runner) return { message: "Ownit is followed from another browser." };
@@ -136,7 +159,9 @@ export function registerOwnitFollowRoutes(app: Express): void {
         }
         const live = await readLive(true);
         if (!live) return { step: null };
-        return { step: followNext(d, live, w.snap, now) };
+        const step = followNext(d, live, w.snap, now);
+        if (d.account === w.snap.account) see(d, w.snap, now);
+        return { step };
       });
       if (!answer) return res.status(409).json({ message: "Busy. Try again." });
       if (answer.message) return res.status(409).json({ message: answer.message });

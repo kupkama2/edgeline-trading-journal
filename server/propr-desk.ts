@@ -13,7 +13,7 @@ import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { callConfidence, pilotPlan } from "@shared/pilot";
 import { OTHER, otherMarket } from "@shared/propr-other";
 import { COACH_MAX, COACH_MIN, PROPR_FEE, PROPR_LIMITS, coachShare, SCALE_MAX, SCALE_MIN, proprJudge, proprLeverage, proprOrders, proprCall, saidSec, TAKE_MIN, takeNow, withDecision, type ProprBook, type ProprMarket, type ProprTicket } from "@shared/propr";
-import { standing, dayHolds, isLive, liveBook, markShared, mineProblem, num, outOrder, sideOn, stopOrder, targetOrder, type LiveOrder, type LiveTrade, type ProprLive, type PxPosition } from "@shared/propr-live";
+import { lossHolds, isLive, liveBook, markShared, mineProblem, num, outOrder, sideOn, stopOrder, targetOrder, type LiveOrder, type LiveTrade, type ProprLive, type PxPosition, standing } from "@shared/propr-live";
 import { cameWith, waitingOn, waitsFor, deskAct, deskNonce, deskOf, exitsOf, handId, kindOf, opens, orderSays, shortCoin, sideOf, type Desk, type DeskAct, type DeskCheck, type DeskPx } from "@shared/propr-desk";
 import { fetchAllMidsNow } from "./hyperliquid";
 import { hlMarket, HlExchangeError } from "./hl-trade";
@@ -136,7 +136,7 @@ async function takenNow(n: Now, a: Extract<DeskAct, { do: "take" }>, ask: boolea
   const room = market ? (PROPR_LIMITS.margin * doc.size - book.margin) * (market.leverage ?? proprLeverage(market.coin)) : 0;
   const { ticket, why } = takeNow(call, market, risk, book, now, room);
   if (!ticket || !market) return no(`Not sent: ${why}.`);
-  if (!dayHolds(doc.size, book, ticket.risk)) no("Not sent: with everything that is on going wrong too, it could pass the day's limit.");
+  if (!lossHolds(doc.size, book, ticket.risk)) no("Not sent: it could pass the loss limit.");
   return { his, call, ticket, market, gap, wide: market.other ? null : wideStop(call, ticket, gap, market.szDecimals) };
 }
 const ticketSays = (k: ProprTicket, stop = k.stop) => `${shortCoin(k.coin)} ${k.side} ${hlWire(k.size)} ${k.market ? "at the market" : `@ ${hlWire(k.entry)}`} · stop ${hlWire(stop)}${k.target == null ? "" : ` · target ${hlWire(k.target)}`} · risk ${usd(k.risk)}`;
@@ -166,7 +166,7 @@ async function ticketOf(n: Now, a: Extract<DeskAct, { do: "open" }>, id: string,
   const book = await bookNow(n, now);
   const { ticket, why } = proprJudge(call, market, doc.size, book, now, scale, false, 1, { beyond: a.entry != null });
   if (!ticket) return no(why === "waits for a breakout" ? `Price is already past ${hlWire(entry)}: a limit there fills at once. Leave the entry out to go in at the price now.` : `Not sent: ${why}.`);
-  if (!dayHolds(doc.size, book, ticket.risk)) no("Not sent: with everything that is on going wrong too, it could pass the day's limit.");
+  if (!lossHolds(doc.size, book, ticket.risk)) no("Not sent: it could pass the loss limit.");
   return { call, ticket, leverage: market.leverage ?? 1, sz: market.szDecimals };
 }
 
@@ -213,7 +213,7 @@ async function mayProtect(n: Now, p: PxPosition, a: Extract<DeskAct, { do: "prot
   if (a.stop != null && had != null && dir * (had - a.stop) > 0) {
     // Farther than the one on the book: it may not put the day at risk. The day counts it from the price now.
     const loses = dir * (mark - a.stop) * num(p.quantity);
-    if (!dayHolds(n.doc.size, liveBook(n.doc, n.positions, n.orders, await propr.fills(n.account), Date.now()), loses)) no("Stopped there, the day's limit could be passed.");
+    if (!lossHolds(n.doc.size, liveBook(n.doc, n.positions, n.orders, await propr.fills(n.account), Date.now()), loses)) no("Stopped there, a loss limit could be passed.");
   }
 }
 
