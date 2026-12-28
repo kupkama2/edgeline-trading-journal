@@ -22,8 +22,8 @@ describe("propr beside crypto", () => {
     expect(["2026-03-11", "2026-03-12", "2026-03-23", "2026-03-24", "2026-04-15"].map((d) => contractRoll(Date.parse(`${d}T12:00:00Z`)))).toEqual([false, true, true, false, false]);
   });
   it("moves every price of a call by the gap", () => {
-    const c = { id: "a", source: "x", instrument: "ES", status: "open", entry: 7015, stop: 7000, target: null, events: [{ at: "2026-03-02T10:00:00Z", kind: "stop", price: 7010 }, { at: "2026-03-02T11:00:00Z", kind: "close" }] } as CoachTrade;
-    expect(shiftCall(c, 15)).toMatchObject({ entry: 7000, stop: 6985, target: null, events: [{ price: 6995 }, { kind: "close" }] });
+    const c = { id: "a", source: "x", instrument: "ES", status: "open", entry: 7015, stop: 7000, target: null, targets: [7100, 7200], events: [{ at: "2026-03-02T10:00:00Z", kind: "stop", price: 7010 }, { at: "2026-03-02T11:00:00Z", kind: "close" }] } as CoachTrade;
+    expect(shiftCall(c, 15)).toMatchObject({ entry: 7000, stop: 6985, target: null, targets: [7085, 7185], events: [{ price: 6995 }, { kind: "close" }] });
     expect(shiftCall(c, 0)).toBe(c);
   });
   it("refuses another market's price, a stop inside the fees, and one past the margin", () => {

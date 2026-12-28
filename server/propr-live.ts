@@ -441,6 +441,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
           }
         }
         t.took.push(s.at);
+        if (s.even != null) t.even = s.even;
         t.tookAt = now;
         const qty = hlSize(Math.min(s.qty, most), szDecimals);
         if (qty > 0) queue(t, { orders: [outOrder(account, k.coin, k.side, s.positionId, qty, false, id())] });

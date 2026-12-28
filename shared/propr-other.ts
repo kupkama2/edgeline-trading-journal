@@ -85,6 +85,7 @@ export function shiftCall(c: CoachTrade, gap: number): CoachTrade {
   if (!gap) return c;
   const out: CoachTrade = { ...c, own: undefined };
   for (const k of ["entry", "stop", "target", "stopInitial", "coachStop", "triggerPrice", "firstPrice"]) if (typeof c[k] === "number") out[k] = (c[k] as number) - gap;
+  if (Array.isArray(c.targets)) out.targets = c.targets.map((x) => (typeof x === "number" ? x - gap : x));
   if (Array.isArray(c.events)) out.events = c.events.map((e) => (typeof e?.price === "number" ? { ...e, price: e.price - gap } : e));
   return out;
 }

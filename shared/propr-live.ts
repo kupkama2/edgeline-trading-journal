@@ -6,7 +6,7 @@ import { hlPrice, hlWire } from "./hl-orders";
 import { initialStop, stopAt, stopPath, tradeEvents } from "./call-sheet-trades";
 import type { CoachTrade } from "./call-sheet-view";
 import { pilotPlan, type CallConfidence } from "./pilot";
-import { PROPR_FEE, PROPR_LIMITS, expired, tooOld, touched, proprLeverage, takeSide, type ProprBook, type ProprDecision, type ProprOrder, type ProprTicket, type SoftStop } from "./propr";
+import { FIRST_SHARE, PROPR_FEE, PROPR_LIMITS, expired, inSteps, tooOld, touched, proprLeverage, takeSide, type ProprBook, type ProprDecision, type ProprOrder, type ProprTicket, type SoftStop } from "./propr";
 
 /** What ends or passes a one-step challenge, of the account's size. */
 export const PROPR_RULES = { day: 0.03, total: 0.06, target: 0.1 } as const;
@@ -121,6 +121,8 @@ export interface LiveTrade {
   filledAt?: number;
   /** The coach's profit-takes already sent, by their time. */
   took: string[];
+  /** What it got in at, once some came off at the coach's first target: its stop is no farther than this. */
+  even?: number;
   /** When the last of those parts went out (ms). */
   tookAt?: number;
   sends: LiveSend[];
@@ -612,7 +614,7 @@ export const dayHolds = (size: number, book: ProprBook, risk: number): boolean =
 export type LiveStep =
   | { do: "cancel"; orders: string[]; why?: string }
   | { do: "close"; why: string; positionId: string; qty: number }
-  | { do: "reduce"; at: string; positionId: string; qty: number; stop?: number; exits?: string[] }
+  | { do: "reduce"; at: string; positionId: string; qty: number; stop?: number; exits?: string[]; even?: number }
   /** Sharing its position: take `orders` off, then put one on for `qty` at `price` (none where it is null). `have` is what it held when this was worked out. */
   | { do: "swap"; what: "stop" | "target"; orders: string[]; price: number | null; positionId: string; have: number; qty: number; bare: boolean }
   | { do: "stop"; price: number; positionId: string; qty: number; bare: boolean }
@@ -641,6 +643,12 @@ export function mineProblem(t: LiveTrade, mine: { stop?: number; target?: number
 /** The coach's stop as it stands, never farther from the entry than the one the trade was sized to. The owner's own stands over it. */
 export function wantedStop(t: LiveTrade, c: CoachTrade | null, nowSec: number, szDecimals: number): number {
   if (t.mine?.stop != null) return hlPrice(t.mine.stop, szDecimals);
+  const his = hisStop(t, c, nowSec, szDecimals);
+  if (t.even == null) return his;
+  const even = hlPrice(t.even, szDecimals);
+  return t.ticket.side === "long" ? Math.max(his, even) : Math.min(his, even);
+}
+function hisStop(t: LiveTrade, c: CoachTrade | null, nowSec: number, szDecimals: number): number {
   // A stop the owner put on the call sheet is for an order not yet sent: a trade's stop is moved on the trade.
   const his = c && c.stopBy !== "you" && initialStop(c) != null ? stopAt(stopPath({ ...c, own: undefined }), nowSec) : null;
   if (his == null || !(his > 0)) return t.stop;
@@ -651,9 +659,11 @@ export function wantedStop(t: LiveTrade, c: CoachTrade | null, nowSec: number, s
   return t.ticket.side === "long" ? Math.max(t.stop, px) : Math.min(t.stop, px);
 }
 
+/** In `took`: what came off at the coach's first target, before he said so. */
+export const AT_FIRST = "first target";
 /** Nothing is added to a zone once the coach takes profit, the stop is moved by him or by the owner, or the owner takes some off. */
 const worked = (t: LiveTrade, c: CoachTrade | null, stop: number, szDecimals: number): boolean =>
-  !!(c && tradeEvents(c).some((e) => e.kind === "tp")) || !!t.cuts?.length || !!t.soft?.from || Math.abs(stop - (t.soft ? hlPrice(t.soft.hard, szDecimals) : t.ticket.stop)) > t.ticket.stop * EPS;
+  !!(c && tradeEvents(c).some((e) => e.kind === "tp")) || !!t.cuts?.length || t.took.includes(AT_FIRST) || !!t.soft?.from || Math.abs(stop - (t.soft ? hlPrice(t.soft.hard, szDecimals) : t.ticket.stop)) > t.ticket.stop * EPS;
 
 /** How many times the parts of a zone go out again after being taken back for want of room. */
 export const ROOM_TRIES = 5;
@@ -824,9 +834,27 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
     let left = qty;
     // The coach's share is of his whole trade: of ours, less what the owner has already taken off himself.
     const kept = (t.cuts ?? []).filter((k) => t.took.includes(k.at)).reduce((x, k) => x * (1 - Math.min(100, Math.max(0, k.pct)) / 100), 1);
-    for (const e of events) {
-      if (e.kind !== "tp" || !e.pct || !(e.pct > 0) || t.took.includes(e.at)) continue;
-      const cut = Math.min(left, (Math.max(t.qty ?? 0, qty) * kept * e.pct) / 100);
+    const his = events.filter((e) => e.kind === "tp");
+    const whole = Math.max(t.qty ?? 0, qty) * kept;
+    // At the first of his two targets, some comes off before he has said it, and the stop goes to where the trade got
+    // in. Not once he has taken some off, nor where the owner set the target or took it away.
+    const part = t.ticket.part;
+    const early = t.took.includes(AT_FIRST);
+    if (part != null && !early && !his.length && t.mine?.target == null && !t.noTarget && mark > 0 && (long ? mark >= part : mark <= part)) {
+      const even = num(pos!.entryPrice) || t.fill;
+      const cut = Math.min(left, (whole * FIRST_SHARE) / 100);
+      out.push({ do: "reduce", at: AT_FIRST, positionId, qty: cut, ...(even ? { even } : {}) });
+      left -= cut;
+    }
+    // What came off early counts toward what he then says he took.
+    let ahead = early ? FIRST_SHARE : 0;
+    for (const e of his) {
+      // "Some off", without a share: what he usually takes.
+      const said = e.pct ?? (inSteps(t.source) ? FIRST_SHARE : 0);
+      const pct = said - Math.min(ahead, said);
+      ahead -= said - pct;
+      if (!(pct > 0) || t.took.includes(e.at)) continue;
+      const cut = Math.min(left, (whole * pct) / 100);
       if (cut > 0) out.push({ do: "reduce", at: e.at, positionId, qty: cut });
       left -= cut;
     }
