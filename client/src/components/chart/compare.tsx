@@ -78,7 +78,7 @@ function CompareLine({
   onFailed: (other: string, failed: boolean) => void;
 }) {
   const hl = useHlSymbols(true);
-  const feed = useMemo(() => sheetFeed(other, hl.data, hl.isPending), [other, hl.data, hl.isPending]);
+  const feed = useMemo(() => sheetFeed(other, hl.data, !hl.isFetched), [other, hl.data, !hl.isFetched]);
   const tf = feedInterval(interval);
 
   // The latest bars when the chart reaches the present (the cache the terminal's charts share); else the page

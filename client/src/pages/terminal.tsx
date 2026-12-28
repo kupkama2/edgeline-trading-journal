@@ -535,7 +535,7 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
   useEffect(() => setPicked(null), [symbol]);
   const rule = useMemo(() => rules.find((r) => r.symbol === symbol) ?? null, [rules, symbol]);
   // Not a Binance perpetual but one of Hyperliquid's markets, by the venue's own name whatever case was typed: charted, not traded from here.
-  const { data: hlNames = NO_NAMES, isPending: hlPending } = useHlSymbols(true);
+  const { data: hlNames = NO_NAMES, isFetched: hlFetched } = useHlSymbols(true);
   // "ANT", "Anthropic" or "xyz:ANT" all open xyz:ANT: a name stands for its ticker, a bare ticker finds its book.
   const hlSymbol = useMemo(() => (rule ? null : resolveHlName(symbol, hlNames)), [rule, hlNames, symbol]);
   // Neither: a market the Call Sheet reads from its delayed source, the index futures the coaches quote (ES, NQ).
@@ -1182,7 +1182,7 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
   // A trade picked in the list goes on the chart, on its own market; picked again, it comes off.
   const pickTrade = (picked: TradeView, row: TradeRow) => {
     if (carried?.key === picked.key) return takeOff();
-    const to = pickOf(row, hlNames, hlPending || rulesPending, (s) => rules.some((r) => r.symbol === s));
+    const to = pickOf(row, hlNames, !hlFetched || rulesPending, (s) => rules.some((r) => r.symbol === s));
     if (!to) return;
     choices.current++;
     setTrade(to.at && { ...picked, ...to.at, on: to.on, tf: interval, frame: "full" });
@@ -1411,7 +1411,7 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
   const newsClose = useSteady(() => setPicked(null));
 
   const watchlist = (handle?: React.ReactNode) => <Watchlist handle={handle} charted={charted} resolve={listMarket}
-    ready={!hlPending && hlNames.length > 0} onBinance={onBinance} markets={listable} onOpen={listOpenRow} onFold={listFold} />;
+    ready={hlFetched && hlNames.length > 0} onBinance={onBinance} markets={listable} onOpen={listOpenRow} onFold={listFold} />;
   const quoteBar = (
     <div className={focusLayout ? "flex shrink-0 items-center gap-2 border-r bg-card px-2 text-xs max-sm:flex-wrap max-sm:py-1" : "flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 bg-card px-3 py-1.5"} data-testid="bar-terminal-ticker">
       <div className="flex min-w-0 items-center gap-4">
@@ -2056,7 +2056,7 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
               ? <WatchlistDock storageKey={tabKey+".watchlist"}>{watchlist}</WatchlistDock>
               : watchlist())}
             {!listOpen && !phone && (
-              <FoldedWatchlist charted={charted} resolve={listMarket} ready={!hlPending && hlNames.length > 0} onBinance={onBinance} markets={listable} onOpen={listOpenRow} onUnfold={listUnfold} />
+              <FoldedWatchlist charted={charted} resolve={listMarket} ready={hlFetched && hlNames.length > 0} onBinance={onBinance} markets={listable} onOpen={listOpenRow} onUnfold={listUnfold} />
             )}
             </div>
           </div>
