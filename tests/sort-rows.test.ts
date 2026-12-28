@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Row } from "../client/src/lib/home-trade";
-import { accountOf, inOrder, nextSort, readSort, sortRows, valueOf, type SortBy } from "../client/src/lib/sort-rows";
+import { inOrder, nextSort, readSort, sortRows, valueOf, type SortBy } from "../client/src/lib/sort-rows";
 
 const row = (key: string, x: Partial<Row> & { opened?: number } = {}): Row => ({ key, market: key, side: "long", source: "Propr", price: 100, size: 1, stop: 90, href: "/", ...x });
 const keys = (rows: Row[], by: SortBy, desc: boolean, partial = false) => sortRows(rows, { by, desc }, partial).map((r) => r.key).join(" ");
@@ -40,8 +40,9 @@ describe("Home's lists in the order picked", () => {
 
   it("sorts accounts by the name the row shows", () => {
     const rows = [row("d", { source: "Vantage · Journal" }), row("c", { source: "Propr · Auto" }), row("b", { source: "Apex" }), row("a", { source: "Ownit" })];
-    expect(rows.map(accountOf)).toEqual(["Personal", "Propr · Auto", "Personal", "Ownit"]);
-    expect(keys(rows, "account", false)).toBe("a d b c");
+    expect(keys(rows, "account", false)).toBe("b a c d");
+    // The row says "Propr" of both, so neither goes before the other.
+    expect(keys([row("m", { source: "Propr · Manual" }), row("a", { source: "Propr · Auto" })], "account", false)).toBe("m a");
   });
 
   it("changes neither the list it was given nor the order of equals", () => {

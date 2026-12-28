@@ -1,8 +1,7 @@
 /** The order of Home's lists: by what the reader picked, or as they come. */
 import type { Row } from "./home-trade";
-import { COACHES_HL } from "./coach-rows";
 import { riskOf, unguarded } from "./one-trade";
-import { OWNIT } from "./ownit-rows";
+import { accountsOf } from "./trade-list";
 
 export type SortBy = "market" | "size" | "risk" | "pnl" | "entry" | "account" | "opened";
 export type Sort = { by: SortBy; desc: boolean };
@@ -21,10 +20,6 @@ export function readSort(kept: string | null, allowed: readonly SortBy[]): Sort 
   }
 }
 
-/** The account as the row names it: the owner's own ones are all "Personal". */
-export const accountOf = (r: Row): string =>
-  r.places || r.source.startsWith("Propr") || r.source === COACHES_HL || r.source === OWNIT ? r.source : r.source.endsWith("Testnet") ? "Testnet" : "Personal";
-
 /** What the trade is worth in dollars at its entry, on all its accounts and with all its orders. */
 export function valueOf(r: Row): number | null {
   const parts = r.places ?? r.entries;
@@ -37,7 +32,7 @@ export function valueOf(r: Row): number | null {
 
 function figure(r: Sorted, by: SortBy, partial: boolean): number | string | null {
   if (by === "market") return r.market;
-  if (by === "account") return accountOf(r);
+  if (by === "account") return accountsOf(r).join(" + ");
   if (by === "size") return valueOf(r);
   if (by === "pnl") return r.pnl ?? null;
   if (by === "entry") return r.mark && r.price ? Math.abs(r.price - r.mark) / r.mark : null;
