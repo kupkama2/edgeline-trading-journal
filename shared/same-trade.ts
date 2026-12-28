@@ -45,5 +45,5 @@ export function sameTrade(a: Meant, b: Meant): number | null {
   if (!same("stop") || (!told && !untold)) return null;
   const apart = Math.abs(a.entry - b.entry);
   const right = (a.entry - a.stop) * (b.entry - b.stop) > 0;
-  return apart <= Math.max(a.entry * 0.005, wide / 4) || (right && soon && apart <= wide * CHASED.by) ? apart + (told ? 0 : a.entry) : null;
+  return apart <= Math.max(a.entry * 0.005, wide / 4) || (right && soon && apart <= wide * CHASED.by) ? apart + (told ? 0 : b.entry) : null;
 }

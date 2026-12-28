@@ -220,6 +220,8 @@ describe("the accounts' board", () => {
       // The coach who gave that target comes first, though the other's entry is nearer.
       const both = board([main({ symbol: "ABC", entry: 32.8, stop: 32, now: 32, target: 37 })], [{ ...call, id: "c2", entry: 32.8 }, { ...call, target: 37 }]);
       expect(both.rows.map((r) => r.id).filter((id) => id !== "me:1")).toEqual(["c1"]);
+      const none = board([main({ symbol: "ABC", entry: 32.8, stop: 32, now: 32, target: 37 })], [{ ...call, id: "c2", entry: 32.4 }, call]);
+      expect(none.rows.map((r) => r.id).filter((id) => id !== "me:1")).toEqual(["c1"]);
     });
     it("keeps two orders he has on one account apart", () => {
       const rest = (id: string, entry: number) => ({ ...byHand, id, state: "resting" as const, positionId: undefined, filledAt: undefined, fill: undefined, ticket: { ...byHand.ticket, entry } });
