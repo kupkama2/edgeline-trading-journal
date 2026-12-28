@@ -214,6 +214,8 @@ CREATE TABLE IF NOT EXISTS price_alerts (
 ALTER TABLE price_alerts ADD COLUMN IF NOT EXISTS trade_id INTEGER;
 ALTER TABLE price_alerts ADD COLUMN IF NOT EXISTS close_tf TEXT;
 ALTER TABLE price_alerts ADD COLUMN IF NOT EXISTS made_by TEXT NOT NULL DEFAULT '';
+-- Whose price it watches: every alert was a Hyperliquid market's before the Terminal's other charts had them.
+ALTER TABLE price_alerts ADD COLUMN IF NOT EXISTS feed TEXT NOT NULL DEFAULT 'hyperliquid';
 CREATE TABLE IF NOT EXISTS terminal_rules (
   id SERIAL PRIMARY KEY,
   user_id INTEGER NOT NULL,

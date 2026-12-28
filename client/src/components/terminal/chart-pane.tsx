@@ -12,8 +12,10 @@ import { SymbolPicker } from "@/components/symbol-picker";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { fetchTerminalPage, sheetFeed, useHlSymbols, useLiveKlines, useTerminalCandles, type Feed } from "@/lib/terminal";
 import { baseOf, foldBars, tfMs } from "@/lib/timeframes";
+import { usePriceAlertsOnChart } from "@/components/price-alerts";
 import { useCoachLevels } from "@/lib/coach-levels";
 import type { PaneSetup } from "@/lib/chart-layout";
+import type { ContextLevel } from "@shared/terminal-levels";
 import type { TradeWithTags } from "@shared/schema";
 
 const Candles = lazy(() => import("@/components/trade-chart").then((m) => ({ default: m.Candles })));
@@ -61,6 +63,11 @@ export function ChartPane({
   const { candles } = useLiveKlines(charted, baseTf, q.data?.candles ?? [], feed, q.isPlaceholderData, fold);
   const last = candles.length ? candles[candles.length - 1].c : null;
   const coach = useCoachLevels(charted, last, feed);
+
+  // Its market's price alerts, set and removed from its own right-click menu.
+  const [alertLines, setAlertLines] = useState<ContextLevel[]>([]);
+  const alerts = usePriceAlertsOnChart(charted, feed, last, setAlertLines);
+  const context = useMemo(() => [...coach.levels, ...alertLines], [coach.levels, alertLines]);
 
   // The field is typed into freely; the pane changes market on a pick, on Enter, or when the field is left.
   const [draft, setDraft] = useState(pane.symbol);
@@ -145,7 +152,8 @@ export function ChartPane({
             height={height}
             drawingsKey={charted ?? undefined}
             drawingsBar={false}
-            context={coach.levels}
+            context={context}
+            alerts={alerts}
             contextMarks={coach.marks}
             coachDrawings={coach.drawings}
             link={link}
