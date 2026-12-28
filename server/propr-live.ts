@@ -22,7 +22,7 @@ import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
 import { BAND_BARS, CLOSE_FROM, CLOSE_MS, COACH_MAX, COACH_MIN, NO_PLAN, RAN, clearCall, coachShare, closesTf, endedSince, gotInAt, hisEntry, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, ladderZone, movedClose, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, tooOld, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprBook, type ProprMarket, type ProprTicket } from "@shared/propr";
-import { AT_FIRST, FIRST_TRIES, ROOM_TRIES, TIMED_OUT, emptyLive, isLive, liveBook, livePositions, liveSteps, lossHolds, lossOut, mineProblem, movedBy, noRoom, num, orderSide, outOrder, partRisk, partsAgain, results, stillOn, stopOrder, targetOrder, wantedStop, type LivePosition, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder, zoneWorked } from "@shared/propr-live";
+import { AT_FIRST, FIRST_TRIES, ROOM_TRIES, TIMED_OUT, emptyLive, isLive, liveBook, livePositions, liveSteps, lossHolds, lossOut, mineProblem, movedBy, noRoom, num, orderSide, outOrder, partRisk, partsAgain, results, stillOn, stopOrder, targetOrder, wantedStop, type LivePosition, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder, zoneWorked, putBack } from "@shared/propr-live";
 import { deskNonce, handCall, isHand } from "@shared/propr-desk";
 import { callConfidence, firstOf, pilotPlan, voidOf, wasFilled, type PilotDoc } from "@shared/pilot";
 import { callSheetStore } from "./storage";
@@ -216,7 +216,7 @@ async function holding(doc: ProprLive, account: string, t: LiveTrade, listing: P
   return { pos: partOf(t, whole), spent: ownQty(t) === 0 };
 }
 
-const coachTrade = (body: string, id: string): CoachTrade | null => {
+export const coachTrade = (body: string, id: string): CoachTrade | null => {
   try {
     return { ...(JSON.parse(body) as CoachTrade), id };
   } catch {
@@ -622,10 +622,11 @@ export async function placed(
   read: OtherReader,
   now: number,
   /** The account it is for: how its markets are read, and whether those beside crypto are on. Propr, unless said. */
-  on: { market: (coin: string, mid: (coin: string) => Promise<number>, fee?: number) => Promise<ProprMarket | null>; other: boolean } = { market: (coin, mid, fee) => marketOf(doc.account!, coin, mid, fee), other: otherOn(doc) },
+  on: { market: (coin: string, mid: (coin: string) => Promise<number>, fee?: number) => Promise<ProprMarket | null>; other: boolean; /** Pushed through by the owner: nothing is waited for. */ now?: true } = { market: (coin, mid, fee) => marketOf(doc.account!, coin, mid, fee), other: otherOn(doc) },
 ): Promise<{ c: CoachTrade; market: ProprMarket | null; gap?: number } | Waits> {
   /** Not yet: its own condition is unmet (and remembered once met), or price is far from the entry. `x` is the call in this market's prices. */
   const waits = async (x: CoachTrade, px: number, coin: string): Promise<Waits | null> => {
+    if (on.now) return null;
     if (proprHeld(c)) return { waits: true, cond: "held for your plan" };
     if (x.status === "planned" && x.condBad) return { waits: true, cond: "your condition does not read: say it again" };
     const f = x.status === "planned" ? firstOf(x) : null;
@@ -986,7 +987,7 @@ let aheadMs = 1_500;
 export const setAhead = (ms: number): void => void (aheadMs = ms);
 export const proprReadAt = (): number => readAt;
 /** A call without the target of the owner's that he has since taken away on its trade. */
-const untargeted = (doc: ProprLive, c: CoachTrade): CoachTrade => {
+export const untargeted = (doc: ProprLive, c: CoachTrade): CoachTrade => {
   const when = doc.untarget?.[c.id];
   const own = ownOf(c);
   return when != null && own.target != null && !(Date.parse(own.at?.target ?? "") > when) ? { ...c, own: { ...own, target: undefined } } : c;
@@ -1338,14 +1339,14 @@ async function pass(now: number): Promise<void> {
       const away = !hand && !level && px > 0 && !t.ticket.market && Math.abs(px - t.ticket.entry) > PROPR_LIMITS.leave * px ? AWAY : null;
       // The coach got in while ours waited, or an order at the price did not fill: looked at again, at the price now.
       // Not a zone worked in parts: its first order rests at the zone's edge whether or not he is in.
-      const late = t.state === "resting" && !level && !t.ticket.rungs && call?.status === "open" && now - t.at > 60_000 ? AGAIN[1] : null;
+      const late = t.state === "resting" && !level && !t.forced && !t.ticket.rungs && call?.status === "open" && now - t.at > 60_000 ? AGAIN[1] : null;
       // A breakout's order at the price of a minute ago that did not fill: looked at again, at the price now.
-      const unfilled = t.state === "resting" && !level && t.ticket.market && call?.status === "planned" && now - t.at > 60_000 ? "did not fill" : null;
+      const unfilled = t.state === "resting" && !level && t.ticket.market && (call?.status === "planned" || t.forced) && now - t.at > 60_000 ? "did not fill" : null;
       const full = crowded.has(t.id) ? FULL : null;
       // Another size by the owner's word, or for how clear the call reads now: that one only when it goes straight out again.
       // Not for a new size of its coach: that counts from the next call on.
-      const resized = t.state === "resting" && !level && !hand && ((doc.scale?.[t.id] ?? 1) !== (t.scale ?? 1) || (t.ticket.coin.includes(":") && call != null && clearCall(call) !== !!t.clear && (await otherSize(t, call)))) ? AGAIN[4] : null;
-      const early = t.state === "resting" && !level && unsure(call) ? AGAIN[2] : null;
+      const resized = t.state === "resting" && !level && !hand && !t.forced && ((doc.scale?.[t.id] ?? 1) !== (t.scale ?? 1) || (t.ticket.coin.includes(":") && call != null && clearCall(call) !== !!t.clear && (await otherSize(t, call)))) ? AGAIN[4] : null;
+      const early = t.state === "resting" && !level && !t.forced && unsure(call) ? AGAIN[2] : null;
       // Closing at a loss limit does not wait for the list of orders: the position is known, and that is enough. Asked
       // for once: every trade's own try would hold up the next one's close.
       const known = halted && t.state === "open" && positions.some((p) => p.positionId === t.positionId);
@@ -1484,8 +1485,10 @@ async function pass(now: number): Promise<void> {
   }
 
   // Taken back only because price left: the call still stands, and goes out again when price is near.
-  const back = new Set(doc.trades.filter((t) => t.state === "done" && AGAIN.includes(t.how ?? "") && !t.filledAt && !t.quit && !isHand(t.id)).map((t) => t.id));
-  if (now - began > LOST_MS) for (const t of doc.trades) if (t.state === "done" && t.how === "cancelled" && !t.filledAt && LOST[t.id] === t.at) back.add(t.id);
+  const lost = (t: LiveTrade) => now - began > LOST_MS && t.how === "cancelled" && LOST[t.id] === t.at;
+  for (const t of putBack(doc, (t) => AGAIN.includes(t.how ?? "") || lost(t))) tell(`${t.ticket.coin} ${t.ticket.side}, sent by you, is off: ${t.how}`);
+  const back = new Set(doc.trades.filter((t) => t.state === "done" && !t.forced && AGAIN.includes(t.how ?? "") && !t.filledAt && !t.quit && !isHand(t.id)).map((t) => t.id));
+  for (const t of doc.trades) if (t.state === "done" && !t.forced && !t.filledAt && lost(t)) back.add(t.id);
   // Taken back for its age, and still good by its own time: the coach gave it longer since, or it went by its age alone.
   for (const t of doc.trades) if (t.state === "done" && t.how === TIMED_OUT && !t.filledAt && !t.quit && calls.get(t.id)?.status === "planned" && !tooOld(calls.get(t.id)!, t.posted, now)) back.add(t.id);
   // Or the coach got in after its time was up.
@@ -1599,7 +1602,9 @@ async function pass(now: number): Promise<void> {
           // His post may be read long after it went up: his own time counts, not when it was seen here.
           const own = gotInAt(his, now);
           // One that has waited, for price to come back from near his stop, say: from then on, with the candle it was in.
-          const near = doc.near?.[his.id] ?? Infinity;
+          // Not once he has got in anew since.
+          const waited = doc.near?.[his.id] ?? Infinity;
+          const near = own != null && own > waited ? Infinity : waited;
           const got = own ?? Math.max(gaveAt, Date.parse(String(his.openedAt ?? "")) || 0, doc.inAt?.[his.id] ?? 0);
           const since = Math.min(now, got, near);
           const [bars, plan] = [await barsSince(market.coin, since, now), pilotPlan(c)!];
