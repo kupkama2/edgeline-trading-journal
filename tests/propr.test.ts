@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { callConfidence } from "../shared/pilot";
 import { condPatch, readCondition, reviewPatchOf, withOwn } from "../shared/call-sheet-trades";
-import { endedSince, tooOld, twoTargets, COACH_MAX, COACH_MIN, PROPR_LIMITS, coachShare, proprLeverage, closeStop, movedClose, proprHeld, proprCall, proprLater, closesTf, namedTf, trendBand, reclaimMet, reclaimOf, reclaimSays, triggerOf, proprBook, proprJudge, proprOrders, ulidOf, withDecision, type ProprBook, type ProprDecision, type ProprDoc, type ProprMarket } from "../shared/propr";
+import { endedSince, tooOld, twoTargets, COACH_MAX, COACH_MIN, PROPR_LIMITS, coachShare, lateShare, proprLeverage, closeStop, movedClose, proprHeld, proprCall, proprLater, closesTf, namedTf, trendBand, reclaimMet, reclaimOf, reclaimSays, triggerOf, proprBook, proprJudge, proprOrders, ulidOf, withDecision, type ProprBook, type ProprDecision, type ProprDoc, type ProprMarket } from "../shared/propr";
 import type { PilotPos } from "../shared/pilot";
 import { shiftCall } from "../shared/propr-other";
 import type { CoachTrade } from "../shared/call-sheet-view";
@@ -86,13 +86,38 @@ describe("propr: which calls it takes", () => {
     expect(proprLater("no live price")).toBe(true);
     expect(judge(trade({ stop: null })).why).toBe("no usable entry and stop");
   });
+  it("takes one on its way to the stop at full risk to halfway, then at less and less, and not from nine tenths on", () => {
+    expect([-1, 0, 0.3, 0.5].map(lateShare)).toEqual([1, 1, 1, 1]);
+    expect([0.6, 0.7, 0.8].map((x) => Number(lateShare(x).toFixed(4)))).toEqual([0.5, 0.25, 0.125]);
+    expect(lateShare(0.89)).toBeCloseTo(0.067, 3);
+    expect([0.9, 1].map(lateShare)).toEqual([0, 0]);
+    // In at 100 with the stop at 95, and the short the other way round.
+    const at = (mid: number, x: Partial<CoachTrade> = {}) => judge(trade({ status: "open", postedAt: ago(5), ...x }), { ...market, szDecimals: 5, mid });
+    const full = judge(trade({ status: "open", postedAt: ago(5) }), { ...market, szDecimals: 5, mid: 100 }).ticket!.risk;
+    for (const [mid, share] of [[98.5, 1], [97.5, 1], [97, 0.5], [96.5, 0.25], [96, 0.125]]) expect(at(mid).ticket!.risk / full).toBeCloseTo(share, 1);
+    expect(at(95.5).why).toBe("price is too near the stop");
+    // Too little for one step of size only because it is so late: it waits too.
+    expect(judge(trade({ status: "open", postedAt: ago(5), entry: 2500, stop: 2000, target: 4000 }), { ...market, szDecimals: 0, mid: 2100 }).why).toBe("price is too near the stop");
+    // Beside crypto too, where what is left to the stop is less than the fees.
+    const gold = { ...market, coin: "xyz:GOLD", other: { fee: 0.005 }, leverage: 5 };
+    const au = trade({ instrument: "XAU", status: "open", postedAt: ago(5), entry: 100, stop: 98, target: 110, tf: "4h" });
+    expect(judge(au, { ...gold, mid: 100 }).ticket).toBeTruthy();
+    expect(judge(au, { ...gold, mid: 98.4 }).why).toBe("price is too near the stop");
+    // It is looked at again, not put aside.
+    expect(proprLater("price is too near the stop")).toBe(true);
+    const short = { side: "short" as const, entry: 100, stop: 105, target: 80 };
+    expect(at(103.5, short).ticket!.risk / full).toBeCloseTo(0.25, 1);
+    expect(at(104.6, short).why).toBe("price is too near the stop");
+    // One that waits rests at his entry: nothing of this.
+    expect(judge(trade()).ticket!.risk).toBeCloseTo(full, 0);
+  });
   it("takes a trade the coach has been in for days only near his entry and untouched", () => {
     const old = (x: Partial<CoachTrade> = {}) => trade({ status: "open", postedAt: ago(3 * 24 * 60), ...x });
     // In at the price now (101, and a little through it so that it fills), sized to the stop from there.
     expect(judge(old()).ticket).toMatchObject({ entry: 101.2, stop: 95, market: true });
     expect(judge(old()).ticket!.risk).toBeCloseTo(judge().ticket!.risk, 0);
     expect(judge(trade({ status: "open", postedAt: undefined, date: "2026-02-28" })).ticket?.market).toBe(true);
-    expect(judge(old(), { ...market, mid: 97 }).why).toBe("price is too near the stop");
+    expect(judge(old(), { ...market, mid: 95.4 }).why).toBe("price is too near the stop");
     // A scalp only for a day, whether he says so or its stop does.
     expect(judge(old({ tf: "5m" })).why).toBe("seen too late");
     expect(judge(old({ stop: 99.2 }), { ...market, mid: 100 }).why).toBe("seen too late");

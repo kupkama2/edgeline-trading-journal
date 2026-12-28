@@ -32,9 +32,21 @@ export const PROPR_LIMITS = {
   drift: 0.25,
   /** The coach is in: the order goes in at the price now, this far through it so that it fills. */
   cross: 0.002,
-  /** Of the way from the coach's entry to his stop: nearer the stop than this, the trade is nearly over. */
-  nearStop: 0.5,
+  /**
+   * The coach is in and price is on its way to his stop, as a share of the way: full risk up to `lateFull`, half of it
+   * with every further `lateHalves`, and nothing from `lateNone` on (the owner's rule, 28 Dec 2026): it waits for price to
+   * come back, unless the stop was touched.
+   */
+  lateFull: 0.5,
+  lateHalves: 0.1,
+  lateNone: 0.9,
 } as const;
+
+/** The share of its risk a trade the coach is in goes in at, `gone` of the way from his entry to his stop. */
+export const lateShare = (gone: number): number => (gone >= PROPR_LIMITS.lateNone ? 0 : 0.5 ** (Math.max(0, gone - PROPR_LIMITS.lateFull) / PROPR_LIMITS.lateHalves));
+
+/** The reason of a call the coach is in with price too far on its way to his stop: it waits. */
+export const NEAR = "price is too near the stop";
 
 /** Propr's fee on each fill, resting or not. In and out it is 0.15% of the position, which a near stop feels. */
 export const PROPR_FEE = 0.00075;
@@ -481,7 +493,7 @@ export function coachShare(sizes: Record<string, number> | undefined, source: st
 }
 
 /** A reason that passes: the call is looked at again, not put aside. */
-export const proprLater = (why: string | null): boolean => !!why && /^(no live price|needs too much margin|could pass the loss limit|the day's loss limit is reached|already (long|short) |opposes the |waits for a breakout|price is past the breakout|price is past his zone|price is far from his zone)/.test(why);
+export const proprLater = (why: string | null): boolean => !!why && /^(no live price|needs too much margin|could pass the loss limit|the day's loss limit is reached|already (long|short) |opposes the |waits for a breakout|price is past the breakout|price is past his zone|price is far from his zone|price is too near the stop)/.test(why);
 
 const no = (why: string) => ({ ticket: null, why });
 /** The reason of a call that says too little to be traded: it lapses once the call says enough. */
@@ -553,14 +565,15 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   if (waiting && now && (dir * (m.mid - plan.entry)) / per > PROPR_LIMITS.drift) return no("price is past the breakout");
 
   // The coach is in, or it broke: taken now, at the price now, as the paper pilot does. Never at his entry on a later retest.
-  if (!waiting && (dir * (m.mid - plan.stop)) / per < PROPR_LIMITS.nearStop) return no("price is too near the stop");
+  const late = waiting ? 1 : lateShare((dir * (plan.entry - m.mid)) / per);
+  if (!late) return no(NEAR);
   const entry = now ? m.mid * (1 + dir * PROPR_LIMITS.cross) : plan.entry;
   const away = Math.abs(entry - plan.stop);
 
   const fee = m.other?.fee ?? PROPR_FEE;
   if (m.other) {
     if (Math.abs(plan.entry - m.mid) > OTHER.far * m.mid) return no("its price is not this market's");
-    if (2 * fee * entry > away) return no("the stop is nearer than the fees");
+    if (2 * fee * entry > away) return no(late < 1 ? NEAR : "the stop is nearer than the fees");
     // Each of these markets is held on its own margin, and is closed when that is gone.
     if (away / entry > 0.8 / (m.leverage ?? 1)) return no("the stop is past where Propr closes it");
   }
@@ -573,7 +586,7 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   const inferred = workedOut(t);
   const sized = (rate: number, of: number) => {
     // The owner's own word on this call's size, within what the limits below still allow.
-    const risk = size * rate * (inferred ? 0.5 : 1) * times(scale, of);
+    const risk = size * rate * (inferred ? 0.5 : 1) * times(scale, of) * late;
     return sizeHlPlan({ asset: 0, szDecimals: m.szDecimals, long, entry, stop: plan.stop, target: two?.last ?? plan.target, risk: (risk * away) / (away + entry * 2 * fee) });
   };
   const roomy = (notional: number) => book.margin + notional / (m.leverage ?? proprLeverage(m.coin)) <= PROPR_LIMITS.margin * size;
@@ -584,7 +597,8 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   if (share > 1 && !z.problems.length && !roomy(z.notional)) z = sized(rate, (of = 1));
   // A near stop on a market with little leverage can need more margin than there is: the small size then, not none.
   if (m.other && clearCall(t) && !z.problems.length && !roomy(z.notional)) z = sized(OTHER.risk, of);
-  if (z.problems.length) return no(z.problems[0]);
+  // Too small for the market only because price is so far on its way: with it back, it is not.
+  if (z.problems.length) return no(late < 1 ? NEAR : z.problems[0]);
   const loss = z.loss + z.notional * 2 * fee;
   if (!roomy(z.notional)) return no("needs too much margin");
   return { ticket: { coin: m.coin, side: plan.side, entry: z.entry, stop: z.stop, target: z.target, ...(two ? { part: hlPrice(two.first, m.szDecimals) } : {}), size: z.size, risk: Math.round(loss * 100) / 100, ...(of === 1 ? {} : { share: of }), ...(now ? { market: true as const } : {}) }, why: null };

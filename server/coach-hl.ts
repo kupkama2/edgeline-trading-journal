@@ -622,6 +622,7 @@ function upkeep(doc: HlCoachDoc, calls: Map<string, CoachTrade>, now: number): v
   const gone = (id: string) => calls.get(id)?.status !== "planned";
   for (const k of ["condAs", "first", "triggered", "metAs", "broke"] as const) for (const id of Object.keys(doc[k] ?? {})) if (gone(id)) delete (doc[k] as Record<string, unknown>)[id];
   for (const id of Object.keys(doc.taken ?? {})) if (!calls.has(id)) delete doc.taken![id];
+  for (const id of calls.size ? Object.keys(doc.near ?? {}) : []) if (calls.get(id)?.status !== "open") delete doc.near![id];
   for (const id of Object.keys(doc.unfilled ?? {})) if (!calls.has(id)) delete doc.unfilled![id];
 }
 const brokeFor = (doc: HlCoachDoc, c: CoachTrade): boolean => {
@@ -661,10 +662,12 @@ async function judge(x: Ctx, his: CoachTrade, c: CoachTrade, m: ProprMarket | nu
   if (c.status === "open") {
     // He is in, and it is read only now, hours later perhaps: over if price has been to its stop or its target since.
     const own = gotInAt(his, now);
-    const since = Math.min(now, own ?? Math.max(gaveAt, Date.parse(String(his.openedAt ?? "")) || 0));
+    // One that has waited, for price to come back from near his stop, say: from then on, with the candle it was in.
+    const near = doc.near?.[his.id] ?? Infinity;
+    const since = Math.min(now, own ?? Math.max(gaveAt, Date.parse(String(his.openedAt ?? "")) || 0), near);
     const bars = await barsSince(m.coin, since, now);
-    if (!bars) return no("no live price");
-    const after = bars.filter((b) => (own != null ? b.t + CLOSE_MS["15m"] : b.t) > since);
+    if (!bars || (near < Infinity && !bars.length)) return no("no live price");
+    const after = bars.filter((b) => (own != null ? b.t + CLOSE_MS["15m"] : b.t) > since || b.t + CLOSE_MS["15m"] > near);
     const soft = wide && closeStop(c);
     const out = (b: (typeof after)[number]) => {
       const hard = soft ? soft.hard : plan.stop;
@@ -859,6 +862,7 @@ async function take(x: Ctx, calls: Map<string, CoachTrade>, mid: (coin: string) 
       let { ticket, wide } = full;
       if (why === "waits for a breakout" && !triggerOf(c) && !firstOf(c) && !brokeFor(doc, his)) (doc.broke ??= {})[his.id] = { side: plan0.side, entry: plan0.entry };
       if (proprLater(why)) {
+        if (his.status === "open") (doc.near ??= {})[his.id] ??= now;
         wait(why!);
         continue;
       }

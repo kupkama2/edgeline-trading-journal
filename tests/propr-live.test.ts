@@ -5164,6 +5164,27 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
   const lossOf = (usd: number) => fake.fills.push({ tradeId: `L${usd}`, positionId: "x", base: "ZZZ", realizedPnl: String(-usd), fee: "0", executedAt: iso(now()) } as never);
   /** The same of the day before: it counts for the account in all, not for today. */
   const lostBefore = (usd: number) => fake.fills.push({ tradeId: `B${usd}`, positionId: "x", base: "ZZZ", realizedPnl: String(-usd), fee: "0", executedAt: iso(now() - 86_400_000) } as never);
+  it.each([true, false])("waits with a trade price is far on its way to the stop of, and lets it go once that was touched (touched: %s)", async (touched) => {
+    await begin();
+    const was = { mid: mids.ABC, bars: bars.ABC };
+    try {
+      mids.ABC = "98.5";
+      await put(fresh({ status: "open", entry: 108, stop: 98, target: 130 }));
+      await tick();
+      expect((await doc()).waiting).toMatchObject([{ id: "t1", cond: "price is too near the stop" }]);
+      expect(fake.entries).toEqual([]);
+      const q = 900_000;
+      bars.ABC = [{ t: Math.floor(now() / q) * q, c: 104, l: touched ? 97 : 98.2 } as never];
+      mids.ABC = "104";
+      await tick();
+      expect(fake.orders.filter((o) => !o.reduceOnly)).toHaveLength(touched ? 0 : 1);
+      if (touched) expect((await doc()).decisions[0]).toMatchObject({ id: "t1", why: "price has been to the stop" });
+    } finally {
+      mids.ABC = was.mid;
+      if (was.bars) bars.ABC = was.bars;
+      else delete bars.ABC;
+    }
+  });
   it("goes on taking calls when the stops of all that is on would pass the day's limit together", async () => {
     await begin();
     const coins = ["ABC", "BTC", "ETH", "SOL", "XRP"];
@@ -5474,6 +5495,20 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       lossOf(130);
       await woken();
       his({ positionId: "N", base: "ETH" });
+      for (let i = 0; i < 2; i++) await woken();
+      expect(left()).toEqual([]);
+    });
+    it("closes the rest of an entry of ours that was never listed, though the owner sold some of it", async () => {
+      await lost("ABC");
+      await put(fresh({ id: "ETH", instrument: "ETH" }));
+      fake.fills = fake.fills.filter((f: any) => f.base !== "ZZZ");
+      fake.swallow = (o) => !o.reduceOnly && o.base === "ETH";
+      await tick();
+      lossOf(130);
+      await woken();
+      his({ positionId: "N", base: "ETH", quantity: "1" });
+      hand({ orderId: "HS", intentId: "h1", positionId: "N", type: "market", side: "sell", base: "ETH", status: "filled", cumulativeQuantity: "1", reduceOnly: true });
+      fake.fills.push({ tradeId: "HF", orderId: "HS", positionId: "N", base: "ETH", realizedPnl: "1", fee: "0", quantity: "1", executedAt: iso(now()) } as never);
       for (let i = 0; i < 2; i++) await woken();
       expect(left()).toEqual([]);
     });

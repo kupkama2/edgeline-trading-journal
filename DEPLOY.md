@@ -567,7 +567,11 @@ server, three buttons there do it for real:
   the last seven days that are still on, and new ones: a waiting call rests as an
   order once price is within 10% of its entry (and once its own condition price,
   if it has one, was reached); one the coach is in is taken at the price now,
-  only near his entry and if he has not moved his stop or taken profit since.
+  if price has not left towards the target and he has not moved his stop or taken
+  profit since. On its way to his stop, it goes in at full risk up to halfway,
+  at half of that with every further tenth of the way, and not from 90% on: then
+  it waits for price to come back, unless the stop was touched. A call with a
+  zone goes in anywhere inside the zone, whole.
   An order goes out while its own stop, on top of what the day has lost, stays
   within 2.2% of the account, and while the stops of all that is filled, with
   it, stay within 5.5% in all; resting orders that no longer fit are pulled.

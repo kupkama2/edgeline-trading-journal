@@ -243,6 +243,8 @@ export interface ProprLive {
   broke?: Record<string, { side: string; entry: number }>;
   /** Orders for a breakout that did not fill, by call. */
   unfilled?: Record<string, number>;
+  /** Calls the coach is in that wait here, for price to come back from near his stop or for room, and since when (ms): a touch of the stop from there on ends them. */
+  near?: Record<string, number>;
   /** Waiting calls whose own condition price has since been reached: when (ms). */
   triggered?: Record<string, number>;
   /** The condition each of those was met as: one the coach changes since is checked anew. */
