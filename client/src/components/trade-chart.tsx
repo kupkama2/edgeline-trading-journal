@@ -1,6 +1,6 @@
 import { FibInspector } from "@/components/terminal/fib-inspector";
 import { stopTitle } from "@/lib/stop-title";
-import { openingRange, framedScale, entryPointer } from "@/lib/position-frame";
+import { openingRange, framedLevels, framedScale, guestScale, entryPointer } from "@/lib/position-frame";
 import { useLayout } from "@/lib/layout";
 import { afterMove, chartMoved } from "@/lib/after-move";
 import { cn } from "@/lib/utils";
@@ -1263,7 +1263,7 @@ export function Candles({
            a change waiting counts wherever it is, or it could not be picked up again. */
         const { minValue: lo, maxValue: hi } = info.priceRange;
         if (box?.frame) {
-          const range = framedScale(lo,hi,box,box.frame,levelsRef.current);
+          const range = (box.guest ? guestScale : framedScale)(lo,hi,box,box.frame,levelsRef.current);
           return { ...info, priceRange: range };
         }
         const reach = Math.max(hi - lo, Math.abs(hi) * 0.002);
@@ -1664,7 +1664,7 @@ export function Candles({
       const pos = positionRef.current;
       const pointer = pos && entryPointer(pos,bars().at(-1)?.c ?? 0,price=>a.series.priceToCoordinate(price),height);
       if (pointer) labels.add(pointer);
-      for (const l of levelsRef.current) {
+      for (const l of framedLevels(levelsRef.current, pos?.guest)) {
         if (pointer && /^(entry|order)\b/i.test(l.label)) continue;
         const y = a.series.priceToCoordinate(l.price);
         if (y != null && (y < 0 || y > height)) labels.add((y < 0 ? "↑ " : "↓ ") + l.label);
