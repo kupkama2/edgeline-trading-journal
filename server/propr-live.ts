@@ -41,7 +41,7 @@ const LOCK = 7_205_512;
 /** Only for an account whose size Propr does not say: it is read from the account otherwise. */
 const SIZE = () => Number(process.env.PROPR_SIZE) || 0;
 const enabled = async () => process.env.PROPR_LIVE !== "off" && !!(await proprKey());
-export const otherOn = (d: ProprLive) => d.testOther?.state === "passed" && process.env.PROPR_OTHER !== "off";
+export const otherOn = (d: Pick<ProprLive, "testOther">) => d.testOther?.state === "passed" && process.env.PROPR_OTHER !== "off";
 const said = (err: unknown) => String((err as Error)?.message ?? err).slice(0, 200);
 const usd = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(n).toFixed(2)}`;
 
@@ -539,8 +539,15 @@ export async function marketOf(account: string, coin: string, mid: (coin: string
  * A call with the market it is traded on. Null when it cannot be told yet (its price is far off, the futures are
  * closed, its market is not switched on): it is looked at again on the next pass.
  */
-async function placed(doc: ProprLive, c: CoachTrade, mid: (coin: string) => Promise<number>, read: OtherReader, now: number): Promise<{ c: CoachTrade; market: ProprMarket | null; gap?: number } | Waits> {
-  const account = doc.account!;
+export async function placed(
+  doc: Pick<ProprLive, "account" | "first" | "triggered" | "metAs" | "testOther">,
+  c: CoachTrade,
+  mid: (coin: string) => Promise<number>,
+  read: OtherReader,
+  now: number,
+  /** The account it is for: how its markets are read, and whether those beside crypto are on. Propr, unless said. */
+  on: { market: (coin: string, mid: (coin: string) => Promise<number>, fee?: number) => Promise<ProprMarket | null>; other: boolean } = { market: (coin, mid, fee) => marketOf(doc.account!, coin, mid, fee), other: otherOn(doc) },
+): Promise<{ c: CoachTrade; market: ProprMarket | null; gap?: number } | Waits> {
   /** Not yet: its own condition is unmet (and remembered once met), or price is far from the entry. `x` is the call in this market's prices. */
   const waits = async (x: CoachTrade, px: number, coin: string): Promise<Waits | null> => {
     if (proprHeld(c)) return { waits: true, cond: "held for your plan" };
@@ -598,24 +605,24 @@ async function placed(doc: ProprLive, c: CoachTrade, mid: (coin: string) => Prom
     // The price first: most calls wait, and asking Propr about each on every pass would be a hundred requests a minute.
     const far = await waits(c, await mid(c.instrument), c.instrument);
     if (far) return far;
-    const market = HL_TRADFI[c.instrument] ? null : await marketOf(account, c.instrument, mid);
+    const market = HL_TRADFI[c.instrument] ? null : await on.market(c.instrument, mid);
     // Not a coin: a stock no list here names. Its price says whether it is the same one.
     if (market || !/^[A-Z]{1,5}$/.test(c.instrument)) return { c, market };
     other = { coin: `xyz:${c.instrument}` };
   }
-  if (!otherOn(doc)) return { waits: true };
+  if (!on.other) return { waits: true };
   const fee = doc.testOther?.fee ?? PROPR_FEE;
   // A level comes in the market's own prices.
-  if (c.id.startsWith("lv:")) return { c, market: await marketOf(account, other.coin, read.mid, fee) };
+  if (c.id.startsWith("lv:")) return { c, market: await on.market(other.coin, read.mid, fee) };
   const gap = await read.gap(other);
   if (gap == null) return { waits: true };
   const far = await waits(shiftCall(c, gap), await read.mid(other.coin), other.coin);
   if (far) return far;
-  return { c: shiftCall(c, gap), market: await marketOf(account, other.coin, read.mid, fee), ...(gap ? { gap } : {}) };
+  return { c: shiftCall(c, gap), market: await on.market(other.coin, read.mid, fee), ...(gap ? { gap } : {}) };
 }
 
 /** A candle's close is taken for final this long after it ended: a read made in the same moment may have a trade less in it. */
-const FINAL_MS = 2_000;
+export const FINAL_MS = 2_000;
 /** A candle that has just ended may be missing from the list for a moment: until this long after, two passes at least, the next one reads it again. */
 const FRESH_MS = 45_000;
 const closes = new Map<string, { at: number; bars: number[]; ends: number[] }>();
@@ -624,7 +631,7 @@ const closes = new Map<string, { at: number; bars: number[]; ends: number[] }>()
  * after one of its candles has ended: what was read up to a minute before that does not have the close a trade is out
  * on, or goes in on, and it was acted on that much later. So does one made just after, that found the list without it. Empty when they cannot be read: nothing is met by them.
  */
-async function closesOf(coin: string, tf: CloseTf, n: number, now: number): Promise<number[]> {
+export async function closesOf(coin: string, tf: CloseTf, n: number, now: number): Promise<number[]> {
   const key = `${coin} ${tf} ${n}`;
   const had = closes.get(key);
   const step = CLOSE_MS[CLOSE_FROM[tf] ?? tf];
@@ -646,7 +653,7 @@ async function closesOf(coin: string, tf: CloseTf, n: number, now: number): Prom
   return bars;
 }
 /** How many of the last closes just read ended after `since`: a rule the owner set counts only candles that closed after he set it. */
-const closedSince = (coin: string, tf: CloseTf, n: number, since: number): number => {
+export const closedSince = (coin: string, tf: CloseTf, n: number, since: number): number => {
   const ends = closes.get(`${coin} ${tf} ${n}`)?.ends ?? [];
   let k = 0;
   while (k < ends.length && ends[ends.length - 1 - k] > since) k++;
@@ -659,7 +666,7 @@ const since15 = new Map<string, { at: number; bars: Bar15[] | null }>();
  * A market's 15-minute candles from the one `since` (ms) falls in, or null when they cannot be read or none has come
  * yet that should have. Kept a minute: a call that then waits for room is looked at on every pass.
  */
-async function barsSince(coin: string, since: number, now: number): Promise<Bar15[] | null> {
+export async function barsSince(coin: string, since: number, now: number): Promise<Bar15[] | null> {
   const key = `${coin} ${since}`;
   for (const [k, x] of since15) if (Math.abs(now - x.at) >= 60_000 || Math.floor(now / CLOSE_MS["15m"]) !== Math.floor(x.at / CLOSE_MS["15m"])) since15.delete(k);
   const had = since15.get(key);
@@ -719,7 +726,7 @@ function ordersOnce(account: string) {
   return { all, of, warm: () => void all().catch(() => undefined) };
 }
 
-interface Waits {
+export interface Waits {
   waits: true;
   off?: number;
   cond?: string;
@@ -747,7 +754,7 @@ const RESENT = [AGAIN[1], AGAIN[4], AGAIN[6], AGAIN[7], AGAIN[8], AGAIN[9]];
 /** A pass took such an order back: one more is asked for when it ends. Once for each order, not again while its cancel is still to show. */
 let resend = false;
 /** In place of a met condition's wording: the coach changed it, and only this record's own check may mark it met again. */
-const ANEW = "anew";
+export const ANEW = "anew";
 /** Orders for one breakout that may go unfilled before it is put aside. */
 const BREAK_TRIES = 5;
 /** Whether a call's first step is still to come. */
@@ -766,14 +773,14 @@ const brokeFor = (doc: ProprLive, c: CoachTrade): boolean => {
  * The wider stop a trade of the coach who is out on a candle's close holds on the book, when the trade is sized to
  * his price: on this market, not one beside crypto, and not with the owner's own stop.
  */
-const wideStop = (c: CoachTrade | undefined | null, k: { coin: string; stop: number }, gap: number | undefined, szDecimals: number): { tf: string; price: number; hard: number } | null => {
+export const wideStop = (c: CoachTrade | undefined | null, k: { coin: string; stop: number }, gap: number | undefined, szDecimals: number): { tf: string; price: number; hard: number } | null => {
   const cs = c && !gap && !k.coin.includes(":") && c.stopBy !== "you" ? closeStop(c) : null;
   return cs && Math.abs(cs.price - k.stop) <= cs.price * 1e-6 ? { tf: cs.tf, price: cs.price, hard: hlPrice(cs.hard, szDecimals) } : null;
 };
 /** Hold a call to the size by its coach that the order out now went at: one sent again may have gone at the usual size for want of room. */
 const keepSize = (doc: ProprLive, t: LiveTrade): void => void ((doc.sized ??= {})[t.id] = { coach: t.source, share: t.ticket.share ?? 1 });
 /** What an order and its parts lose with the stop at `stop`, fees in and out. */
-const countedTo = (k: ProprTicket, stop: number): number => Math.round([{ entry: k.entry, size: k.size }, ...(k.rungs ?? [])].reduce((x, r) => x + r.size * (Math.abs(r.entry - stop) + r.entry * 2 * PROPR_FEE), 0) * 100) / 100;
+export const countedTo = (k: ProprTicket, stop: number): number => Math.round([{ entry: k.entry, size: k.size }, ...(k.rungs ?? [])].reduce((x, r) => x + r.size * (Math.abs(r.entry - stop) + r.entry * 2 * PROPR_FEE), 0) * 100) / 100;
 /** Before this, a condition could be marked met on a touch alone. */
 const SEEDED_BEFORE = Date.UTC(2026, 11, 25, 18, 35);
 /** How long after a part went off the owner can take another. */

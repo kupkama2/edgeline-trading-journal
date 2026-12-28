@@ -1,4 +1,4 @@
-import { BarChart3, CalendarDays, CandlestickChart, CalendarRange, Landmark, LayoutDashboard, NotebookPen, PhoneCall, Radar, Settings2, SquareTerminal, Users, Wallet, type LucideIcon } from "lucide-react";
+import { BarChart3, CalendarDays, CandlestickChart, CalendarRange, Droplets, Landmark, LayoutDashboard, NotebookPen, PhoneCall, Radar, Settings2, SquareTerminal, Users, Wallet, type LucideIcon } from "lucide-react";
 import type { SessionResponse } from "@/components/login-gate";
 
 /**
@@ -157,6 +157,7 @@ export function focusPlaces(session: SessionResponse | undefined): PlaceGroup[] 
         ...primary.map((p) => p.href === "/calls" ? { ...p, href: "/calls/desk" } : p),
         { href: "/calls/pilot", label: "Pilot", icon: CandlestickChart, key: "p" },
         { href: "/calls/propr", label: "Propr", icon: BarChart3, key: "r" },
+        { href: "/calls/hyperliquid", label: "Hyperliquid", icon: Droplets, key: "y" },
       ],
     },
     ...groups.map((g) => ({
