@@ -36,6 +36,15 @@ describe("the coaches' Hyperliquid trades on Home", () => {
     expect(coachRows(doc([part]), NOW).waiting.map((o) => [o.price, o.size])).toEqual([[98, 4]]);
     expect(coachRows(doc([{ ...part, how: "closing" }]), NOW).waiting).toEqual([]);
   });
+  it("lists what the owner put on that account himself, without a word on a stop it does not know", () => {
+    const d = doc([on("a")], { positions: [pos, { id: "DEF", coin: "DEF", side: "short", mark: 50, pnl: 30, qty: 10 }] });
+    expect(coachRows(d, NOW).open).toHaveLength(1);
+    const own = coachRows(d, NOW, true).open;
+    expect(own).toHaveLength(2);
+    // One of theirs that filled a moment ago is not his.
+    expect(coachRows({ ...d, trades: [trade("a")] }, NOW, true).open.map((r) => r.market)).toEqual(["DEF"]);
+    expect(own[1]).toMatchObject({ market: "DEF", side: "short", price: 53, size: 10, pnl: 30, stop: null, guarded: true });
+  });
   it("is out of date only once a read is really missing", () => {
     const min = 60_000;
     expect(coachesStale(doc([], { at: NOW - 6 * min }), NOW)).toBe(false);

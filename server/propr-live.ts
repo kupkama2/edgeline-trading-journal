@@ -701,9 +701,13 @@ export async function placed(
 export const FINAL_MS = 2_000;
 /** A candle that has just ended may be missing from the list for a moment: until this long after, two passes at least, the next one reads it again. */
 const FRESH_MS = 45_000;
-const closes = new Map<string, { at: number; bars: number[]; ends: number[] }>();
+/** The longest a list that has its newest candle is kept: finished candles do not change, and this is only in case one was sent wrong. */
+const CLOSES_KEPT_MS = 15 * 60_000;
+/** `whole`: it had the candle that last ended when it was read. */
+const closes = new Map<string, { at: number; bars: number[]; ends: number[]; whole: boolean }>();
 /**
- * The closes of a market's finished candles, oldest first, read at most once a minute, and again on the first pass
+ * The closes of a market's finished candles, oldest first. Nothing new can be in them until the next candle ends, so a
+ * list that has its newest one is kept until then; any other is read again after a minute. And again on the first pass
  * after one of its candles has ended: what was read up to a minute before that does not have the close a trade is out
  * on, or goes in on, and it was acted on that much later. So does one made just after, that found the list without it. Empty when they cannot be read: nothing is met by them.
  */
@@ -711,21 +715,24 @@ export async function closesOf(coin: string, tf: CloseTf, n: number, now: number
   const key = `${coin} ${tf} ${n}`;
   const had = closes.get(key);
   const step = CLOSE_MS[CLOSE_FROM[tf] ?? tf];
-  if (had && now >= had.at && now - had.at < 60_000 && Math.floor(now / step) === Math.floor(had.at / step) && (now === had.at || had.at % step >= FRESH_MS)) return had.bars;
+  if (had && now >= had.at && now - had.at < (had.whole ? CLOSES_KEPT_MS : 60_000) && Math.floor(now / step) === Math.floor(had.at / step) && (now === had.at || had.at % step >= FRESH_MS)) return had.bars;
   let bars: number[] = [];
   let ends: number[] = [];
+  let whole = false;
   try {
     const { coin: name } = await hlMarket(coin);
     // A timeframe the feed has no candles of is read from the ones it is made of: its close is the close of the last of them.
     const from = CLOSE_FROM[tf] ?? tf;
     const got = (await readHlCandles(name, from as "15m" | "1h" | "4h" | "1d", now - (n + 2) * CLOSE_MS[tf], now)).candles.filter((b) => b.t + CLOSE_MS[from] <= now - FINAL_MS);
+    const newest = got.at(-1);
+    whole = !!newest && newest.t + step === Math.floor(now / step) * step;
     const kept = from === tf ? got : got.filter((b) => closesTf(b.t + CLOSE_MS[from], tf));
     bars = kept.map((b) => b.c);
     ends = kept.map((b) => b.t + CLOSE_MS[from]);
   } catch (err) {
     console.error(`[propr-live] ${coin} ${tf} candles: ${said(err)}`);
   }
-  closes.set(key, { at: now, bars, ends });
+  closes.set(key, { at: now, bars, ends, whole });
   return bars;
 }
 /** How many of the last closes just read ended after `since`: a rule the owner set counts only candles that closed after he set it. */
@@ -738,24 +745,43 @@ export const closedSince = (coin: string, tf: CloseTf, n: number, since: number)
 
 type Bar15 = { t: number; h: number; l: number; c: number };
 const since15 = new Map<string, { at: number; bars: Bar15[] | null }>();
+/** The moments a market's candles were lately asked from, and when: one read, from the earliest, serves them all. */
+const wanted15 = new Map<string, Map<number, number>>();
+/** A moment nobody asked from for this long is left out of the next read. */
+const WANTED_MS = 3 * 60_000;
+/** Moments within the last candle or older than this are read on their own: the first are a new one on every pass, the others near the most one answer holds. */
+const TOGETHER_MS = 40 * 86_400_000;
 /**
  * A market's 15-minute candles from the one `since` (ms) falls in, or null when they cannot be read or none has come
- * yet that should have. Kept a minute: a call that then waits for room is looked at on every pass.
+ * yet that should have. Kept a minute: a call that then waits for room is looked at on every pass. Several calls on one
+ * market each count from their own moment; the read made for one renews what the others have, so they share one a minute.
  */
 export async function barsSince(coin: string, since: number, now: number): Promise<Bar15[] | null> {
   const key = `${coin} ${since}`;
   for (const [k, x] of since15) if (Math.abs(now - x.at) >= 60_000 || Math.floor(now / CLOSE_MS["15m"]) !== Math.floor(x.at / CLOSE_MS["15m"])) since15.delete(k);
+  for (const [c, froms] of wanted15) {
+    for (const [from, asked] of froms) if (Math.abs(now - asked) >= WANTED_MS) froms.delete(from);
+    if (!froms.size) wanted15.delete(c);
+  }
+  const froms = wanted15.get(coin) ?? new Map<number, number>();
+  const shares = now - since >= CLOSE_MS["15m"] && now - since < TOGETHER_MS;
+  if (shares) wanted15.set(coin, froms.set(since, now));
   const had = since15.get(key);
   if (had) return had.bars;
-  const got = await read15(coin, since, now);
-  const bars = got?.length || now - since < 2 * CLOSE_MS["15m"] ? got : null;
-  since15.set(key, { at: now, bars });
-  return bars;
+  const all = shares ? Array.from(froms.keys()).filter((from) => now - from < TOGETHER_MS) : [since];
+  const got = await read15(coin, Math.min(...all), now);
+  // A read that failed says nothing about what the others already have.
+  for (const from of got ? all : [since]) {
+    const bars = got?.filter((b) => b.t >= quarterOf(from)) ?? null;
+    since15.set(`${coin} ${from}`, { at: now, bars: bars?.length || now - from < 2 * CLOSE_MS["15m"] ? bars : null });
+  }
+  return since15.get(key)!.bars;
 }
+const quarterOf = (ms: number) => Math.floor(ms / CLOSE_MS["15m"]) * CLOSE_MS["15m"];
 async function read15(coin: string, since: number, now: number): Promise<Bar15[] | null> {
   try {
     const { coin: name } = await hlMarket(coin);
-    return (await readHlCandles(name, "15m", Math.floor(since / CLOSE_MS["15m"]) * CLOSE_MS["15m"], now)).candles;
+    return (await readHlCandles(name, "15m", quarterOf(since), now)).candles;
   } catch (err) {
     console.error(`[propr-live] ${coin} candles: ${said(err)}`);
     return null;

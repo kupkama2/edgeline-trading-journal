@@ -4684,7 +4684,8 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect((await doc()).waiting?.[0]).toMatchObject({ id: "rc", cond: "4h close above 104" });
     expect((await doc()).triggered ?? {}).not.toHaveProperty("rc");
     bars.ABC = [{ t: open - H4, c: 104.5 }, { t: open, c: 105 }];
-    await m.proprLiveTick(now() + 70_000);
+    // A finished candle is taken as read, and looked at once more after a quarter of an hour.
+    await m.proprLiveTick(now() + 16 * 60_000);
     expect((await doc()).triggered).toHaveProperty("rc");
     expect((await doc()).trades[0]).toMatchObject({ id: "rc", state: "resting" });
   });
@@ -4954,7 +4955,8 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect((await doc()).waiting?.[0]).toMatchObject({ id: "tw", cond: "12h close above 104" });
     expect((await doc()).triggered ?? {}).not.toHaveProperty("tw");
     bars.ABC = [{ t: edge - 2 * H4, c: 103 }, { t: edge - H4, c: 104.5 }, { t: edge, c: 105 }];
-    await m.proprLiveTick(now() + 70_000);
+    // A finished candle is taken as read, and looked at once more after a quarter of an hour.
+    await m.proprLiveTick(now() + 16 * 60_000);
     expect((await doc()).triggered).toHaveProperty("tw");
   });
   it("takes back an order that went out before its condition was met", async () => {
