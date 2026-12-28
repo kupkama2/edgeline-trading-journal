@@ -7,7 +7,7 @@
  */
 import { fetch as undiciFetch } from "undici";
 import { egressFor } from "./egress";
-import { hlInfo } from "./hyperliquid";
+import { hlInfo, ordersChanged } from "./hyperliquid";
 import { hlAddressOf, signHlAction } from "./hl-sign";
 import { splitHlAsset } from "@shared/hyperliquid";
 import { metered } from "./meter";
@@ -38,6 +38,7 @@ export async function hlExchange(agentKey: string, action: unknown, timeoutMs = 
   const signature = await signHlAction(agentKey, action, n, MAINNET, vault, expiresAfter);
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  ordersChanged();
   try {
     const res = metered("hl:exchange", await undiciFetch(`${BASE}/exchange`, {
       method: "POST",
@@ -66,6 +67,7 @@ export async function hlExchange(agentKey: string, action: unknown, timeoutMs = 
     if (NEVER_SENT.has(code)) throw new HlNotTakenError(`Hyperliquid could not be reached (${code}): nothing was sent.`);
     throw new HlNoAnswerError(`The connection to Hyperliquid broke before it answered: ${err?.cause?.message ?? err?.message ?? err}`);
   } finally {
+    ordersChanged();
     clearTimeout(timer);
   }
 }
