@@ -65,6 +65,8 @@ it("links a call to the exact coach, market and post, excluding unrelated positi
   const res=await route({kind:"call",id:"c",instrument:"ABC"});
   const data=res.json.mock.calls[0][0];
   expect(data.records).toHaveLength(1);
+  expect(data.callPostId).toBe(t.postId);
+  expect(data.records[0].tradeId).toBe(t.id);
   expect(data.records[0].propr).toMatchObject({status:"Skipped",detail:"risk limit"});
   expect(data.posts[0].reading.trades).toHaveLength(1);
   expect(JSON.stringify(data)).not.toContain("private");

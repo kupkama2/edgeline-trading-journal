@@ -33,8 +33,10 @@ export type Outcome = {
   target?: number | null;
 };
 export type CallAudit = {
+  callPostId?: string;
   posts: SourcePost[];
   records: Array<{
+    tradeId?: string;
     label: string;
     entry?: number | null;
     stop?: number | null;

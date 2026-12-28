@@ -13,6 +13,8 @@
  * order is capped (HL_MAX_RISK_USD, 2000 unless set), and every call to the venue is written to the terminal
  * log with what was asked and what came back. The key is an API wallet's: it cannot withdraw.
  */
+import { originSchema, sameMarket } from "@shared/call-venues";
+import { saveVenueReceipt } from "./call-venues";
 import { ladder, LADDER_MAX_BITS, LADDER_MAX_FIRST, LADDER_MAX_RATIO } from "@shared/ladder";
 import type { Express, NextFunction, Request, Response } from "express";
 import { z } from "zod";
@@ -103,14 +105,14 @@ async function sentAnyway(a: Armed, m: HlMarket, long: boolean, sized: Pick<HlSi
   return hit ? hit.oid : null;
 }
 
-async function placePlan(a: Armed, s: DatabaseStorage, m: HlMarket, long: boolean, sized: Pick<HlSized, "entry" | "stop" | "target" | "size">, tradeId: number | null): Promise<{ oid: number; statuses: string[] }> {
+async function placePlan(a: Armed, s: DatabaseStorage, m: HlMarket, long: boolean, sized: Pick<HlSized, "entry" | "stop" | "target" | "size">, tradeId: number | null): Promise<{ oid: number; statuses: string[]; recovered?: true }> {
   const key = unsureKey(a, m.coin);
   const since = unsure.get(key);
   if (since && Date.now() - since < UNSURE_MS) {
     const oid = await sentAnyway(a, m, long, sized);
     if (oid != null) {
       unsure.delete(key);
-      return { oid, statuses: ["resting"] };
+      return { oid, statuses: ["resting"], recovered: true };
     }
     throw httpError(409, `The last ${m.coin} order got no answer from Hyperliquid and may have filled. Look at the venue; another can be sent in ${Math.ceil((UNSURE_MS - (Date.now() - since)) / 1000)} s.`);
   }
@@ -125,7 +127,7 @@ async function placePlan(a: Armed, s: DatabaseStorage, m: HlMarket, long: boolea
     if (!(err instanceof HlNoAnswerError)) throw err;
     // Placed or not? The book says: a resting entry at these prices is this order.
     const oid = await sentAnyway(a, m, long, sized);
-    if (oid != null) return { oid, statuses: ["resting"] };
+    if (oid != null) return { oid, statuses: ["resting"], recovered: true };
     unsure.set(key, Date.now());
     throw httpError(504, `Hyperliquid did not answer, and the order is not resting on the book. It may have filled at once: look at the venue before sending again.`);
   }
@@ -714,7 +716,7 @@ export function registerTerminalHlRoutes(app: Express): void {
   app.post(
     "/api/terminal/hl/ladder-send",
     wrap(async (req, res) => {
-      const { confirm: _c, stream, ...p } = ladderBody.extend({ confirm: z.literal(true), stream: z.boolean().optional() }).parse(req.body);
+      const { confirm: _c, stream, origin, ...p } = ladderBody.extend({ origin: originSchema.optional(), confirm: z.literal(true), stream: z.boolean().optional() }).parse(req.body);
       const plan = await ladderPlan(p);
       if (plan.problems.length) throw httpError(400, `Not sent: ${plan.problems.join("; ")}.`);
       // Asked to: a line per order placed ("3 of 15"), then the answer, so the page can show it going.
@@ -726,10 +728,12 @@ export function registerTerminalHlRoutes(app: Express): void {
       if (stream) res.status(200).type("application/x-ndjson");
       tell({ placed: 0, of: plan.bits.length });
       const sent: { entry: number; size: number; tradeId: number | null; oid: number }[] = [];
+      const confirmed: {oid: number; tradeId: number | null}[] = [];
       let failed: string | null = null;
       for (const b of plan.bits) {
         try {
           const r = await sendPlanFor(req.userId!, { account: p.account, coin: p.coin, long: p.long, entry: b.entry, stop: p.stop, target: p.target ?? null, risk: b.loss });
+          if (!r.recovered) confirmed.push({ oid: r.oid, tradeId: r.tradeId });
           sent.push({ entry: r.entry, size: r.size, tradeId: r.tradeId, oid: r.oid });
           tell({ placed: sent.length, of: plan.bits.length });
         } catch (err: any) {
@@ -740,7 +744,20 @@ export function registerTerminalHlRoutes(app: Express): void {
       }
       // Placed together, they are one trade: waiting, they are listed as one, and filled they build one position.
       if (sent.length > 1) await stampSet(req.userId!, p.account, sent).catch((err) => console.error("[ladder-set]", err?.message ?? err));
-      const out = { sent: sent.map(({ oid: _o, ...x }) => x), of: plan.bits.length, failed };
+      // Only after execution. A receipt failure must never turn a sent order into a retry.
+      let linkWarning = false;
+      if (origin && sent.length) {
+        try {
+          const saved = confirmed.length > 0 && origin.side === (p.long ? "long" : "short") &&
+            sameMarket(origin.instrument, p.coin) && await saveVenueReceipt(req.userId!, origin, {
+              kind: "hl", account: p.account, coin: p.coin, orders: confirmed, total: plan.bits.length,
+            });
+          linkWarning = !saved || confirmed.length !== sent.length;
+        } catch {
+          linkWarning = true;
+        }
+      }
+      const out = { sent: sent.map(({ oid: _o, ...x }) => x), of: plan.bits.length, failed, ...(linkWarning && {linkWarning}) };
       if (stream) {
         tell({ done: true, ...out });
         res.end();

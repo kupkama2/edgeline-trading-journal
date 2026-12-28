@@ -22,6 +22,7 @@ import { chartable } from "@shared/plan-links";
 import { TradeUnfold } from "./traders";
 import { CallLinks } from "./call-links";
 import { useLayout } from "@/lib/layout";
+import { CallVenues } from "./venue-links";
 import { PlanTicket, ticketTrades } from "./plan-ticket";
 import { planSides } from "@shared/terminal-levels";
 import { useUnfold } from "./unfold";
@@ -187,7 +188,9 @@ function InstrumentCard({ ctx, inst, id, day, isNew, trades, go, terminalChart }
   const ideas = priced.filter((l) => typeof l.idea === "string" && l.idea.trim() && !l.from);
   const old = inst.date && inst.date < day;
   // His trades here, ready to place: the plan's lines with a stop, then his logged ones.
-  const tickets = useMemo(() => (terminalChart ? ticketTrades(planSides(inst.item?.plan), trades as any[]) : []), [terminalChart, inst.item?.plan, trades]);
+  const tickets = useMemo(() => (terminalChart ? ticketTrades(planSides(inst.item?.plan), trades,
+    origin ? { id: origin.id, coach:id, instrument:k, postId:typeof inst.item?.postId === "string" ? inst.item.postId : undefined } : undefined) : []),
+    [terminalChart, inst.item?.plan, inst.item?.postId, origin?.id, id, k, trades]);
   const [ticket, setTicket] = useState(false);
   // His lines and the chart are one: a line under the pointer lights its levels up, a click leaves only them, and a
   // level under the pointer on the chart lights its line up.
@@ -225,6 +228,7 @@ function InstrumentCard({ ctx, inst, id, day, isNew, trades, go, terminalChart }
           {INST_NAME[k] ?? k}
         </button>
         {origin && <AuditButton call id={origin.id} instrument={k} />}
+        {origin && inst.item && <CallVenues id={origin.id} coach={id} item={inst.item} />}
         {inst.bias && (
           <span className="text-sm font-bold">
             <BiasBadge bias={inst.bias} />

@@ -79,6 +79,7 @@ import { overrodeThePlan } from "@shared/grades";
 import { exposureOf, fmtExposure } from "@shared/symbols";
 import { GradeBadges } from "@/components/grade-picker";
 import { LEVEL, LevelLabel, LevelLadder, PathBands } from "@/components/levels";
+import { CoachLinks } from "@/components/call-sheet/coach-links";
 import { StyleChip } from "@/components/style-switcher";
 import { TradeImageGallery } from "@/components/trade-images";
 /*
@@ -1000,6 +1001,7 @@ export function TradeBody({
           {trade.status}
         </Badge>
         <StyleChip styleId={trade.styleId} />
+        <CoachLinks journalIds={[trade.id]}/>
         {/* The verdict on the entry, flippable here because this is where a
             trade gets looked at properly. */}
         <button

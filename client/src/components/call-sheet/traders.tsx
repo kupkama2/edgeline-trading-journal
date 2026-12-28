@@ -1,3 +1,4 @@
+import { LinkJournal, TradeVenues } from "./venue-links";
 import { tradeInterval } from "@shared/coach-interval";
 import type { Outcome } from "@shared/call-audit";
 import { usePublicMode } from "@/lib/public-mode";
@@ -866,7 +867,7 @@ function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?:
         {record === home ? !isPublic && <> · <a className="whitespace-nowrap text-primary hover:underline" href={`#/calls/traders/${encodeURIComponent(`trade:${t.id}`)}`} data-testid="link-call">The call →</a></>
           : hasRow(venueOf, links[venueOf]) && <> · <a className="whitespace-nowrap text-primary hover:underline" href={recordHref(venueOf, t.id)} data-testid={`link-${venueOf}`}>Open in {record} →</a></>}
       </> : personal ? <>
-        {p?.R != null && <><b className={tone(p.R)}>{fmtR(p.R)}</b> · </>}My sheet edits and drawings · No linked broker fills
+        {p?.R != null && <><b className={tone(p.R)}>{fmtR(p.R)}</b> · </>}My sheet edits and drawings
         {!!ours && !isPublic && <> · <button type="button" className="text-primary hover:underline" onClick={() => go("traders", `trade:${t.id}`)}>Correct on the call's page</button></>}
       </> : <>
         <b>{reading.unread ? "Condition unclear" : reading.conditional ? "Conditional" : t.status === "planned" ? "Waiting" : stLbl}</b>
@@ -875,6 +876,7 @@ function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?:
         {(sheet.filledBy === "you" || sheet.keptOpen || sheet.closedBy) && <span className="text-muted-foreground"> · Your changes in Mine</span>}
         {reading.conditional && (reading.trigger || reading.check) && " · "+cleanCommentary(reading.trigger || reading.check)}
       </>}
+      {!isPublic && !automatic && <div><TradeVenues id={sheet.id}/>{sheetControls && <LinkJournal key={sheet.id} trade={sheet}/>}</div>}
     </div>
   </div>;
   const chartEdit = !focus ? edit : sheetControls && editing ? edit : undefined;

@@ -4,6 +4,8 @@
  * ticked or not and at its own risk. Previewed at the venue's rounding before anything is sent;
  * nothing leaves without the second click. An alert at the near edge of his entry is one click too.
  */
+import { referencesTrade, tradeOrigin, type Origin } from "@shared/call-venues";
+import type { CoachTrade } from "@shared/call-sheet-view";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -57,17 +59,33 @@ export interface TicketTrade {
   target: number | null;
   /** What it was read from, to tell two apart. */
   from: string;
+  origin?: Origin;
 }
 
 /** His plan lines that are whole trades (an entry and a stop), then his logged trades not already among them. */
-export function ticketTrades(plan: PlanTrade[], logged: { side?: string; entry?: unknown; stop?: unknown; target?: unknown; status?: string }[]): TicketTrade[] {
+export function ticketTrades(plan: PlanTrade[], logged: Partial<CoachTrade>[], call?: Omit<Origin, "side" | "kind">): TicketTrade[] {
+  const sources = logged.flatMap(t => t.id && t.source && t.instrument ? tradeOrigin(t as CoachTrade) ?? [] : []);
+  function planOrigin(t: PlanTrade): Origin | undefined {
+    if (!call) return;
+    const matches = sources.filter(o => o.coach === call.coach && o.instrument === call.instrument && o.side === t.side &&
+      (!call.postId || !o.postId || call.postId === o.postId));
+    const named = matches.filter(o => referencesTrade(t.line,o.id));
+    if (named.length === 1) return named[0];
+    const samePost = matches.filter(o => call?.postId && o.postId === call.postId);
+    if (!named.length && samePost.length === 1 && plan.filter(p => p.side === t.side).length === 1) {
+      // A post can include a different trade on this side. Require the logged entry inside this plan too.
+      const entry = logged.find(row=>row.id === samePost[0].id)?.entry;
+      if (typeof entry === "number" && entry >= Math.min(...t.prices) && entry <= Math.max(...t.prices)) return samePost[0];
+    }
+    return { ...call, kind:"call", side:t.side };
+  }
   const out: TicketTrade[] = plan
     .filter((t) => t.stop != null)
-    .map((t) => ({ side: t.side, lo: Math.min(...t.prices), hi: Math.max(...t.prices), stop: t.stop as number, target: t.targets[0] ?? null, from: t.line }));
+    .map((t) => ({ side: t.side, lo: Math.min(...t.prices), hi: Math.max(...t.prices), stop: t.stop as number, target: t.targets[0] ?? null, from: t.line, origin: planOrigin(t) }));
   for (const t of logged) {
     if ((t.side !== "long" && t.side !== "short") || typeof t.entry !== "number" || typeof t.stop !== "number") continue;
     if (out.some((x) => x.side === t.side && t.entry as number >= x.lo * 0.999 && (t.entry as number) <= x.hi * 1.001)) continue;
-    out.push({ side: t.side, lo: t.entry, hi: t.entry, stop: t.stop, target: typeof t.target === "number" ? t.target : null, from: `${t.status === "open" ? "his open" : "his planned"} ${t.side}` });
+    out.push({ origin: sources.find(o => o.id === t.id), side: t.side, lo: t.entry, hi: t.entry, stop: t.stop, target: typeof t.target === "number" ? t.target : null, from: `${t.status === "open" ? "his open" : "his planned"} ${t.side}` });
   }
   return out;
 }
@@ -118,7 +136,7 @@ function useLadderPreview(asked: object | null) {
 }
 
 type Result = { venue: VenueId; ok: boolean; text: string };
-type Sent = { sent: unknown[]; of: number; failed: string | null };
+type Sent = { linkWarning?: boolean; sent: unknown[]; of: number; failed: string | null };
 
 /** The ladder sent with a line back per order placed: `onStep` hears "3 of 15" as each goes. */
 async function sendLadder(body: object, onStep: (placed: number, of: number) => void): Promise<Sent> {
@@ -225,23 +243,28 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
   const problems = Array.from(new Set([...unread, ...going.flatMap(problemsOf)]));
   const ready = going.length > 0 && !problems.length && going.every((v) => current[v]) && !hlQ.isFetching && !owQ.isFetching;
   const [armed, setArmed] = useState(false);
-  useEffect(() => setArmed(false), [JSON.stringify(base), risks.hl, risks.ownit, ticks.hl, ticks.ownit]);
+  useEffect(() => setArmed(false), [JSON.stringify(base), risks.hl, risks.ownit, ticks.hl, ticks.ownit, pick, account, JSON.stringify(t?.origin)]);
 
   const [sending, setSending] = useState(false);
+  const [linkWarnings, setLinkWarnings] = useState<string[]>([]);
   const [results, setResults] = useState<Result[] | null>(null);
   const [progress, setProgress] = useState<{ venue: VenueId; placed: number; of: number } | null>(null);
   /** One venue after the other, every answer kept; one failing does not stop the next. */
   const sendAll = async () => {
     if (!base || sending) return;
     setSending(true);
+    setLinkWarnings([]);
+    const warnings: string[] = [];
     const out: Result[] = [];
     for (const v of going) {
       const p = pv[v]!;
+      let submitted = 0;
       try {
         if (v === "hl") {
           setProgress({ venue: v, placed: 0, of: p.bits.length });
-          const r = await sendLadder({ ...base, account, risk: num(risks.hl), confirm: true }, (placed, of) => setProgress({ venue: v, placed, of }));
+          const r = await sendLadder({ ...base, origin: t.origin, account, risk: num(risks.hl), confirm: true }, (placed, of) => setProgress({ venue: v, placed, of }));
           out.push({ venue: v, ok: !r.failed, text: r.failed ? `${r.sent.length} of ${r.of} placed, then: ${r.failed}` : `${r.of} placed` });
+          if (r.linkWarning) warnings.push("Hyperliquid link incomplete. Check the venue before retrying.");
         } else {
           let done = 0;
           let failed: string | null = null;
@@ -253,19 +276,30 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
               failed = res.text;
               break;
             }
-            formOnly = formOnly || !res.submitted;
+            if (res.submitted === true) submitted++;
+            formOnly = formOnly || res.submitted !== true;
             done++;
             setProgress({ venue: v, placed: done, of: p.bits.length });
           }
-          out.push({ venue: v, ok: !failed, text: failed ? `${done} of ${p.bits.length} placed, then: ${failed}` : formOnly ? `${done} filled in: press Ownit's button` : `${done} placed` });
+          out.push({ venue: v, ok: !failed, text: failed ? `${submitted} submitted, then: ${failed}` : formOnly ? `${submitted} submitted · check the remaining forms in Ownit` : `${done} submitted` });
         }
       } catch (err: any) {
         out.push({ venue: v, ok: false, text: String(err?.message ?? err).replace(/^\d+:\s*/, "").slice(0, 200) });
       }
+      // A bridge timeout after earlier acknowledgments must not lose those receipts.
+      if (v === "ownit" && submitted && t.origin) {
+        try {
+          await apiRequest("POST", "/api/call-sheet/venue-links", {origin:t.origin,receipt:{kind:"ownit",submitted,total:p.bits.length}});
+        } catch {
+          warnings.push("Ownit submission acknowledged. Call link unavailable.");
+        }
+      }
     }
+    void queryClient.invalidateQueries({queryKey:["/api/call-sheet/venue-links"]});
     setSending(false);
     setProgress(null);
     setArmed(false);
+    setLinkWarnings(warnings);
     setResults(out);
     void queryClient.invalidateQueries({ queryKey: ["/api/trades"] });
     void queryClient.invalidateQueries({ queryKey: ["/api/terminal/log"] });
@@ -503,6 +537,7 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
               ))}
             </div>
           )}
+          {linkWarnings.map(w=><p key={w} role="status" className="text-muted-foreground">{w}</p>)}
           {alert.isError && <p className="text-bear">{String((alert.error as Error)?.message ?? "").replace(/^\d+:\s*/, "")}</p>}
           {plotted.length > 0 && (
             <Suspense fallback={<div style={{ height: 360 }} className="animate-pulse rounded-md bg-secondary/30" />}>
