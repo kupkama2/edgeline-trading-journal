@@ -12,6 +12,7 @@ import { livePollMs, type LivePosition, type LiveTest, type ProprLive } from "@s
 import { CALL_LINKS, HL_COACH, lastPress, plain } from "@/components/propr-act";
 import { tradeGrid } from "@/components/trade-line";
 import { useLayout } from "@/lib/layout";
+import { ownRisk } from "@/lib/propr-position";
 import { useOrderMids } from "@/lib/order-mids";
 import { apiRequest } from "@/lib/queryClient";
 import { CoachSize } from "./pilot";
@@ -24,7 +25,7 @@ interface HlData {
   on: boolean;
   test: LiveTest | null;
   other: boolean;
-  equity: { crypto: number; other: number } | null;
+  equity: { crypto: number; other: number; one?: boolean } | null;
   at: number | null;
   risk: Record<string, number>;
   positions: LivePosition[];
@@ -68,8 +69,9 @@ export default function HlCoachSection({ sheet, arg, go }: SectionProps) {
   // A step of a passed test may have failed too: then crypto alone is traded.
   const bad = d.test?.steps.filter((s) => !s.ok).map((s) => (s.note ? `${s.what}: ${s.note}` : s.what)).join(", ");
   const running = open.length + resting.length > 0;
-  const old = running && (q.isError || q.isPaused || (d.at != null && Date.now() - d.at > 5 * 60_000));
+  const old = (running || d.on) && (q.isError || q.isPaused || (d.at != null && Date.now() - d.at > 5 * 60_000));
   const only = arg?.startsWith("trade:") ? arg.slice(6) : null;
+  const posOf = (t: HlTrade) => (t.state === "open" ? d.positions.find((p) => p.coin === t.ticket.coin) : undefined);
   const group = (name: string, list: HlTrade[]) =>
     list.length > 0 && (
       <section className="space-y-1">
@@ -82,7 +84,7 @@ export default function HlCoachSection({ sheet, arg, go }: SectionProps) {
             <span>{list[0].state === "resting" ? "Risk" : "R / risk"}</span>
           </div>
         )}
-        {list.map((t) => <TradeRow key={t.id} at={AT} start={t.id === only} t={t} mid={t.state === "resting" ? mids[t.ticket.coin] : undefined} pos={t.state === "open" ? d.positions.find((p) => p.coin === t.ticket.coin) : undefined} sheet={sheet} go={go} />)}
+        {list.map((t) => <TradeRow key={t.id} at={AT} start={t.id === only} t={t} mid={t.state === "resting" ? mids[t.ticket.coin] : undefined} pos={posOf(t)} sheet={sheet} go={go} risk={t.state === "open" ? ownRisk(t, posOf(t)) : undefined} />)}
       </section>
     );
   return (
@@ -107,7 +109,7 @@ export default function HlCoachSection({ sheet, arg, go }: SectionProps) {
         </ol>
       )}
       <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs tabular-nums text-muted-foreground">
-        {d.equity && <span title="In the sub-account">Balance <b className="text-foreground">{fmtFees(d.equity.crypto === d.equity.other ? d.equity.crypto : d.equity.crypto + d.equity.other)}</b></span>}
+        {d.equity && <span title="In the sub-account">Balance <b className="text-foreground">{fmtFees(d.equity.one ? d.equity.crypto : d.equity.crypto + d.equity.other)}</b></span>}
         {done.length > 0 && <span title="Closed trades, fees off, funding not counted">PnL <b className={tone(made)}>{fmtMoney(made)}</b></span>}
         {done.length > 0 && <span title="Winning trades of those closed">Won <b className="text-foreground">{done.filter((t) => (t.pnl ?? 0) > 0).length}/{done.length}</b></span>}
         {Object.entries(d.risk).map(([id, now]) => (

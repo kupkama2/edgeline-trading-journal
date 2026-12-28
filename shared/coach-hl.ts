@@ -5,12 +5,12 @@
  * What a call asks for (whether to take it, when its stop moves, what comes off) is read by the same rules as on
  * Propr (./propr, ./propr-live), so a coach is understood one way. What is the venue's own is here.
  */
-import type { ProprDecision } from "./propr";
+import type { ProprDecision, ProprTicket } from "./propr";
 import type { LivePosition, LiveTest, LiveTrade, ProprLive, PxOrder, PxPosition } from "./propr-live";
 import type { HlOpenOrder, HlPosition } from "./hyperliquid";
 
 /** The coaches traded so, and what the owner set each to risk per trade (28 Dec 2026). */
-export const HL_COACHES: Record<string, number> = { "haven-mayne": 500, "rp-tims": 500 };
+export const HL_COACHES: Record<string, number> = { "haven-mayne": 500, "rp-tims": 500, "crypto-ub": 500, "haven-cbs": 300, "haven-loma": 200, "tz-daniel": 200 };
 export const HL_RISK_MIN = 10;
 export const HL_RISK_MAX = 1000;
 /** The sub-account it trades is the one named so. Hyperliquid nets a coin's trades: on the owner's own account a coach's would meet theirs. */
@@ -21,7 +21,7 @@ export const HL_DAY_LOSSES = 5;
 /** An order on its way, kept before it is sent. Its name is made once, so whether it arrived can always be asked. */
 export interface HlOp {
   cloid: string;
-  kind: "entry" | "stop" | "target" | "reduce" | "close";
+  kind: "entry" | "part" | "stop" | "target" | "reduce" | "close";
   /** Past this (ms) the venue refuses it: not known there after it, it was never placed. */
   until: number;
   price?: number;
@@ -40,12 +40,18 @@ export interface HlTrade extends LiveTrade {
     op?: HlOp;
     /** How its entry ended: all of it filled, or gone with this much filled. */
     end?: { filled: boolean; cum: number };
+    /** The same for each further order of a zone worked in parts, by its name. */
+    parts?: Record<string, { filled: boolean; cum: number }>;
     /** Orders found on the book that are not ours and were taken for the owner's hand. */
     seen?: number[];
     /** Refusals in a row, by kind. */
-    no?: Partial<Record<HlOp["kind"], number>>;
+    no?: Partial<Record<HlOp["kind"] | "move", number>>;
     /** A target price the venue refused, not tried again. */
     tpNo?: number;
+    /** The same for a stop, while another holds the position. */
+    stopNo?: number;
+    /** Passes in a row in which it could not be looked at. */
+    blind?: number;
     /** The target last sent. */
     tp?: number;
     /** When it was last counted as missing (ms). */
@@ -67,7 +73,8 @@ export interface HlCoachDoc {
   decisions: ProprDecision[];
   waiting?: ProprLive["waiting"];
   positions?: LivePosition[];
-  equity?: { crypto: number; other: number };
+  /** `one`: both draw on the same money. */
+  equity?: { crypto: number; other: number; one?: boolean };
   readAt?: number;
   first?: ProprLive["first"];
   triggered?: ProprLive["triggered"];
@@ -79,6 +86,8 @@ export interface HlCoachDoc {
   broke?: ProprLive["broke"];
   /** Orders at the price of then that did not fill, by call. */
   unfilled?: Record<string, number>;
+  /** Markets found to take no shared margin. */
+  alone?: string[];
   /** Calls the owner was told there is not enough money for. */
   short?: string[];
 }
@@ -110,10 +119,10 @@ export const pxPosition = (p: HlPosition): PxPosition => ({
   marginUsed: "0",
 });
 
-/** The most leverage used, whatever the market gives. */
+/** The most leverage used on a margin of its own. */
 const LEVERAGE = 20;
 /**
- * What a market is set to for a trade whose stop is `away` (a share of its price): as much as it gives, short of the
+ * What a market that takes no shared margin is set to for a trade whose stop is `away` (a share of its price): as much as it gives, short of the
  * point where the position would be closed for want of margin before its stop is reached.
  */
 export const hlLeverage = (max: number, away: number): number => Math.max(1, Math.min(LEVERAGE, Math.floor(max), Math.floor(0.5 / Math.max(away, 1e-6))));
@@ -135,7 +144,9 @@ export function hlMissing(equity: number, held: HlHeld[], more: HlHeld): number 
   const worst = all.reduce((x, t) => x + t.risk + (1.5 * t.notional) / (2 * Math.max(1, t.max)), 0);
   return Math.max(0, Math.ceil(Math.max(margin, worst) - equity));
 }
-export const heldOf = (t: HlTrade, risk: number, qty: number): HlHeld => ({ coin: t.ticket.coin, notional: qty * t.ticket.entry, risk, leverage: t.leverage, max: t.hl.max });
+/** Dollars all of a ticket's orders come to, those beyond its first included. */
+export const wholeOf = (k: ProprTicket): number => [{ entry: k.entry, size: k.size }, ...(k.rungs ?? [])].reduce((x, r) => x + r.size * r.entry, 0);
+export const heldOf = (t: HlTrade, risk: number, notional: number): HlHeld => ({ coin: t.ticket.coin, notional, risk, leverage: t.leverage, max: t.hl.max });
 /** Whether a market draws on the balance beside crypto's, in an account that keeps the two apart. */
 export const besideCrypto = (coin: string): boolean => coin.includes(":");
 /** Where a trade's target belongs now: the owner's own, else the coach's as he has it, where it is on the right side of his entry. */

@@ -487,7 +487,7 @@ export function liveCurve(trades: LiveTrade[]): { day: string; cumulativeR: numb
  * that never filled counts where the plan itself was over (the coach out, its time up, the owner's word), not where
  * its order failed or its call was replaced by another on the sheet.
  */
-export function zoneWorked(doc: ProprLive, c: { id: string; source: string; posted: number; coin: string; side: string; zone: { near: number; far: number } }, onSheet: (id: string) => boolean): boolean {
+export function zoneWorked(doc: Pick<ProprLive, "trades">, c: { id: string; source: string; posted: number; coin: string; side: string; zone: { near: number; far: number } }, onSheet: (id: string) => boolean): boolean {
   const [lo, hi] = [Math.min(c.zone.near, c.zone.far), Math.max(c.zone.near, c.zone.far)];
   return doc.trades.some((t) => {
     if (t.id === c.id || t.source !== c.source || t.ticket.coin !== c.coin || t.ticket.side !== c.side || !t.ticket.rungs) return false;

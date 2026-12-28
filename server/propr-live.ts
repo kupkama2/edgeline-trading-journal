@@ -622,7 +622,7 @@ export async function placed(
 }
 
 /** A candle's close is taken for final this long after it ended: a read made in the same moment may have a trade less in it. */
-const FINAL_MS = 2_000;
+export const FINAL_MS = 2_000;
 /** A candle that has just ended may be missing from the list for a moment: until this long after, two passes at least, the next one reads it again. */
 const FRESH_MS = 45_000;
 const closes = new Map<string, { at: number; bars: number[]; ends: number[] }>();
@@ -631,7 +631,7 @@ const closes = new Map<string, { at: number; bars: number[]; ends: number[] }>()
  * after one of its candles has ended: what was read up to a minute before that does not have the close a trade is out
  * on, or goes in on, and it was acted on that much later. So does one made just after, that found the list without it. Empty when they cannot be read: nothing is met by them.
  */
-async function closesOf(coin: string, tf: CloseTf, n: number, now: number): Promise<number[]> {
+export async function closesOf(coin: string, tf: CloseTf, n: number, now: number): Promise<number[]> {
   const key = `${coin} ${tf} ${n}`;
   const had = closes.get(key);
   const step = CLOSE_MS[CLOSE_FROM[tf] ?? tf];
@@ -653,7 +653,7 @@ async function closesOf(coin: string, tf: CloseTf, n: number, now: number): Prom
   return bars;
 }
 /** How many of the last closes just read ended after `since`: a rule the owner set counts only candles that closed after he set it. */
-const closedSince = (coin: string, tf: CloseTf, n: number, since: number): number => {
+export const closedSince = (coin: string, tf: CloseTf, n: number, since: number): number => {
   const ends = closes.get(`${coin} ${tf} ${n}`)?.ends ?? [];
   let k = 0;
   while (k < ends.length && ends[ends.length - 1 - k] > since) k++;
@@ -773,14 +773,14 @@ const brokeFor = (doc: ProprLive, c: CoachTrade): boolean => {
  * The wider stop a trade of the coach who is out on a candle's close holds on the book, when the trade is sized to
  * his price: on this market, not one beside crypto, and not with the owner's own stop.
  */
-const wideStop = (c: CoachTrade | undefined | null, k: { coin: string; stop: number }, gap: number | undefined, szDecimals: number): { tf: string; price: number; hard: number } | null => {
+export const wideStop = (c: CoachTrade | undefined | null, k: { coin: string; stop: number }, gap: number | undefined, szDecimals: number): { tf: string; price: number; hard: number } | null => {
   const cs = c && !gap && !k.coin.includes(":") && c.stopBy !== "you" ? closeStop(c) : null;
   return cs && Math.abs(cs.price - k.stop) <= cs.price * 1e-6 ? { tf: cs.tf, price: cs.price, hard: hlPrice(cs.hard, szDecimals) } : null;
 };
 /** Hold a call to the size by its coach that the order out now went at: one sent again may have gone at the usual size for want of room. */
 const keepSize = (doc: ProprLive, t: LiveTrade): void => void ((doc.sized ??= {})[t.id] = { coach: t.source, share: t.ticket.share ?? 1 });
 /** What an order and its parts lose with the stop at `stop`, fees in and out. */
-const countedTo = (k: ProprTicket, stop: number): number => Math.round([{ entry: k.entry, size: k.size }, ...(k.rungs ?? [])].reduce((x, r) => x + r.size * (Math.abs(r.entry - stop) + r.entry * 2 * PROPR_FEE), 0) * 100) / 100;
+export const countedTo = (k: ProprTicket, stop: number): number => Math.round([{ entry: k.entry, size: k.size }, ...(k.rungs ?? [])].reduce((x, r) => x + r.size * (Math.abs(r.entry - stop) + r.entry * 2 * PROPR_FEE), 0) * 100) / 100;
 /** Before this, a condition could be marked met on a touch alone. */
 const SEEDED_BEFORE = Date.UTC(2026, 11, 25, 18, 35);
 /** How long after a part went off the owner can take another. */

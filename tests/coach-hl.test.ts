@@ -10,6 +10,9 @@ const SUB = `0x${"2".repeat(40)}`;
 const iso = (ms: number) => new Date(ms).toISOString();
 const call = (x: Partial<CoachTrade> = {}): CoachTrade => ({ id: "t1", source: "haven-mayne", instrument: "ABC", status: "planned", side: "long", entry: 100, stop: 95, target: 115, postedAt: iso(Date.now() + 1500), ...x });
 
+/** A zone of the coach who works one: 100 down to 96, his stop at 90. */
+const loma = (x: Partial<CoachTrade> = {}) => call({ source: "haven-loma", entry: 98, stop: 90, target: 115, entryZone: [96, 100], tf: "4h", ...x } as never);
+
 describe("coach trades on Hyperliquid: the sums", () => {
   it("never sets a market so high that the position is closed before its stop", () => {
     expect(hlLeverage(50, 0.01)).toBe(20);
@@ -70,6 +73,10 @@ class FakeHl {
   refuse: ((o: any, a: any) => string | null) | null = null;
   fail: string | null = null;
   leverRefused = 0;
+  /** Too many requests, for actions like this. */
+  busy: ((a: any) => boolean) | null = null;
+  /** Run as something is asked. */
+  onInfo: ((type: string) => Promise<void> | void) | null = null;
 
   coin(a: number) {
     return a >= 100_000 ? OTHER[a - 110_000] : COINS[a];
@@ -210,6 +217,7 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
       const say = (json: unknown, status = 200) => new Response(JSON.stringify(json), { status, headers: { "content-type": "application/json" } });
       if (u.startsWith("https://hl.test/info")) {
         hl.asked.push(body.type);
+        await hl.onInfo?.(body.type);
         if (hl.fail === body.type) return say({ error: "down" }, 500);
         return say(hl.info(body));
       }
@@ -218,6 +226,7 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
       expect(body.vaultAddress).toBe(SUB);
       expect(body.expiresAfter).toBeGreaterThan(Date.now());
       expect(body.signature).toEqual(await signHlAction(KEY, body.action, body.nonce, true, SUB, body.expiresAfter));
+      if (hl.busy?.(body.action)) return say(null, 429);
       const lost = hl.lose?.(body.action) ?? null;
       if (lost) hl.lose = null;
       if (lost === "before") throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET" } });
@@ -346,7 +355,7 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
   });
   it("leaves other coaches, calls from before it was on, and calls without a stop", async () => {
     await begin();
-    await put(call({ id: "a", source: "haven-loma" }));
+    await put(call({ id: "a", source: "rp-wolf" }));
     await put(call({ id: "b", postedAt: iso(Date.now() - 3600_000) }));
     await put(call({ id: "c", stop: undefined }));
     await tick();
@@ -611,17 +620,20 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
   it("sets margin of its own where a market takes no shared one", async () => {
     await begin();
     hl.leverRefused = 1;
-    await put(call());
+    await put(call({ stop: 90 }));
     await tick();
-    expect(hl.sent.filter((a) => a.type === "updateLeverage").map((a) => a.isCross)).toEqual([true, false]);
+    expect(hl.on).toEqual([]);
+    await tick();
+    // Shared, all the market gives; on its own, no more than leaves room to the stop.
+    expect(hl.sent.filter((a) => a.type === "updateLeverage").map((a) => [a.isCross, a.leverage])).toEqual([[true, 20], [false, 5]]);
     expect(hl.on).toHaveLength(1);
   });
   it("keeps a size for each coach, within bounds, and none for others", async () => {
     await begin();
     expect((await press("size", { id: "rp-tims", risk: 5000 })).status).toBe(409);
-    expect((await press("size", { id: "haven-loma", risk: 100 })).status).toBe(409);
+    expect((await press("size", { id: "rp-wolf", risk: 100 })).status).toBe(409);
     expect((await press("size", { id: "haven-mayne", risk: 0 })).status).toBe(200);
-    expect((await page()).risk).toEqual({ "haven-mayne": 0, "rp-tims": 500 });
+    expect((await page()).risk).toEqual({ "haven-mayne": 0, "rp-tims": 500, "crypto-ub": 500, "haven-cbs": 300, "haven-loma": 200, "tz-daniel": 200 });
     await put(call());
     await tick();
     expect(hl.sent.filter((a) => a.type === "order")).toEqual([]);
@@ -643,10 +655,249 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     expect(await desk.deskCheck({ do: "hl", act: "size", id: "rp-tims", risk: 250 })).toMatchObject({ line: "rp-tims: $250.00 a trade on Hyperliquid, now $500.00", hl: { do: "size", id: "rp-tims", risk: 250 } });
     expect(await desk.deskCheck({ do: "hl", act: "close", id: "t1" })).toMatchObject({ button: "Close trade", hl: { do: "close", id: "t1", was: "open" } });
     await expect(desk.deskCheck({ do: "hl", act: "edit", id: "t1", stop: 90 })).rejects.toThrow(/nearer/);
-    await expect(desk.deskCheck({ do: "hl", act: "size", id: "haven-loma", risk: 250 })).rejects.toThrow(/Traded there/);
+    await expect(desk.deskCheck({ do: "hl", act: "size", id: "rp-wolf", risk: 250 })).rejects.toThrow(/Traded there/);
     expect(hl.sent.length).toBe(n);
     expect(await m.hlForChat()).toMatchObject({ on: true, running: [{ id: "t1", market: "ABC", stop: 96, target: 115 }] });
     // The key never leaves: not to the page, not to the chat.
     expect(JSON.stringify([await page(), await m.hlForChat(), await doc()])).not.toContain(KEY.slice(2, 40));
+  });
+  it("does not take 'too many requests' for a no: not to a call, not to a stop", async () => {
+    await begin();
+    hl.busy = () => true;
+    await put(call());
+    await tick();
+    expect(hl.on).toEqual([]);
+    hl.busy = (a) => a.type === "order";
+    await tick();
+    await tick();
+    expect((await trade()) ?? null).toMatchObject({ state: "done", how: "it could not be sent" });
+    hl.busy = null;
+    await tick();
+    await tick();
+    expect(hl.on.map((r) => r.px)).toEqual([100]);
+    // In, with a part filled that has no stop yet: it is not sold for it, and gets one once there is an answer.
+    hl.part = 0.4;
+    hl.move("ABC", 100);
+    hl.busy = (a) => a.type === "order";
+    for (let i = 0; i < 6; i++) await tick();
+    const q = hl.pos.ABC.q;
+    expect(hl.stops).toEqual([]);
+    hl.busy = null;
+    await tick();
+    expect(hl.pos.ABC.q).toBe(q);
+    expect(hl.stops).toEqual([95]);
+    expect((await trade()).how).toBeUndefined();
+  });
+  it("does nothing more once the lock's connection is gone", async () => {
+    await begin();
+    await put(call());
+    const { sql } = await import("../server/db");
+    hl.onInfo = async (type) => {
+      if (type !== "clearinghouseState") return;
+      hl.onInfo = null;
+      await sql`SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND objid = 7205513 AND pid <> pg_backend_pid()`;
+      await new Promise((r) => setTimeout(r, 50));
+      await store.set("meta", "hlCoach", JSON.stringify({ ...(await doc()), account: "written meanwhile" }), iso(Date.now()));
+    };
+    await expect(tick()).rejects.toThrow();
+    expect(hl.sent.filter((a) => a.type === "order")).toEqual([]);
+    expect((await m.readHl(true))!.account).toBe("written meanwhile");
+  });
+  it("works a zone in parts, each with its own stop, and takes the rest back at the first sign it is over", async () => {
+    await begin();
+    await put(loma());
+    await tick();
+    await tick();
+    // A third at the near edge, the rest on toward the far one, and nothing on yet.
+    expect(hl.on.map((r) => r.px)).toEqual([100, 99, 98, 97]);
+    expect(await trade()).toMatchObject({ state: "resting", rungs: [{}, {}, {}] });
+    const all = hl.on.reduce((x, r) => x + r.sz * (r.px - 90), 0);
+    expect(all).toBeGreaterThan(190);
+    expect(all).toBeLessThanOrEqual(200);
+    hl.move("ABC", 100);
+    hl.move("ABC", 98.5);
+    await tick();
+    await tick();
+    await tick();
+    const q = hl.pos.ABC.q;
+    expect(hl.stops).toEqual([90]);
+    expect(hl.on.filter((r) => r.trig === 90)[0].sz).toBe(q);
+    expect(hl.on.filter((r) => r.trig == null).map((r) => r.px)).toEqual([98, 97]);
+    expect(await trade()).toMatchObject({ state: "open", added: 1 });
+    // At the target: sold whole, and what still waited goes with it.
+    hl.move("ABC", 115);
+    for (let i = 0; i < 5; i++) await tick();
+    expect(hl.pos).toEqual({});
+    expect(hl.on).toEqual([]);
+    expect(await trade()).toMatchObject({ state: "done", how: "stop or target" });
+    // Told again, the same zone is not worked a second time.
+    await put(loma({ id: "t2", postedAt: iso(Date.now() - 1) }));
+    hl.marks.ABC = 101;
+    await store.set("meta", "hlCoach", JSON.stringify({ ...(await doc()), from: (await doc()).from - 60 }), iso(Date.now()));
+    await tick();
+    expect((await doc()).waiting).toMatchObject([{ id: "t2", cond: "held: this zone was worked already" }]);
+  });
+  it("sends a part of a zone again when it never arrived, and leaves one out that is refused", async () => {
+    await begin();
+    await put(loma());
+    await tick();
+    m.setGood(100, 1);
+    hl.lose = (a) => (a.orders?.[0]?.p === "99" ? "before" : null);
+    await tick();
+    expect(hl.on.map((r) => r.px)).toEqual([100]);
+    hl.refuse = (o) => (o.p === "98" ? "no" : null);
+    await new Promise((r) => setTimeout(r, 150));
+    m.setGood(30_000, 1);
+    for (let i = 0; i < 4; i++) await tick();
+    expect(hl.on.map((r) => r.px)).toEqual([100, 99, 97]);
+    expect(new Set(hl.rows.map((r) => r.cloid)).size).toBe(hl.rows.length);
+    expect(hl.told.filter((x) => /one of the orders in the zone was refused/.test(x))).toHaveLength(1);
+    await press("stop");
+    for (let i = 0; i < 3; i++) await tick();
+    expect(hl.on).toEqual([]);
+    expect(await trade()).toMatchObject({ state: "done", how: "switched off" });
+  });
+  it("is out when his candle closes beyond the price, not when price touches it", async () => {
+    await begin();
+    await put(loma({ invalidation: "H4 close below 90" } as never));
+    await tick();
+    await tick();
+    // The stop on the book is the wider one, and what may be lost is told to there.
+    expect(hl.rows.filter((r) => r.trig != null && !r.tp).every((r) => r.trig! < 90)).toBe(true);
+    expect((await trade()).ticket.risk).toBeGreaterThan(250);
+    hl.move("ABC", 100);
+    for (let i = 0; i < 2; i++) await tick();
+    hl.move("ABC", 89);
+    await tick();
+    expect(hl.pos.ABC.q).toBeGreaterThan(0);
+    const h4 = 4 * 3600_000;
+    const end = (Math.floor(Date.now() / h4) + 1) * h4;
+    hl.bars.ABC = [{ t: end - h4, c: 89 }];
+    ahead = end + 60_000 - Date.now();
+    await tick();
+    for (let i = 0; i < 5; i++) await tick();
+    expect(hl.pos).toEqual({});
+    expect(await trade()).toMatchObject({ state: "done", how: "4h close below 90" });
+  });
+  it("takes half at the first of his two targets and leaves the rest for the last", async () => {
+    await begin();
+    await put(loma({ entryZone: [100, 99.9], targets: [110, 130], target: 110 } as never));
+    await tick();
+    await tick();
+    hl.move("ABC", 99.8);
+    for (let i = 0; i < 4; i++) await tick();
+    const q = hl.pos.ABC.q;
+    expect(hl.targets).toEqual([130]);
+    hl.move("ABC", 111);
+    for (let i = 0; i < 20; i++) await tick();
+    expect(hl.pos.ABC.q).toBeCloseTo(q / 2, 2);
+    expect(hl.targets).toEqual([130]);
+    expect(hl.stops[0]).toBeGreaterThan(99);
+  });
+  it("leaves a position the owner opened there by hand, and takes the coach's order back", async () => {
+    await begin();
+    await put(call());
+    await tick();
+    hl.pos.ABC = { q: 7, px: 101 };
+    await tick();
+    await tick();
+    expect(hl.pos.ABC.q).toBe(7);
+    expect(hl.on).toEqual([]);
+    expect(await trade()).toMatchObject({ state: "done", how: "a position of yours is on" });
+    await put(call({ status: "closed" }));
+    await tick();
+    expect(hl.pos.ABC.q).toBe(7);
+  });
+  it("takes a stop set in Hyperliquid's app before the fill was seen here", async () => {
+    await begin();
+    await put(call());
+    await tick();
+    hl.move("ABC", 100);
+    const q = hl.pos.ABC.q;
+    hl.rows.push({ oid: 9001, coin: "ABC", buy: false, px: 98, sz: q, left: q, reduce: true, trig: 98, tp: false, status: "open" });
+    await tick();
+    await tick();
+    expect(hl.stops).toEqual([98]);
+    // A target of his alone may be set then, also where his stop stands farther than the trade's.
+    expect((await press("edit", { id: "t1", target: 120 })).status).toBe(200);
+  });
+  it("forgets why an order was to go once that no longer holds", async () => {
+    await begin();
+    await put(call());
+    await tick();
+    await put(call({ entry: 99 }));
+    hl.busy = (a) => a.type === "cancel";
+    await tick();
+    hl.busy = null;
+    await put(call());
+    await tick();
+    hl.move("ABC", 100);
+    for (let i = 0; i < 3; i++) await tick();
+    expect(await trade()).toMatchObject({ state: "open" });
+    expect(hl.pos.ABC.q).toBeGreaterThan(0);
+  });
+  it("keeps what filled as it was stopped, with its stop", async () => {
+    await begin();
+    await put(call());
+    await tick();
+    hl.part = 0.5;
+    await press("stop");
+    hl.busy = (a) => (a.type === "cancel" ? (hl.move("ABC", 100), true) : false);
+    await tick();
+    hl.busy = null;
+    for (let i = 0; i < 3; i++) await tick();
+    expect(hl.pos.ABC.q).toBeGreaterThan(0);
+    expect(hl.stops).toEqual([95]);
+    expect(hl.on.filter((r) => r.trig == null)).toEqual([]);
+  });
+  it("gives up a stop the venue refuses while another holds, and says which one stands", async () => {
+    await begin();
+    await inNow();
+    hl.refuse = (o) => (o.t.trigger?.triggerPx === "99" ? "bad price" : null);
+    await press("edit", { id: "t1", stop: 99 });
+    for (let i = 0; i < 8; i++) await tick();
+    expect(hl.sent.filter((a) => a.orders?.[0]?.t.trigger?.triggerPx === "99")).toHaveLength(3);
+    expect(hl.stops).toEqual([96]);
+    expect((await trade()).mine?.stop).toBeUndefined();
+    expect(hl.told.filter((x) => /It stays at 96/.test(x))).toHaveLength(1);
+  });
+  it("leaves a waiting call that is read after price was at its entry and its stop", async () => {
+    await begin();
+    const d = await doc();
+    await store.set("meta", "hlCoach", JSON.stringify({ ...d, from: d.from - 86_400 }), iso(Date.now()));
+    const q = 900_000;
+    const at = Math.floor(Date.now() / q) * q - 12 * q;
+    hl.bars.ABC = Array.from({ length: 14 }, (_, i) => ({ t: at + i * q, c: 101, l: i === 5 ? 93 : 100.5 }));
+    await put(call({ postedAt: iso(at + 60_000) }));
+    await tick();
+    expect(await why()).toBe("price has been to the stop");
+    expect(hl.on).toEqual([]);
+  });
+  it("does not pass a test that left something on, clears it with the next, and starts only with a key and money", async () => {
+    hl.refuse = (o) => (o.a >= 100_000 && o.r && !o.t.trigger ? "closed" : null);
+    expect((await press("test")).body.message).toMatch(/xyz:GOLD is still on the account/);
+    expect((await press("start")).status).toBe(409);
+    hl.refuse = null;
+    expect((await press("test")).body).toEqual({ ok: true });
+    expect(hl.pos).toEqual({});
+    const { agent } = hl;
+    hl.agent = `0x${"9".repeat(40)}`;
+    expect((await press("start")).body.message).toMatch(/no longer knows/);
+    hl.agent = agent;
+    Object.assign(hl.money, { main: 0, xyz: 0 });
+    expect((await press("start")).body.message).toMatch(/no money/);
+  });
+  it("takes the rest of an entry back once what had filled was sold", async () => {
+    await begin();
+    await put(call());
+    await tick();
+    hl.part = 0.4;
+    hl.move("ABC", 100);
+    await tick();
+    hl.part = null;
+    delete hl.pos.ABC;
+    hl.marks.ABC = 101;
+    await tick();
+    expect(hl.on.filter((r) => !r.reduce)).toEqual([]);
   });
 });
