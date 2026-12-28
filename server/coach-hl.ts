@@ -17,6 +17,7 @@
  *
  * `COACH_HL=off` stops the passes altogether.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
@@ -27,8 +28,8 @@ import { hlCancelAction, hlCloseOrder, hlExitOrder, hlLeverageAction, hlOrderAct
 import { parseClearinghouseState, type HlOpenOrder } from "@shared/hyperliquid";
 import type { DeskAct, DeskCheck } from "@shared/propr-desk";
 import { shiftCall, OTHER } from "@shared/propr-other";
-import { CLOSE_MS, closeStop, closesTf, ladderZone, movedClose, twoTargets, type CloseTf, NO_PLAN, PROPR_LIMITS, RAN, clearCall, endedSince, gotInAt, hisEntry, proprCall, proprHeld, proprJudge, proprLater, saidSec, takeSide, tooOld, triggerOf, waitsFar, withDecision, type ProprBook, type ProprMarket, type ProprTicket } from "@shared/propr";
-import { FIRST_TRIES, cutWaits, livePositions, liveSteps, mineProblem, num, partRisk, stopRisk, zoneWorked, type LiveTest, type PxPosition } from "@shared/propr-live";
+import { CLOSE_MS, closeStop, closesTf, ladderZone, movedClose, twoTargets, type CloseTf, NO_PLAN, PROPR_FEE, PROPR_LIMITS, RAN, clearCall, endedSince, gotInAt, hisEntry, proprCall, proprHeld, proprJudge, proprLater, saidSec, takeSide, tooOld, triggerOf, waitsFar, withDecision, type ProprBook, type ProprMarket, type ProprTicket } from "@shared/propr";
+import { FIRST_TRIES, cutWaits, livePositions, liveSteps, mineProblem, num, partRisk, stopRisk, zoneWorked, type LiveTest, type PxOrder, type PxPosition } from "@shared/propr-live";
 import { firstOf, pilotPlan } from "@shared/pilot";
 import { sql } from "./db";
 import { fetchAllMidsNow, fetchFrontendOpenOrders, fetchUserFillsSince, hlInfo } from "./hyperliquid";
@@ -62,13 +63,14 @@ export async function readHl(fresh = false): Promise<HlCoachDoc | null> {
   if (!Array.isArray(d.trades) || !Array.isArray(d.decisions)) throw new Error("meta/hlCoach is not readable");
   return d;
 }
-/** The database session the lock hangs on, while this server has it. */
-let held: number | null = null;
+/** The database session the lock of the work under way hangs on: each knows its own, so none passes on another's. */
+const held = new AsyncLocalStorage<number>();
 /** Throws once the lock is gone: its connection dropped, and another pass may have acted and saved since. */
 const holds = async () => {
-  if (held == null) return;
+  const pid = held.getStore();
+  if (pid == null) throw new Error("nothing is done without the lock");
   // Asked on another connection: a query on one that has dropped can bring the whole server down.
-  const [row] = await sql<{ mine: boolean }[]>`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted AND classid = 0 AND objid = ${LOCK} AND pid = ${held}) AS mine`;
+  const [row] = await sql<{ mine: boolean }[]>`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted AND classid = 0 AND objid = ${LOCK} AND pid = ${pid}) AS mine`;
   if (!row?.mine) throw new Error("the lock is gone");
 };
 const save = async (d: HlCoachDoc) => {
@@ -78,18 +80,18 @@ const save = async (d: HlCoachDoc) => {
 
 let leaving = false;
 const working = new Set<Promise<unknown>>();
-/** Run `fn` as the only server doing so; null when another holds the lock. It goes with the connection, so a server that dies lets go. */
+/** Run `fn` as the only one doing so, here or on another server; null when another is at it. It goes with the connection, so a server that dies lets go. */
 async function alone<T>(fn: () => Promise<T>): Promise<T | null> {
+  // One whose connection dropped may still be ending, with its lock free for the taking.
+  if (working.size) return null;
   let mine: Promise<unknown> | null = null;
   let dropped = false;
   const work = sql.begin(async (tx) => {
     const [row] = await tx<{ got: boolean; pid: number }[]>`SELECT pg_try_advisory_xact_lock(${LOCK}) AS got, pg_backend_pid() AS pid`;
     if (!row?.got || leaving) return null;
-    held = row.pid;
     try {
-      return await (mine = fn());
+      return await (mine = held.run(row.pid, fn));
     } finally {
-      held = null;
       // The client writes the end of this to the connection, which on one that has dropped throws where nothing can catch it: it is never ended.
       if (dropped) await new Promise(() => {});
     }
@@ -153,7 +155,8 @@ async function readAccount(sub: string): Promise<Account> {
       const raw = (await hlInfo({ type: "clearinghouseState", user: sub, ...(dex ? { dex } : {}) })) as any;
       if (!Array.isArray(raw?.assetPositions)) throw new Error("the positions could not be read");
       const positions = parseClearinghouseState(raw).map((p) => pxPosition({ ...p, coin: dex && !p.coin.includes(":") ? `${dex}:${p.coin}` : p.coin }));
-      return { orders, positions, value: num(raw?.marginSummary?.accountValue) };
+      // An open gain is not money to lose again: it may be gone by the time the others are at their stops.
+      return { orders, positions, value: num(raw?.marginSummary?.accountValue) - positions.reduce((x, p) => x + Math.max(0, num(p.unrealizedPnl)), 0) };
     }),
   );
   const positions = books.flatMap((b) => b.positions);
@@ -377,6 +380,9 @@ async function follow(x: Ctx, t: HlTrade, his: CoachTrade | null, call: CoachTra
   const spare = new Set(t.hl.end && !t.hl.end.filled ? own : []);
   // The further orders of a zone, each with a stop and target of its own, by the same rule.
   const parts: HlOpenOrder[] = [];
+  /** All of them, those gone with what had filled of them: what is on may be theirs alone. */
+  const partly: PxOrder[] = [];
+  const crowd = t.state === "resting" && x.acct.positions.some((p) => p.base === coin);
   let [rest, added] = [0, 0];
   for (const [i, r] of (t.rungs ?? []).entries()) {
     const kids = [r.stop, ...(r.target ? [r.target] : [])];
@@ -387,20 +393,23 @@ async function follow(x: Ctx, t: HlTrade, his: CoachTrade | null, call: CoachTra
       (t.hl.parts ??= {})[r.id] = got ? { filled: got.status === "filled" && got.cum >= got.size * (1 - 1e-9), cum: got.cum } : { filled: false, cum: 0 };
     }
     const was = o ? null : t.hl.parts![r.id];
+    let cum = o ? num(pxOrder(o).cumulativeQuantity) : was!.cum;
+    // Listed unfilled a moment before a position was seen: asked for by name.
+    if (o && crowd && !(cum > 0)) cum = (await orderByName(sub, r.id))?.cum ?? 0;
     if (o) {
-      parts.push(o, ...live.filter((v) => v.cloid && kids.includes(v.cloid)));
+      parts.push(o);
       rest += partRisk(t, i) * (o.sz / t.ticket.rungs![i].size);
-    }
+      partly.push({ ...pxOrder(o), cumulativeQuantity: String(cum) });
+    } else partly.push({ orderId: "", intentId: r.id, positionId: null, base: coin, type: "limit", side: long ? "buy" : "sell", positionSide: side, status: was!.filled ? "filled" : "cancelled", quantity: String(t.ticket.rungs![i].size), triggerPrice: null, cumulativeQuantity: String(cum) });
     if (!was?.filled) for (const c of kids) (asleep.add(c), was && spare.add(c));
-    if (num(o ? pxOrder(o).cumulativeQuantity : was!.cum) > 0) added++;
+    if (cum > 0) added++;
   }
   if (t.rungs) {
     if (added > (t.added ?? 0) && t.state === "open") tell(`${name} added to, ${added + 1} of ${t.ticket.rungs!.length + 1} parts in`);
-    t.rest = Math.round(rest * 100) / 100;
     t.added = Math.max(t.added ?? 0, added);
   }
   let pos = x.acct.positions.find((p) => p.base === coin && p.positionSide === side) ?? null;
-  if (x.acct.positions.some((p) => p.base === coin) && t.state === "resting" && !(num(entry.cumulativeQuantity) > 0)) {
+  if (x.acct.positions.some((p) => p.base === coin) && t.state === "resting" && !(num(entry.cumulativeQuantity) > 0) && !added) {
     // Its order was listed unfilled a moment before: it filled since, or the position is not of its making.
     const got = t.hl.end ? null : await orderByName(sub, first);
     if (got && got.cum > 0) entry = { ...entry, cumulativeQuantity: String(got.cum), status: got.cum >= got.size * (1 - 1e-9) ? "filled" : entry.status };
@@ -428,8 +437,8 @@ async function follow(x: Ctx, t: HlTrade, his: CoachTrade | null, call: CoachTra
   // One tied to the position is as large as it.
   const listed = [...ours, ...theirs].map((o) => ({ ...pxOrder(o), ...(o.isPositionTpsl ? { quantity: String(Math.max(o.sz, qty)) } : {}) }));
   if (entry.status === "open") listed.push(entry);
-  // The parts still waiting, with what came with them: the shared rules tell them by name.
-  listed.push(...parts.map(pxOrder));
+  // The parts of a zone, which the shared rules tell by name. What came with one still waiting goes with it.
+  listed.push(...partly);
 
   if (pos || t.state !== "open") delete t.gone;
   else if (now - (t.hl.goneAt ?? 0) >= goneEvery) {
@@ -437,7 +446,7 @@ async function follow(x: Ctx, t: HlTrade, his: CoachTrade | null, call: CoachTra
     t.hl.goneAt = now;
   }
   // He asked for its order to be cancelled, and it has filled: it is a trade now, kept with its stop. What still rests of it goes.
-  if (t.cancelOnly && (pos || num(entry.cumulativeQuantity) > 0)) {
+  if (t.cancelOnly && (pos || added || num(entry.cumulativeQuantity) > 0)) {
     delete t.cancelOnly;
     delete t.quit;
     delete t.how;
@@ -451,6 +460,10 @@ async function follow(x: Ctx, t: HlTrade, his: CoachTrade | null, call: CoachTra
   const joined = t.state === "resting" && call?.status === "open" && !t.ticket.market && !t.ticket.rungs && now - t.at > 60_000 ? JOINED : null;
   const away = px > 0 && !t.ticket.market && Math.abs(px - t.ticket.entry) > PROPR_LIMITS.leave * px ? AWAY : null;
   const off = (t.quit || t.noMore ? QUIT : null) ?? (t.how === FOREIGN ? FOREIGN : null) ?? (doc.on ? null : OFF) ?? (t.state === "resting" ? (call && call.status !== "planned" && call.status !== "open" ? "the coach is out" : null) ?? (unsure(doc, his) ? TRIGGER : null) ?? joined ?? away : null);
+  // What of its orders may still fill, to the stop in force: the rest of the first, the parts waiting, and those yet to be sent.
+  const left = entry.status === "open" ? Math.max(0, num(entry.quantity) - num(entry.cumulativeQuantity)) : 0;
+  const unsent = off || t.how || t.hl.noParts ? [] : (t.ticket.rungs ?? []).slice(t.rungs?.length ?? 0);
+  t.rest = Math.round((rest + left * (Math.abs(t.ticket.entry - t.stop) + t.ticket.entry * 2 * PROPR_FEE) + unsent.reduce((v, r) => v + r.size * (Math.abs(r.entry - t.stop) + r.entry * 2 * PROPR_FEE), 0)) * 100) / 100;
   const oids = (list: string[]) => list.filter(Boolean).map(Number);
   const make = () => cloidOf(sub, t.id, t.at, `more${++t.n}`);
   const close = async (why: string) => {
@@ -478,7 +491,8 @@ async function follow(x: Ctx, t: HlTrade, his: CoachTrade | null, call: CoachTra
   }
 
   /* The rest of a zone, once its first order is in: each part with its own stop and target, so none is ever on without. */
-  const more = t.ticket.rungs ?? [];
+  const more = t.hl.noParts ? [] : t.ticket.rungs ?? [];
+  if ((t.rungs?.length ?? 0) < more.length && (off || t.how)) t.hl.noParts = true;
   const begun = t.state === "resting" && !pos ? entry.status === "open" : !!pos && (!!t.hl.end?.filled || !!t.stopSent);
   if ((t.rungs?.length ?? 0) < more.length && begun && !off && !t.how && !t.cancelOnly && px > 0 && (long ? px > t.stop : px < t.stop)) {
     for (const r of more.slice(t.rungs?.length ?? 0)) {
@@ -507,10 +521,13 @@ async function follow(x: Ctx, t: HlTrade, his: CoachTrade | null, call: CoachTra
       tell(`${name} filled at ${hlWire(Number((t.fill ?? t.ticket.entry).toPrecision(6)))}, stop ${hlWire(t.stop)}`);
       if (t.quit) return void (await save(doc));
     } else if (s.do === "stop") {
-      if (!s.bare && s.price === t.hl.stopNo) continue;
+      // One that covers only some of it is none for the rest.
+      const covered = [...ours, ...theirs].filter((o) => !/take/i.test(o.orderType)).reduce((v, o) => v + (o.isPositionTpsl ? qty : o.sz), 0);
+      const bare = s.bare || covered < qty * (1 - 1e-9);
+      if (!bare && s.price === t.hl.stopNo) continue;
       const c = make();
-      const sent = await go(x, t, { cloid: c, kind: "stop", price: s.price, qty: s.qty, bare: s.bare }, [named(hlExitOrder(asset, long, s.price, s.qty, "sl"), c)]);
-      if (s.bare && !t.stopSent) soonAgain = true;
+      const sent = await go(x, t, { cloid: c, kind: "stop", price: s.price, qty: s.qty, bare }, [named(hlExitOrder(asset, long, s.price, s.qty, "sl"), c)]);
+      if (bare && !t.stopSent) soonAgain = true;
       if (!sent) return;
       if (t.how) return close(t.how);
     } else if (s.do === "reduce") {
@@ -528,6 +545,11 @@ async function follow(x: Ctx, t: HlTrade, his: CoachTrade | null, call: CoachTra
       out = true;
       // Everything of its on the coin goes, those asleep too: nothing of a trade outlives it.
       const left = live.filter((o) => o.cloid && names.has(o.cloid));
+      // But never a stop in force under a position on its side, whoever's that is thought to be.
+      if (x.acct.positions.some((p) => p.base === coin && p.positionSide === side) && ours.some((o) => !/take/i.test(o.orderType))) {
+        await cancelAll(x, asset, left.filter((o) => !o.isTrigger).map((o) => o.oid));
+        throw new Error("a position is on under its stop, though its orders say none is");
+      }
       if (left.length) {
         await cancelAll(x, asset, left.map((o) => o.oid));
         return;
@@ -854,9 +876,9 @@ async function take(x: Ctx, calls: Map<string, CoachTrade>, mid: (coin: string) 
       const venue = await hlMarket(m.coin);
       // Shared margin at the most the market gives, so that little is tied up: what stands behind a position is the whole
       // balance, and that every stop can be hit is reckoned below. On its own margin it has to reach its own stop.
-      const cross = !venue.onlyIsolated && !doc.alone?.includes(m.coin);
+      const cross = !venue.onlyIsolated && !(now - (doc.alone?.[m.coin] ?? 0) < 7 * 86_400_000);
       const levered = () => (cross ? venue.maxLeverage : m.leverage ?? 1);
-      const missing = hlMissing(besideCrypto(m.coin) ? x.acct.equity.other : x.acct.equity.crypto, heldBy(x, m.coin), { coin: m.coin, notional: wholeOf(ticket), risk: ticket.risk, leverage: levered(), max: venue.maxLeverage });
+      const missing = hlMissing(besideCrypto(m.coin) ? x.acct.equity.other : x.acct.equity.crypto, heldBy(x, m.coin), { coin: m.coin, notional: wholeOf(ticket), risk: ticket.risk, leverage: levered(), max: venue.maxLeverage, own: !cross });
       if (missing > 0) {
         wait(`needs $${missing} more in Coaches`);
         if (!doc.short?.includes(his.id)) {
@@ -870,20 +892,21 @@ async function take(x: Ctx, calls: Map<string, CoachTrade>, mid: (coin: string) 
         await send(x, hlLeverageAction(venue.asset, cross, levered()));
       } catch (err) {
         if (notTaken(err) || err instanceof HlNoAnswerError || !(err instanceof HlExchangeError)) throw err;
-        if (cross) {
-          // Some markets take no shared margin, whatever their listing says: reckoned anew on its own, on the next pass.
-          doc.alone = [m.coin, ...(doc.alone ?? [])].slice(0, 100);
+        // Some markets take no shared margin, whatever their listing says: reckoned anew on its own, on the next pass.
+        if (cross && /cross|isolated/i.test(said(err))) {
+          (doc.alone ??= {})[m.coin] = now;
           again = true;
           wait("its margin is its own");
           continue;
         }
-        aside(`refused: ${said(err)}`);
-        tell(`${ticket.coin} ${ticket.side} was refused: ${said(err)}`);
+        // No word on the trade itself: asked again on the next pass.
+        console.error(`[coach-hl] ${ticket.coin} leverage: ${said(err)}`);
+        wait(`refused: ${said(err)}`);
         continue;
       }
       const at = Date.now();
       const id = (part: string) => cloidOf(x.sub, his.id, at, part);
-      const t: HlTrade = { id: his.id, source: String(his.source ?? ""), instrument: his.instrument, ticket, leverage: levered(), sz: m.szDecimals, ...(gap ? { gap } : {}), at, posted: saidSec(his)! * 1000, plan: { entry: pilotPlan(c)!.entry, stop: pilotPlan(c)!.stop }, state: "resting", stop: wide ? wide.hard : ticket.stop, ...(wide ? { soft: wide } : {}), took: [], sends: [], n: 0, hl: { asset: venue.asset, max: venue.maxLeverage } };
+      const t: HlTrade = { id: his.id, source: String(his.source ?? ""), instrument: his.instrument, ticket, leverage: levered(), sz: m.szDecimals, ...(gap ? { gap } : {}), at, posted: saidSec(his)! * 1000, plan: { entry: pilotPlan(c)!.entry, stop: pilotPlan(c)!.stop }, state: "resting", stop: wide ? wide.hard : ticket.stop, ...(wide ? { soft: wide } : {}), took: [], sends: [], n: 0, hl: { asset: venue.asset, max: venue.maxLeverage, ...(cross ? {} : { own: true as const }) } };
       const mine = { ...(his.stopBy === "you" ? { stop: ticket.stop } : {}), ...(his.targetBy === "you" && ticket.target != null ? { target: ticket.target } : {}) };
       if (Object.keys(mine).length) t.mine = mine;
       const wires = hlPlanOrders(venue.asset, ticket.side === "long", { ...ticket, stop: t.stop });

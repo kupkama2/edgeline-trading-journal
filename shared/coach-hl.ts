@@ -42,6 +42,10 @@ export interface HlTrade extends LiveTrade {
     end?: { filled: boolean; cum: number };
     /** The same for each further order of a zone worked in parts, by its name. */
     parts?: Record<string, { filled: boolean; cum: number }>;
+    /** The orders of its zone that had not been sent when it was switched off: they stay unsent. */
+    noParts?: true;
+    /** Held on a margin of its own, not the shared one. */
+    own?: true;
     /** Orders found on the book that are not ours and were taken for the owner's hand. */
     seen?: number[];
     /** Refusals in a row, by kind. */
@@ -86,8 +90,8 @@ export interface HlCoachDoc {
   broke?: ProprLive["broke"];
   /** Orders at the price of then that did not fill, by call. */
   unfilled?: Record<string, number>;
-  /** Markets found to take no shared margin. */
-  alone?: string[];
+  /** Markets found to take no shared margin, and when (ms). */
+  alone?: Record<string, number>;
   /** Calls the owner was told there is not enough money for. */
   short?: string[];
 }
@@ -123,9 +127,13 @@ export const pxPosition = (p: HlPosition): PxPosition => ({
 const LEVERAGE = 20;
 /**
  * What a market that takes no shared margin is set to for a trade whose stop is `away` (a share of its price): as much as it gives, short of the
- * point where the position would be closed for want of margin before its stop is reached.
+ * point where the position would be closed for want of margin before its stop is reached. A short is closed once price
+ * is up by (1/L - k) / (1 + k), with k the half of what it needs at the market's most: that is kept a quarter past the stop.
  */
-export const hlLeverage = (max: number, away: number): number => Math.max(1, Math.min(LEVERAGE, Math.floor(max), Math.floor(0.5 / Math.max(away, 1e-6))));
+export function hlLeverage(max: number, away: number): number {
+  const keep = 1 / (2 * Math.max(1, max));
+  return Math.max(1, Math.min(LEVERAGE, Math.floor(max), Math.floor(1 / (1.25 * away * (1 + keep) + keep))));
+}
 
 export interface HlHeld {
   coin: string;
@@ -133,6 +141,8 @@ export interface HlHeld {
   risk: number;
   leverage: number;
   max: number;
+  /** On a margin of its own: that much is locked away, and the most it can lose. */
+  own?: boolean;
 }
 /**
  * Dollars missing for one trade more beside those on or waiting; 0 when there is enough. Two things have to hold: the
@@ -141,12 +151,12 @@ export interface HlHeld {
 export function hlMissing(equity: number, held: HlHeld[], more: HlHeld): number {
   const all = [...held, more];
   const margin = all.reduce((x, t) => x + t.notional / Math.max(1, t.leverage), 0) / 0.9;
-  const worst = all.reduce((x, t) => x + t.risk + (1.5 * t.notional) / (2 * Math.max(1, t.max)), 0);
+  const worst = all.reduce((x, t) => x + (t.own ? t.notional / Math.max(1, t.leverage) : t.risk + (1.5 * t.notional) / (2 * Math.max(1, t.max))), 0);
   return Math.max(0, Math.ceil(Math.max(margin, worst) - equity));
 }
 /** Dollars all of a ticket's orders come to, those beyond its first included. */
 export const wholeOf = (k: ProprTicket): number => [{ entry: k.entry, size: k.size }, ...(k.rungs ?? [])].reduce((x, r) => x + r.size * r.entry, 0);
-export const heldOf = (t: HlTrade, risk: number, notional: number): HlHeld => ({ coin: t.ticket.coin, notional, risk, leverage: t.leverage, max: t.hl.max });
+export const heldOf = (t: HlTrade, risk: number, notional: number): HlHeld => ({ coin: t.ticket.coin, notional, risk, leverage: t.leverage, max: t.hl.max, own: t.hl.own });
 /** Whether a market draws on the balance beside crypto's, in an account that keeps the two apart. */
 export const besideCrypto = (coin: string): boolean => coin.includes(":");
 /** Where a trade's target belongs now: the owner's own, else the coach's as he has it, where it is on the right side of his entry. */

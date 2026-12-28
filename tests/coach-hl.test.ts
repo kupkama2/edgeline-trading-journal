@@ -17,7 +17,12 @@ describe("coach trades on Hyperliquid: the sums", () => {
   it("never sets a market so high that the position is closed before its stop", () => {
     expect(hlLeverage(50, 0.01)).toBe(20);
     expect(hlLeverage(10, 0.01)).toBe(10);
-    expect(hlLeverage(50, 0.05)).toBe(10);
+    expect(hlLeverage(50, 0.05)).toBe(13);
+    // A short is closed at (1/L - 1/2M) / (1 + 1/2M): past its stop, whatever the market gives.
+    for (const max of [3, 5, 10, 20, 50]) for (const away of [0.01, 0.049, 0.099, 0.166, 0.3]) {
+      const k = 1 / (2 * max);
+      expect((1 / hlLeverage(max, away) - k) / (1 + k)).toBeGreaterThan(1.2 * away);
+    }
     expect(hlLeverage(50, 0.9)).toBe(1);
   });
   it("says how much is missing for one trade more beside those on", () => {
@@ -27,6 +32,8 @@ describe("coach trades on Hyperliquid: the sums", () => {
     expect(hlMissing(5_000, [t], t)).toBe(1_667);
     // Little margin but every stop hit: the losses and what is still held decide.
     expect(hlMissing(400, [], { ...t, notional: 2_000, leverage: 10 })).toBe(250);
+    // On a margin of its own, all of that is locked away beside what the others may lose.
+    expect(hlMissing(4_000, [{ ...t, own: true }], { ...t, notional: 10_000, risk: 500 })).toBe(445);
   });
   it("follows the coach's target, the owner's own over it, never one behind the entry", () => {
     const t = { ticket: { side: "long", entry: 100, target: 115 } } as HlTrade;
@@ -75,6 +82,8 @@ class FakeHl {
   leverRefused = 0;
   /** Too many requests, for actions like this. */
   busy: ((a: any) => boolean) | null = null;
+  /** List a stop and target that wait for their order to fill. */
+  kids = false;
   /** Run as something is asked. */
   onInfo: ((type: string) => Promise<void> | void) | null = null;
 
@@ -168,7 +177,7 @@ class FakeHl {
     if (b.type === "userAbstraction") return this.mode;
     if (b.type === "spotClearinghouseState") return { balances: [{ coin: "USDC", total: String(this.money.spot), hold: "0" }] };
     const mine = (c: string) => c.includes(":") === !!b.dex;
-    if (b.type === "frontendOpenOrders") return this.rows.filter((r) => r.status === "open" && !r.parent && mine(r.coin)).map((r) => this.listed(r));
+    if (b.type === "frontendOpenOrders") return this.rows.filter((r) => r.status === "open" && (this.kids || !r.parent) && mine(r.coin)).map((r) => this.listed(r));
     if (b.type === "clearinghouseState") {
       const list = Object.entries(this.pos).filter(([c]) => mine(c));
       return { marginSummary: { accountValue: String(b.dex ? this.money.xyz : this.money.main) }, assetPositions: list.map(([coin, p]) => ({ type: "oneWay", position: { coin, szi: String(p.q), entryPx: String(p.px), positionValue: String(Math.abs(p.q) * this.marks[coin]), unrealizedPnl: String(p.q * (this.marks[coin] - p.px)), marginUsed: "1", leverage: { type: "cross", value: 10 }, liquidationPx: null } })) };
@@ -625,7 +634,7 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     expect(hl.on).toEqual([]);
     await tick();
     // Shared, all the market gives; on its own, no more than leaves room to the stop.
-    expect(hl.sent.filter((a) => a.type === "updateLeverage").map((a) => [a.isCross, a.leverage])).toEqual([[true, 20], [false, 5]]);
+    expect(hl.sent.filter((a) => a.type === "updateLeverage").map((a) => [a.isCross, a.leverage])).toEqual([[true, 20], [false, 6]]);
     expect(hl.on).toHaveLength(1);
   });
   it("keeps a size for each coach, within bounds, and none for others", async () => {
@@ -737,6 +746,88 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     await tick();
     expect((await doc()).waiting).toMatchObject([{ id: "t2", cond: "held: this zone was worked already" }]);
   });
+  it("keeps the stop of a part that filled though the first order of its zone was taken off", async () => {
+    await begin();
+    hl.kids = true;
+    await put(loma());
+    await tick();
+    await tick();
+    hl.exchange({ type: "cancel", cancels: [{ a: 1, o: hl.on[0].oid }] });
+    hl.move("ABC", 98.5);
+    for (let i = 0; i < 3; i++) await tick();
+    expect(hl.pos.ABC.q).toBe(5.042);
+    expect(hl.stops).toEqual([90]);
+    expect(await trade()).toMatchObject({ state: "open" });
+    expect(hl.told.filter((x) => /position is on in Coaches/.test(x))).toEqual([]);
+  });
+  it("does not let a zone wait on once its position is gone, and counts all of it until then", async () => {
+    await begin();
+    hl.kids = true;
+    await put(loma());
+    await tick();
+    await tick();
+    hl.move("ABC", 100);
+    await tick();
+    const t = await trade();
+    expect(t.rest! + t.ticket.size * 10).toBeGreaterThan(190);
+    // Sent with stops that wait for their own order: those hold nothing yet.
+    expect(hl.on.find((r) => r.trig === 90 && r.sz === hl.pos.ABC.q)).toBeTruthy();
+    // The zone is worth about 2,200 with some 200 to lose at its stop. This one asks for 500 and what it takes to hold it.
+    Object.assign(hl.money, { main: 1_100 });
+    await put(call({ id: "t2", instrument: "DEF", entry: 49, stop: 46.55, target: 60 }));
+    await tick();
+    expect((await doc()).waiting?.[0]?.cond ?? "sent").toBe("needs $47 more in Coaches");
+    hl.move("ABC", 115);
+    await tick();
+    expect(hl.on.filter((r) => r.trig == null && r.coin === "ABC")).toEqual([]);
+  });
+  it("counts what still waits of an order that filled in part, and no gain that is still open", async () => {
+    await begin();
+    await put(call());
+    await tick();
+    hl.part = 0.1;
+    hl.move("ABC", 100);
+    hl.part = null;
+    Object.assign(hl.money, { main: 1_100 });
+    await put(call({ id: "t2", instrument: "DEF", entry: 49, stop: 46.55, target: 60 }));
+    await tick();
+    await tick();
+    expect((await doc()).waiting).toMatchObject([{ id: "t2" }]);
+    expect((await doc()).waiting![0].cond).toMatch(/needs \$\d+ more/);
+    // Up a good deal, which the account's own sum has in it.
+    hl.part = 0;
+    hl.marks.ABC = 112;
+    Object.assign(hl.money, { main: 1_100 + hl.pos.ABC.q * 12 });
+    await tick();
+    expect((await doc()).equity!.crypto).toBeCloseTo(1_100, 0);
+  });
+  it("closes what has no stop when the venue will not take one for it", async () => {
+    await begin();
+    await put(loma());
+    await tick();
+    await tick();
+    hl.move("ABC", 100);
+    hl.part = 0.5;
+    hl.refuse = (o) => (o.t.trigger?.tpsl === "sl" ? "no" : null);
+    hl.move("ABC", 99);
+    hl.part = null;
+    for (let i = 0; i < 30; i++) await tick();
+    expect(hl.pos).toEqual({});
+    expect((await trade()).how).toBe("its stop was refused");
+  });
+  it("does not send the rest of a zone when it is started again after a stop", async () => {
+    await begin();
+    await put(loma({ status: "open", openedAt: iso(Date.now() + 1500) }));
+    hl.marks.ABC = 99.9;
+    await tick();
+    expect(hl.pos.ABC.q).toBeGreaterThan(0);
+    await press("stop");
+    await tick();
+    expect((await press("start")).status).toBe(200);
+    for (let i = 0; i < 3; i++) await tick();
+    expect(hl.on.filter((r) => r.trig == null)).toEqual([]);
+    expect(hl.stops).toEqual([90]);
+  });
   it("sends a part of a zone again when it never arrived, and leaves one out that is refused", async () => {
     await begin();
     await put(loma());
@@ -793,6 +884,36 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     expect(hl.pos.ABC.q).toBeCloseTo(q / 2, 2);
     expect(hl.targets).toEqual([130]);
     expect(hl.stops[0]).toBeGreaterThan(99);
+  });
+  it("keeps a Stop pressed while a pass whose lock is gone is still ending", async () => {
+    await begin();
+    await put(call());
+    const { sql } = await import("../server/db");
+    let pressed: Promise<{ status: number }> | null = null;
+    hl.onInfo = async (type) => {
+      if (type !== "clearinghouseState") return;
+      hl.onInfo = null;
+      await sql`SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND objid = 7205513 AND pid <> pg_backend_pid()`;
+      m.setTestWait(50);
+      pressed = press("stop");
+      await new Promise((r) => setTimeout(r, 150));
+    };
+    await expect(tick()).rejects.toThrow();
+    expect((await pressed!).status).toBe(200);
+    expect(hl.sent.filter((a) => a.type === "order")).toEqual([]);
+    expect((await doc()).on).toBe(false);
+  });
+  it("asks again for shared margin after a refusal that is not about it", async () => {
+    await begin();
+    const real = hl.exchange.bind(hl);
+    let n = 0;
+    hl.exchange = (a: any) => (a.type === "updateLeverage" && !n++ ? { status: "err", response: "Internal error, try again" } : real(a));
+    await put(call());
+    await tick();
+    expect((await doc()).waiting).toMatchObject([{ id: "t1", cond: expect.stringMatching(/Internal error/) }]);
+    await tick();
+    expect(hl.sent.filter((a) => a.type === "updateLeverage").map((a) => a.isCross)).toEqual([true, true]);
+    expect(hl.on).toHaveLength(1);
   });
   it("leaves a position the owner opened there by hand, and takes the coach's order back", async () => {
     await begin();
