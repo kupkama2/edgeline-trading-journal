@@ -896,11 +896,14 @@ async function take(x: Ctx, calls: Map<string, CoachTrade>, mid: (coin: string) 
           if (hlMissing(equity, held, asks(at.ticket)) === 0) fits = at;
         }
         if (!fits?.ticket) {
-          const least = hlMissing(equity, held, { ...asks(ticket), notional: wholeOf(ticket) * HL_LEAST, risk: ticket.risk * HL_LEAST });
-          wait(`needs $${missing} more in Coaches${least ? `, $${least} for half` : ""}`);
+          // A lot and a hundredth over half: rounded down it has to be half still, so that what is told is enough.
+          const lot = 10 ** -venue.szDecimals / Math.min(ticket.size, ...(ticket.rungs ?? []).map((r) => r.size));
+          const half = Math.min(1, Math.ceil((HL_LEAST + lot) * 100) / 100 + 0.01);
+          const least = hlMissing(equity, held, { ...asks(ticket), notional: wholeOf(ticket) * half, risk: ticket.risk * half });
+          wait(`needs $${missing} more in Coaches${least && least < missing ? `, $${least} for half` : ""}`);
           if (!doc.short?.includes(his.id)) {
             doc.short = [his.id, ...(doc.short ?? [])].slice(0, 50);
-            tell(`${ticket.coin} ${ticket.side} waits: it needs $${missing} more in the sub-account Coaches${least ? `, or $${least} for half of it` : ""}.`);
+            tell(`${ticket.coin} ${ticket.side} waits: it needs $${missing} more in the sub-account Coaches${least && least < missing ? `, or $${least} for half of it` : ""}.`);
           }
           continue;
         }

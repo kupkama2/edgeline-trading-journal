@@ -650,14 +650,20 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     expect(hl.told.filter((x) => /covers no more/.test(x))).toEqual([expect.stringContaining(`goes out at $${t.ticket.risk.toFixed(2)} risk, not $${t.hl.full!.toFixed(2)}:`)]);
     expect(t.hl.full).toBeGreaterThan(490);
   });
-  it("says how much is missing for all of it and for half", async () => {
+  it.each([42, 41.5, 41, 40.3, 39])("says how much is missing for all of it and for half, and that much is enough (stop %s)", async (stop) => {
     await begin();
     hl.money.main = 100;
-    await put(call({ instrument: "BIG", entry: 49, stop: 42, target: 90 }));
+    await put(call({ instrument: "BIG", entry: 49, stop, target: 90 }));
     await tick();
-    // 70 coins at 49, 495.15 to lose, and 1.5 times 3,430 / 40 to hold them: 623.78 for all, 311.89 for half.
-    expect((await doc()).waiting![0].cond).toBe("needs $524 more in Coaches, $212 for half");
-    expect(hl.told.some((x) => x.includes("needs $524 more in the sub-account Coaches, or $212 for half of it."))).toBe(true);
+    const [, all, half] = /^needs \$(\d+) more in Coaches, \$(\d+) for half$/.exec((await doc()).waiting![0].cond!)!.map(Number);
+    // 70 coins at 49, 495.15 to lose, and 1.5 times 3,430 / 40 to hold them: 623.78 for all.
+    if (stop === 42) expect([all, half]).toEqual([524, 231]);
+    expect(half).toBeLessThan(0.6 * all);
+    expect(hl.told.some((x) => x.includes(`needs $${all} more in the sub-account Coaches, or $${half} for half of it.`))).toBe(true);
+    hl.money.main += half;
+    await tick();
+    const t = await trade();
+    expect(t.ticket.risk).toBeGreaterThanOrEqual(t.hl.full! / 2 - 0.01);
   });
   it("waits where whole lots alone would leave less than half", async () => {
     await begin();
