@@ -53,6 +53,8 @@ describe.skipIf(!process.env.DATABASE_URL)("the record of Propr's trades on Owni
     expect((await post({ do: "seen", snap: on })).status).toBe(409);
     await post({ do: "next", runner: "browser-1", snap: on });
     expect((await at()).page.positions).toHaveLength(1);
+    await post({ do: "missed", text: "From another browser." });
+    expect((await at()).missed.text).toBe("No Ownit tab is open.");
   });
   it("takes no reading to be shown while a followed trade still runs after Stop, and another account's once nothing is on the first", async () => {
     const { callSheetStore } = await import("../server/storage");

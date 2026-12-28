@@ -4,6 +4,7 @@
  */
 import type { OwnitSnap, OwnitStep, StepAnswer } from "@shared/ownit-follow";
 import { apiRequest } from "@/lib/queryClient";
+import { said } from "@/lib/format";
 import { readOwnit, sendOwnitCancel, sendOwnitExits, sendOwnitReduce, sendOwnitTicket } from "@/lib/ownit-bridge";
 
 const KEY = "edgeline.ownit.runner";
@@ -25,6 +26,7 @@ export function runnerId(make = false): string | null {
 }
 
 export const FOLLOW_URL = "/api/call-sheet/ownit/live";
+const why = (e: unknown) => said(e).slice(0, 200);
 const post = async (body: unknown) => (await apiRequest("POST", FOLLOW_URL, body)).json();
 
 /** One step to the add-on. */
@@ -72,20 +74,26 @@ export const stopFollow = () => post({ do: "stop" });
  */
 export const SEEN = { every: 3 * 60_000, failed: 6 * 60_000, busy: 20_000 } as const;
 let told = { text: "", at: 0 };
+/** Kept on the server, so that every screen that lists an old reading can say why it is old. */
+async function missed(text: string): Promise<void> {
+  if (text === told.text && Date.now() - told.at < SEEN.failed) return;
+  told = { text, at: Date.now() };
+  await post({ do: "missed", text: text.slice(0, 200) }).catch(() => {});
+}
 /** How long until the next: he may only have been using Ownit just now. */
 export async function showOnce(): Promise<number> {
   const seen = await readOwnit();
   if ("text" in seen) {
-    const busy = /using Ownit/i.test(seen.text);
-    // Kept on the server, so that every screen that lists an old reading can say why it is old.
-    if (seen.text !== told.text || Date.now() - told.at >= SEEN.failed) {
-      told = { text: seen.text, at: Date.now() };
-      await post({ do: "missed", text: seen.text.slice(0, 200) }).catch(() => {});
-    }
-    return busy ? SEEN.busy : SEEN.failed;
+    await missed(seen.text);
+    return /using Ownit/i.test(seen.text) ? SEEN.busy : SEEN.failed;
+  }
+  try {
+    await post({ do: "seen", snap: seen.snap });
+  } catch (e) {
+    await missed(why(e));
+    return SEEN.failed;
   }
   told = { text: "", at: 0 };
-  await post({ do: "seen", snap: seen.snap });
   return SEEN.every;
 }
 /** `last`: when any browser last read it. `done`: there is something new to show. */
@@ -116,7 +124,7 @@ export async function runFollow(runner: string, signal: AbortSignal, say: (probl
   if (!navigator.locks) return say("This browser cannot keep it to one tab.");
   await inOneTab({ signal }, async () => {
     while (!signal.aborted) {
-      const { problem, did } = await followOnce(runner).catch((e) => ({ problem: String((e as Error)?.message ?? e).replace(/^\d+: /, "").slice(0, 200), did: false }));
+      const { problem, did } = await followOnce(runner).catch((e) => ({ problem: why(e), did: false }));
       say(problem);
       await pause(did ? AGAIN_MS : EVERY_MS, signal);
     }

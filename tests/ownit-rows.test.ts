@@ -94,6 +94,8 @@ describe("Ownit's trades on Home", () => {
     expect(ownitAge(page([position()], [], missed(NOW), NOW - 9 * min), NOW)).toBeNull();
     expect(ownitAge(page([position()], [], missed(NOW), NOW - 72 * min), NOW)).toBe("Ownit as of 1 h 12 min ago: No Ownit tab is open.");
     expect(ownitAge(page([position()], [], missed(NOW - 90 * min), NOW - 11 * min), NOW)).toBe("Ownit as of 11 min ago");
+    // Nobody has tried for a while: why it failed then says nothing of now.
+    expect(ownitAge(page([position()], [], missed(NOW - 60 * min), NOW - 72 * min), NOW)).toBe("Ownit as of 1 h 12 min ago");
     expect(ownitListed(page([]), NOW)).toBe(false);
     expect(ownitListed(page([], [order()]), NOW)).toBe(true);
     expect(ownitListed(page([position()], [], {}, NOW - 13 * 60 * min), NOW)).toBe(false);

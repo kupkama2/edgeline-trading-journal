@@ -15,12 +15,12 @@ export const ownitListed = (d: OwnitShown, now = Date.now()): boolean => d.on ||
 /** No browser reads it now, or it cannot be read: what is listed may have changed since. */
 export const ownitStale = (d: OwnitShown, now = Date.now()): boolean => ownitListed(d, now) && now - (d.page?.at ?? 0) > (d.on || running(d).length ? 5 : 10) * 60_000;
 
-/** How old the list is, once it is old, and what has kept it from being read since. */
+/** How old the list is, once it is old, and what keeps it from being read now: that is told again every six minutes while a browser tries. */
 export function ownitAge(d: OwnitShown, now = Date.now()): string | null {
   if (!d.page || !ownitStale(d, now)) return null;
   const min = Math.floor((now - d.page.at) / 60_000);
   const ago = min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min`;
-  return `Ownit as of ${ago} ago${d.missed && d.missed.at > d.page.at ? `: ${d.missed.text}` : ""}`;
+  return `Ownit as of ${ago} ago${d.missed && d.missed.at > d.page.at && now - d.missed.at < 10 * 60_000 ? `: ${d.missed.text}` : ""}`;
 }
 
 /** Whether another account did not answer. An Ownit page read a while ago, as it is away from his computer, says nothing against theirs. */

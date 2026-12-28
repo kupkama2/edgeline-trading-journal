@@ -143,6 +143,12 @@ describe("showing Ownit while nothing is followed", () => {
     // Why is told once, and again only with the later tries.
     expect(asked.posts).toEqual(["You are using Ownit: waiting.", "The Ownit tab was reloaded.", "The Ownit tab was reloaded."].map((text) => ({ do: "missed", text })));
   });
+  it("says why the server did not take a reading", async () => {
+    asked.answer = (b) => (b.do === "seen" ? new Error('409: {"message":"Another Ownit account is shown."}') : {});
+    void runSeen(stop.signal, () => 0, () => {});
+    await go(1_000);
+    expect(asked.posts.at(-1)).toEqual({ do: "missed", text: "Another Ownit account is shown." });
+  });
   it("holds the follower back from no other tab, and reads nothing while that one runs", async () => {
     void runSeen(stop.signal, () => 0, () => {});
     await go(1_000);
