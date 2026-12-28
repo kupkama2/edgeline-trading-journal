@@ -1,13 +1,15 @@
 /** What the open trades lose at the stops they have now, and what they would leave if all were closed now: his own money and the prop firms' apart. */
+import { plannedRisk, positionLedger } from "@shared/fills";
+import type { AccountSettings, TradeWithTags } from "@shared/schema";
 import { riskOf, unguarded, type Place } from "./one-trade";
 
-/** Where a row's money is, where that is not simply an account of his own: Hyperliquid (his too), a prop firm, or a testnet, which is nobody's. */
-export type Venue = "hl" | "propr" | "ownit" | "test";
+/** Where a row's money is, where that is not simply an account of his own: Hyperliquid (his too), a prop firm ("firm": one of the journal's), or a testnet, which is nobody's. */
+export type Venue = "hl" | "propr" | "ownit" | "firm" | "test";
 export type Money = "real" | "prop";
 export const HOME_FILTERS = ["All", "Personal", "Prop", "Hyperliquid", "Ownit"] as const;
 export type HomeFilter = (typeof HOME_FILTERS)[number];
 
-const isProp = (v?: Venue) => v === "propr" || v === "ownit";
+const isProp = (v?: Venue) => v === "propr" || v === "ownit" || v === "firm";
 export function listed(filter: HomeFilter, venue?: Venue): boolean {
   if (filter === "Personal") return !isProp(venue);
   if (filter === "Prop") return isProp(venue);
@@ -25,15 +27,32 @@ export interface OpenRisk {
 export interface OpenPnl {
   usd: number;
   r: number;
-  /** Markets with no price now: in neither figure. */
+  /** Markets with no price of now: in neither figure. */
   out: string[];
   /** Markets that are in the dollars alone, as what they were sent to risk is not known. */
   noR: string[];
 }
-type Held = Place & { market: string; venue?: Venue; unit?: number; places?: Held[] };
+type Held = Place & { market: string; venue?: Venue; unit?: number; old?: boolean; places?: Held[] };
 
 /** What a place was sent to risk: its 1R. Where only its result in R is told, that says it. */
-const unitOf = (p: Held) => p.unit ?? p.initialRisk ?? (p.pnl && p.r ? p.pnl / p.r : undefined);
+const unitOf = (p: Held) => p.unit ?? p.initialRisk ?? (p.pnl && p.r && p.pnl / p.r > 0 ? p.pnl / p.r : undefined);
+
+/** Hyperliquid's own rate for an order that takes, where the account settings give none. */
+export const HL_FEE = 0.00045;
+type Account = Pick<AccountSettings, "name" | "wallet" | "kind" | "feeMode" | "takerFee">;
+/** Whose money one of his accounts is, and what closing there costs. */
+export function accountOf(settings: Account[] | undefined, name: string | null | undefined): { venue?: Venue; fee: number } {
+  const s = settings?.find((x) => x.name === name);
+  if (!s) return { fee: 0 };
+  return { venue: s.kind === "evaluation" ? "firm" : s.wallet ? "hl" : undefined, fee: s.feeMode === "percent" && s.takerFee > 0 ? s.takerFee / 100 : s.wallet ? HL_FEE : 0 };
+}
+/** What of a journal trade is still on makes at a price, the funding it has had included. What was banked before is no open result. */
+export function stillOn(t: TradeWithTags, price: number): { pnl: number; r: number | null } {
+  const { avgEntry, openQty } = positionLedger(t);
+  const pnl = (t.direction === "short" ? -1 : 1) * (price - avgEntry) * openQty * (t.pointValue || 1) + (t.funding ?? 0);
+  const unit = plannedRisk(t);
+  return { pnl, r: unit ? pnl / unit : null };
+}
 
 /** The row with its result as closing it at the price now would leave it: the fee of closing is taken off. */
 export function closedNow<T extends Held & { fee?: number; multiplier?: number }>(p: T): T {
@@ -83,7 +102,7 @@ export function openPnl(rows: Held[], money: Money): OpenPnl {
     let made = 0;
     let unit = 0;
     for (const p of places) {
-      if (p.pnl == null) {
+      if (p.pnl == null || p.old) {
         add(sum.out, row.market);
         continue;
       }

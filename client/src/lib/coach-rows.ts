@@ -3,10 +3,9 @@ import { feeOf, hlView } from "@shared/accounts";
 import { emptyHlCoach, type HlTrade } from "@shared/coach-hl";
 import { livePart, type LivePosition } from "@shared/propr-live";
 import type { Row } from "./home-trade";
+import { HL_FEE } from "./open-risk";
 
 export const COACHES_HL = "Hyperliquid Coaches";
-/** Hyperliquid's own rate for an order that takes, where the account settings give none. */
-export const HL_FEE = 0.00045;
 /** What /api/call-sheet/hl-coach says of it. `sub`: the wallet. */
 export type HlCoachLive = { enabled: boolean; on: boolean; at: number | null; sub?: string | null; trades: HlTrade[]; positions: LivePosition[] };
 

@@ -1,6 +1,6 @@
 import { waitingPlans, waitingSetId } from "@/lib/waiting-plans";
 import { oneTrade, placeName, riskOf, unguarded } from "@/lib/one-trade";
-import { HOME_FILTERS, listed, closedNow, openPnl, openRisk, type HomeFilter, type Venue } from "@/lib/open-risk";
+import { HOME_FILTERS, accountOf, listed, closedNow, openPnl, openRisk, stillOn, type HomeFilter, type Venue } from "@/lib/open-risk";
 import { OpenSums } from "@/components/open-sums";
 import { feeOf, type Board } from "@shared/accounts";
 import { PROPR_FEE } from "@shared/propr";
@@ -26,12 +26,11 @@ import { aggregate, positionQty, fmtAmount, fmtMoney, fmtR } from "@shared/metri
 import { EntryGap, TradeRange } from "@/components/trade-range";
 import { distance } from "@/lib/price-range";
 import { SymbolIcon } from "@/components/symbol-icon";
-import { standingOf } from "@shared/marks";
 import { downColor, upColor } from "@/lib/chart-theme";
 import { parseTerminalRef, rAt } from "@shared/terminal";
 import { isReviewed } from "@shared/review";
 import { isHand, type Desk } from "@shared/propr-desk";
-import { COACHES_HL, HL_FEE, coachRows, coachTrade, coachesStale, type HlCoachLive } from "@/lib/coach-rows";
+import { COACHES_HL, coachRows, coachTrade, coachesStale, type HlCoachLive } from "@/lib/coach-rows";
 import { OWNIT, otherIssues, ownitListed, ownitMarked, ownitRows, ownitStale } from "@/lib/ownit-rows";
 import { useFollow } from "@/components/ownit-runner";
 import { HL_COACH, PROPR_DESK, PROPR_LIVE } from "@/components/propr-act";
@@ -176,11 +175,8 @@ export function useHomeRows(terminal: boolean) {
   const { isPublic } = usePublicMode();
   const status = useTerminalStatus(terminal && !isPublic);
   const accounts = terminal && !isPublic ? status.data?.accounts ?? [] : [];
-  const settings = useAccountSettings().data;
-  const takes = (name: string | null) => {
-    const s = settings?.find((x) => x.name === name);
-    return s?.feeMode === "percent" && s.takerFee > 0 ? s.takerFee / 100 : s?.wallet ? HL_FEE : 0;
-  };
+  const own = useAccountSettings();
+  const settings = own.data;
   const books = useQueries({ queries: accounts.map((a) => ({
     queryKey: [`/api/terminal/book?account=${encodeURIComponent(a.name)}`],
     refetchInterval: 15000,
@@ -208,6 +204,8 @@ export function useHomeRows(terminal: boolean) {
   const ready = new Set<string>();
   if (terminal && status.isError) issues.push("Terminal");
   if (all.isError) issues.push("Journal");
+  if (own.isError) issues.push("Account settings");
+  if (marks.isError) issues.push("Prices");
   if (propr.isError || (live && (desk.isError || !live.at || Date.now() - live.at > 300000))) issues.push("Propr");
   books.forEach((q, i) => {
     const a = accounts[i];
@@ -216,7 +214,8 @@ export function useHomeRows(terminal: boolean) {
     if (!book) return;
     ready.add(a.name);
     const source = a.name + (a.env === "testnet" ? " · Testnet" : "");
-    const venue: Venue | undefined = a.env === "testnet" ? "test" : undefined;
+    const { venue: whose, fee } = accountOf(settings, a.name);
+    const venue: Venue | undefined = a.env === "testnet" ? "test" : whose;
     for (const p of book.positions) {
       if (!p.amt) continue;
       const match = linked.find(({ref}) => ref?.venue === "binance" && ref.account === a.name && ref.symbol === p.symbol && ref.positionSide === p.positionSide);
@@ -233,7 +232,7 @@ export function useHomeRows(terminal: boolean) {
       const originalRisk = match?.ref?.idea?.riskDollars;
       const r = originalRisk && originalRisk > 0 ? p.unrealized / originalRisk
         : match ? rAt(p.markPrice, match.t.entryPrice, riskStop, match.t.direction) : null;
-      positions.push({ venue, unit:originalRisk || undefined, fee:takes(a.name), desk:{ account:a.name, id:match?.t.id }, opened:match ? Date.parse(match.t.entryTime) : undefined, r, guarded, stop:nearest(true), target:nearest(false),
+      positions.push({ venue, unit:originalRisk || (match && riskStop ? Math.abs((match.t.entryPrice - riskStop) * p.amt) : 0) || undefined, fee, desk:{ account:a.name, id:match?.t.id }, opened:match ? Date.parse(match.t.entryTime) : undefined, r, guarded, stop:nearest(true), target:nearest(false),
         key: JSON.stringify([a.name,p.symbol,p.positionSide]), market:p.symbol, source, href:marketLink(p.symbol, a.name, p.positionSide),
         side:p.positionSide === "BOTH" ? p.amt > 0 ? "long" : "short" : p.positionSide.toLowerCase(), size:Math.abs(p.amt), price:p.entryPrice, mark:p.markPrice, pnl:p.unrealized });
     }
@@ -259,7 +258,6 @@ export function useHomeRows(terminal: boolean) {
   });
   // The coaches' sub-account has its own record, should the journal follow its wallet too.
   const follows = new Set((settings ?? []).filter((s) => coaches?.sub && s.wallet?.toLowerCase() === coaches.sub.toLowerCase()).map((s) => s.name));
-  const wallets = new Set((settings ?? []).filter((s) => s.wallet).map((s) => s.name));
   // A connected account's book includes unmanaged positions and protective orders.
   // Never count its journal copy a second time.
   for (const t of all.data ?? []) {
@@ -269,8 +267,8 @@ export function useHomeRows(terminal: boolean) {
     if (coaches && t.account && follows.has(t.account) && coachTrade(coaches, t)) continue;
     const mark = marks.data?.[t.id];
     const ledger = t.status === "open" && t.fills?.length ? positionLedger(t) : null;
-    const value = t.status === "open" && mark ? standingOf(t,mark.price) : null;
-    (t.status === "open" ? positions : orders).push({ venue:t.account && wallets.has(t.account) ? "hl" : undefined, unit:plannedRisk(t) ?? undefined, fee:takes(t.account), opened:t.status === "open" ? Date.parse(t.entryTime) : undefined, pending:t.status === "pending", tradeId:waitingSetId(t.account, t.setId), refs:["journal:" + t.id], desk:ref?.venue === "binance" ? { account:ref.account, id:t.id } : undefined, entry:t.entryPrice, r:value?.currentR, pnl:value?.pnl == null ? undefined : value.pnl + (t.funding ?? 0), mark:t.status === "pending" && (mark?.stale || marks.isError) ? undefined : mark?.price, stop:currentStop(t), target:t.initialTarget, key:"journal-" + t.id, market:t.symbol, side:t.direction, source:t.account ? t.account + " · Journal" : "Journal",
+    const value = t.status === "open" && mark ? stillOn(t,mark.price) : null;
+    (t.status === "open" ? positions : orders).push({ ...accountOf(settings, t.account), unit:plannedRisk(t) ?? undefined, old:t.status === "open" && (mark?.stale || marks.isError) || undefined, opened:t.status === "open" ? Date.parse(t.entryTime) : undefined, pending:t.status === "pending", tradeId:waitingSetId(t.account, t.setId), refs:["journal:" + t.id], desk:ref?.venue === "binance" ? { account:ref.account, id:t.id } : undefined, entry:t.entryPrice, r:value?.r, pnl:value?.pnl, mark:t.status === "pending" && (mark?.stale || marks.isError) ? undefined : mark?.price, stop:currentStop(t), target:t.initialTarget, key:"journal-" + t.id, market:t.symbol, side:t.direction, source:t.account ? t.account + " · Journal" : "Journal",
       price:ledger?.avgEntry ?? t.entryPrice, size:ledger?.openQty ?? positionQty(t), multiplier:t.pointValue ?? 1, href:"/trade/" + t.id, kind:"Entry" });
   }
   const personalOpen = positions.length;
@@ -340,8 +338,8 @@ export function useHomeRows(terminal: boolean) {
       if (q?.isSuccess && q.data != null && q.data > 0) row.mark = q.data;
     }
   }
-  const loading = all.isLoading || (terminal && status.isLoading) || books.some((b) => b.isLoading) || propr.isLoading || hl.isLoading || follow.isLoading || (!!live && desk.isLoading);
-  return { board: board.data, isPublic, accounts, journal, live, coaches, ownit, positions, orders, issues, loading };
+  const loading = all.isLoading || own.isLoading || (terminal && status.isLoading) || books.some((b) => b.isLoading) || propr.isLoading || hl.isLoading || follow.isLoading || (!!live && desk.isLoading);
+  return { board: board.data, isPublic, accounts, journal, live, coaches, ownit, positions, orders, issues, loading, pricing: marks.isLoading };
 }
 
 /** The rows with their exits, the waiting ones as the trades they belong to, and a trade on several accounts as one. */
@@ -365,7 +363,7 @@ export function HomeTradeFeed({ trade, onView }: { trade: Pick<TradeView, "key" 
 }
 
 export default function TradingHome({ terminal }: { terminal: boolean }) {
-  const { board, isPublic, accounts, journal, live, coaches, ownit, positions, orders, issues, loading } = useHomeRows(terminal);
+  const { board, isPublic, accounts, journal, live, coaches, ownit, positions, orders, issues, loading, pricing } = useHomeRows(terminal);
   const all = [...positions, ...orders];
   const filters = HOME_FILTERS.filter((f) => f === "Hyperliquid" ? coaches || all.some((r) => r.venue === "hl") : f === "Ownit" ? ownit : f === "Prop" ? live || ownit : true);
   const [chosen, setFilter] = useState<HomeFilter>("All");
@@ -388,7 +386,7 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
   const openHas = open.some((r) => r.key === openPicked);
   const waitingHas = waiting.some((r) => r.key === waitingPicked);
   usePositionBars(terminal && !isPublic, shown.map(onChart), plans.map(onChart));
-  const partial = otherIssues(issues, !!ownit);
+  const partial = otherIssues(issues.filter((x) => x !== "Prices"), !!ownit);
   const props = { loading, partial, open: terminal ? { account: accounts[0]?.name } : undefined };
   if (isPublic) return <div className="space-y-4"><h1>Home</h1><p>Account details are hidden in public mode.</p><Link className={link} href="/journal">Journal</Link></div>;
   return (
@@ -403,7 +401,7 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
       <div role="group" aria-label="Filter positions and orders" className="flex gap-1">
         {filters.map((f) => <button key={f} type="button" aria-pressed={f === filter} onClick={() => setFilter(f)} className={`rounded-md px-3 py-1.5 text-xs font-medium ${f === filter ? "bg-secondary" : "text-muted-foreground hover:text-foreground"}`}>{f}</button>)}
       </div>
-      <OpenSums loading={loading} sums={sums}/>
+      <OpenSums loading={loading || pricing} sums={sums}/>
       {issues.length > 0 && <p role="status" className="text-xs text-amber-500">Data may be incomplete or out of date for {issues.join(", ")}.</p>}
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <BookRows rows={open} picked={openPicked} setPicked={(key) => { if (!openHas && !waitingHas) setWaitingLeads(false); setOpenPicked(key); }} {...props}/>

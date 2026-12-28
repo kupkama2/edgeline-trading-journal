@@ -18,7 +18,7 @@ describe("the coaches' Hyperliquid trades on Home", () => {
     const { open, waiting } = coachRows(doc([on("a"), trade("old", { state: "done" })]), NOW);
     expect(waiting).toEqual([]);
     expect(open).toHaveLength(1);
-    expect(open[0]).toMatchObject({ refs: ["a"], market: "ABC", side: "long", price: 100, size: 20, stop: 95, target: 115, pnl: 40, mark: 102, liveRisk: 100, initialRisk: 103, source: "Hyperliquid Coaches", href: "/calls/hyperliquid/trade:a" });
+    expect(open[0]).toMatchObject({ refs: ["a"], market: "ABC", side: "long", price: 100, size: 20, stop: 95, target: 115, pnl: 40, mark: 102, liveRisk: 100, initialRisk: 103, fee: 0.00045, source: "Hyperliquid Coaches", href: "/calls/hyperliquid/trade:a" });
     expect(open[0].r).toBeCloseTo(40 / 103);
   });
   it("uses the owner's own stop and target, and claims no stop that does not hold it", () => {

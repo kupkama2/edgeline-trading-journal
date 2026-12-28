@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closedNow, listed, openPnl, openRisk, type Venue } from "@/lib/open-risk";
+import { accountOf, closedNow, listed, openPnl, openRisk, stillOn, type Venue } from "@/lib/open-risk";
 import { oneTrade, type Place } from "@/lib/one-trade";
 
 type R = Place & { market: string; venue?: Venue; unit?: number; fee?: number };
@@ -32,6 +32,8 @@ describe("the open result, all closed now", () => {
     const [a] = [row("a", "hl", { pnl: 50, r: 0.5, mark: 105, fee: 0.001 })].map(closedNow);
     expect(a.pnl).toBeCloseTo(48.95);
     expect(a.r).toBeCloseTo(0.4895);
+    const b = closedNow(row("b", "hl", { pnl: 50, mark: 105, fee: 0.001, multiplier: 2 } as never));
+    expect(b.pnl).toBeCloseTo(47.9);
     expect(closedNow({ ...a, fee: undefined })).toEqual({ ...a, fee: undefined });
   });
   it("adds up winners and losers of one kind of money, and says what has no price", () => {
@@ -41,7 +43,24 @@ describe("the open result, all closed now", () => {
   });
 });
 
+describe("a trade of his own accounts", () => {
+  const set = (x: object) => ({ name: "A", wallet: null, kind: "live", feeMode: "percent", makerFee: 0.01, takerFee: 0.05, ...x }) as never;
+  it("is the firm's money on an evaluation, and pays the rate the settings give", () => {
+    expect(accountOf([set({})], "A")).toEqual({ venue: undefined, fee: 0.0005 });
+    expect(accountOf([set({ wallet: "0x1", takerFee: 0 })], "A")).toEqual({ venue: "hl", fee: 0.00045 });
+    expect(accountOf([set({ kind: "evaluation", feeMode: "perContract", takerFee: 2 })], "A")).toEqual({ venue: "firm", fee: 0 });
+    expect(accountOf(undefined, "A")).toEqual({ fee: 0 });
+  });
+  it("makes what is still on makes, funding included: what was banked is no open result", () => {
+    const t = { direction: "long", entryPrice: 100, initialStop: 90, size: 10, sizeUnit: "base", pointValue: 2, funding: -4, fills: [{ id: 1, kind: "partial", price: 200, size: 5, at: "2026-12-28T10:00:00Z" }] } as never;
+    expect(stillOn(t, 98)).toEqual({ pnl: -24, r: -0.12 });
+  });
+  it("is not counted at a price that is not of now", () => {
+    expect(openPnl([row("a", "hl", { pnl: 50, old: true })], "real")).toMatchObject({ usd: 0, out: ["a"] });
+  });
+});
+
 it("lists by whose money it is, or by the account", () => {
   const on = (v?: Venue) => (["All", "Personal", "Prop", "Hyperliquid", "Ownit"] as const).filter((f) => listed(f, v)).join(" ");
-  expect([on(), on("hl"), on("propr"), on("ownit"), on("test")]).toEqual(["All Personal", "All Personal Hyperliquid", "All Prop", "All Prop Ownit", "All Personal"]);
+  expect([on(), on("hl"), on("propr"), on("ownit"), on("firm"), on("test")]).toEqual(["All Personal", "All Personal Hyperliquid", "All Prop", "All Prop Ownit", "All Prop", "All Personal"]);
 });
