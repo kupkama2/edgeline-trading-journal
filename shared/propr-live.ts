@@ -11,10 +11,8 @@ import { FIRST_SHARE, PROPR_FEE, PROPR_LIMITS, expired, inSteps, ranOut, tooOld,
 /** What ends or passes a one-step challenge, of the account's size. */
 export const PROPR_RULES = { day: 0.03, total: 0.06, target: 0.1 } as const;
 export const LIVE_LIMITS = {
-  /** Of the account's size. Everything that is on going wrong at once may not lose more than this in a day: Propr's end is 3%. */
-  dayWorst: 0.025,
-  /** The day's loss, open trades included, at which everything is closed and the sender switches itself off. */
-  dayOut: 0.026,
+  /** Of the account's size: the day's loss, open trades included, at which everything is closed and the sender switches itself off. Propr's end is 3%. */
+  dayOut: 0.022,
   /** The same for the loss in all, where Propr's end is 6%. */
   totalOut: 0.055,
 } as const;
@@ -77,6 +75,8 @@ export interface LiveSend {
   bare?: boolean;
   /** The part that comes off at the coach's first target. */
   first?: true;
+  /** It closes the trade. */
+  out?: true;
   /** For that part: how much was on when it was sent. */
   had?: number;
 }
@@ -170,8 +170,10 @@ export interface LiveTrade {
   again?: number;
   /** A woken pass saw it filled. */
   filledWoken?: true;
-  /** When an order that takes all of it off last went out (ms), and whether a woken pass sent it. */
-  closeSent?: { at: number; woken?: true };
+  /** How often a close was sent at a loss limit. */
+  outs?: number;
+  /** When an order that takes all of it off last went out (ms), of which position, and whether a woken pass sent it. */
+  closeSent?: { at: number; of?: string; woken?: true };
   /** The owner asked for it to be closed. */
   quit?: true;
   /** He asked as the cancel of an order: if it turns out to have filled, it is kept, with its stop. */
@@ -211,6 +213,12 @@ export interface ProprLive {
   levels?: Record<string, { at: number; gap: number }>;
   /** Why it switched itself off. */
   halted?: string;
+  /**
+   * While everything is closed at a loss limit, since `at` (ms): what else was on the account then. Its positions (how
+   * often a close was sent and when last, for how many passes it is gone), and its orders, null
+   * until read: those that open one, and the stops and targets of a position (`exit`).
+   */
+  pull?: { at: number; positions: Record<string, { n: number; at: number; gone?: number }>; orders: Record<string, { exit?: string; gone?: number }> | null };
   trades: LiveTrade[];
   decisions: ProprDecision[];
   /** When a call that was seen waiting was first seen with the coach in (ms): the sheet keeps only when he gave the plan. */
@@ -536,6 +544,22 @@ export function results(fills: PxFill[], positions: PxPosition[], nowMs: number)
 }
 
 /**
+ * The positions, each losing one that was sold from in the last minute counted for no more than its fills leave of it:
+ * the list may be late, and the loss of what is gone is in the fills already.
+ */
+export const stillOn = (fills: PxFill[], positions: PxPosition[], nowMs: number): PxPosition[] =>
+  positions.map((p) => {
+    if (!(num(p.unrealizedPnl) < 0)) return p;
+    const its = fills.filter((f) => f.positionId === p.positionId);
+    const sold = its.filter((f) => num(f.realizedPnl) !== 0);
+    const opened = its.filter((f) => num(f.realizedPnl) === 0).reduce((x, f) => x + num(f.quantity), 0);
+    // What it was opened with is not known: counted whole.
+    if (!(opened > 0) || !sold.some((f) => nowMs - Date.parse(f.executedAt) < 60_000)) return p;
+    const left = Math.max(0, opened - sold.reduce((x, f) => x + num(f.quantity), 0)) / num(p.quantity);
+    return left < 1 - 1e-6 ? { ...p, unrealizedPnl: String(num(p.unrealizedPnl) * left) } : p;
+  });
+
+/**
  * Where the challenge ends, as results in all, and how far the account is from each end. The day's limit is of the
  * closed balance at midnight UTC, so it moves with the account. Null where the limit in all would come first.
  */
@@ -603,21 +627,28 @@ export function liveBook(doc: ProprLive, positions: PxPosition[], orders: PxOrde
 }
 /**
  * The trades whose resting orders no longer fit beside what is on, by id. Each is held against what is on alone: they
- * are not all going to fill in one day, and as one does, those that no longer fit are pulled.
+ * are not all going to fill, and as one does, those that no longer fit are pulled.
  */
 export function noRoom(size: number, book: ProprBook, trades: LiveTrade[]): Set<string> {
   const out = new Set<string>();
   for (const t of trades) {
     const rests = t.state === "resting" && !t.ticket.market ? t.ticket.risk : t.state === "open" ? t.rest ?? 0 : 0;
-    if (rests > 0 && !dayHolds(size, book, rests)) out.add(t.id);
+    if (rests > 0 && !lossHolds(size, book, rests)) out.add(t.id);
   }
   return out;
 }
-/** Whether `risk` dollars more, with everything that is on going wrong too, still end the day and the account short of their limits. What only rests is not counted. */
-export const dayHolds = (size: number, book: ProprBook, risk: number): boolean => {
-  const worst = (book.filled ?? book.openRisk) + risk;
-  return (book.lost ?? Math.min(0, book.day)) - worst >= -LIVE_LIMITS.dayWorst * size && (book.lostAll ?? 0) - worst >= -LIVE_LIMITS.totalOut * size;
-};
+/**
+ * Whether `risk` dollars more may go on. By the day, it is held against what is lost already, on its own: the owner does
+ * not count on every stop being hit in one day, and near the day's limit everything is closed (`dayOut`). By the
+ * account, with everything that is on going wrong too. What only rests is not counted.
+ */
+export const lossHolds = (size: number, book: ProprBook, risk: number): boolean =>
+  (book.lost ?? Math.min(0, book.day)) - risk >= -LIVE_LIMITS.dayOut * size && (book.lostAll ?? 0) - (book.filled ?? book.openRisk) - risk >= -LIVE_LIMITS.totalOut * size;
+/** Whether the loss is where everything is closed. */
+export const lossOut = (size: number, day: number, total: number): boolean => day <= -LIVE_LIMITS.dayOut * size || total <= -LIVE_LIMITS.totalOut * size;
+/** What the prices now make of the open trades, against the marks they were last read at. One without a price stands as read. */
+export const movedBy = (positions: LivePosition[], mids: Record<string, number>): number =>
+  positions.reduce((x, p) => x + (mids[p.coin] > 0 && p.mark > 0 ? (p.side === "short" ? -1 : 1) * (mids[p.coin] - p.mark) * (p.qty ?? 0) : 0), 0);
 
 export type LiveStep =
   | { do: "cancel"; orders: string[]; why?: string }
