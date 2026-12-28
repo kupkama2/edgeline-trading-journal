@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { pilotOutcome, proprOutcome } from "../shared/call-audit";
+import { callLinks, pilotOutcome, proprOutcome } from "../shared/call-audit";
 import { parsedPostSchema, writesFor, type IntakePost } from "../shared/call-sheet-intake";
-import { brainIndex, callAudit } from "../server/call-audit";
+import { brainIndex, callAudit, callLinksRoute } from "../server/call-audit";
 import { ingestPost, postFromDiscord, pollDiscord } from "../server/call-sheet-intake";
 
 const db = new Map<string,string>();
@@ -98,4 +98,31 @@ it("keeps Pilot seconds distinct from Propr milliseconds and reports only filled
   expect(result({at:1})).toMatchObject({recorded:1,filled:2,closed:3,pnl:25});
   expect(result({filledAt:undefined}).pnl).toBeUndefined();
   expect(result({state:"open"}).pnl).toBeUndefined();
+});
+it("lists how each call stands in Pilot and Propr, telling a wait from an order out", async () => {
+  const pilot = { from: 0, positions: [
+    { ...t, id: "waits", state: "waiting", via: "trigger", seenAt: 1 }, { ...t, id: "step", state: "waiting", firstAs: "below 90", via: undefined, seenAt: 1 },
+    { ...t, id: "rests", state: "waiting", via: "limit", firstAs: "below 90", first: 5, seenAt: 1 },
+    { ...t, id: "won", state: "done", filledAt: 2, closedAt: 3, r: 1.3, how: "target" }, { ...t, id: "never", state: "done", closedAt: 3, how: "expired" },
+  ] };
+  const live = { on: true, account: "private", waiting: [{ id: "waits", cond: "first below 90" }],
+    trades: [{ id: "rests", state: "resting", ticket: { entry: 100 }, at: 1 }, { id: "won", state: "open", filledAt: 2, ticket: {}, pnl: 77 }],
+    decisions: [{ id: "never", ticket: null, why: "seen too late", at: post.postedAt }, { id: "rests", ticket: {}, at: post.postedAt }] };
+  const on = { pilot: true, propr: true };
+  const links = callLinks(pilot as never, live as never, on, now);
+  expect(links.pilot).toEqual({
+    waits: { state: "waiting", cond: true }, step: { state: "waiting", cond: true }, rests: { state: "waiting" },
+    won: { state: "closed", why: "target · +1.30R" }, never: { state: "unfilled", why: "expired" },
+  });
+  expect(links.propr).toEqual({ waits: { state: "waiting", why: "first below 90" }, rests: { state: "order" }, won: { state: "open" }, never: { state: "skipped", why: "seen too late" } });
+  // Switched off, its list of waiting calls is only what it was when it stopped.
+  expect(callLinks(null, { ...live, on: false } as never, on, now)).toMatchObject({ pilot: null, propr: { waits: { state: "off" } } });
+  // The same with the server's own switch off. An order that is out, or a trade that is on, still is.
+  const off = callLinks(pilot as never, live as never, { pilot: false, propr: false }, now);
+  expect([off.pilot!.waits.state, off.pilot!.won.state, off.propr!.waits.state, off.propr!.rests.state, off.propr!.won.state]).toEqual(["off", "closed", "off", "order", "open"]);
+  db.set("meta/proprLive", JSON.stringify(live));
+  const res = { set: vi.fn(), json: vi.fn() };
+  await callLinksRoute({} as never, res as never);
+  expect(res.json.mock.calls[0][0]).toEqual({ pilot: null, propr: links.propr });
+  expect(JSON.stringify(res.json.mock.calls)).not.toContain("private");
 });

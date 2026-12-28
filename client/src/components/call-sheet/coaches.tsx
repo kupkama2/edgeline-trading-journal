@@ -20,6 +20,8 @@ import { CoachTag, safeLink } from "./record-bits";
 import { splitPlan, type CallPage } from "./chrome";
 import { chartable } from "@shared/plan-links";
 import { TradeUnfold } from "./traders";
+import { CallLinks } from "./call-links";
+import { useLayout } from "@/lib/layout";
 import { PlanTicket, ticketTrades } from "./plan-ticket";
 import { planSides } from "@shared/terminal-levels";
 import { useUnfold } from "./unfold";
@@ -132,6 +134,7 @@ function CoachRail({ ctx, rows, quiet, cur, go }: { ctx: CallCtx; rows: ReturnTy
 
 /** One trade, one line: what, which way, the one figure that matters. A click unfolds the trade under it. */
 function TradeRow({ ctx, t, isNew, open, onToggle }: { ctx: CallCtx; t: CoachTrade; isNew: boolean; open: boolean; onToggle: () => void }) {
+  const focus = useLayout().version === "v5";
   const side = t.side ?? t.direction;
   let figure: { text: string; tone: string } | null = null;
   if (t.status === "open") {
@@ -144,12 +147,13 @@ function TradeRow({ ctx, t, isNew, open, onToggle }: { ctx: CallCtx; t: CoachTra
   } else if (typeof t.r === "number") figure = { text: fmtR(t.r, 1), tone: t.r >= 0 ? "text-gain" : "text-loss" };
   const word = t.status === "open" ? "Open" : t.status === "planned" ? tradeReading(t).conditional ? "Trigger" : "Limit" : "Closed";
   return (
-    <button type="button" onClick={onToggle} aria-expanded={open} className={`flex w-full items-center gap-3 rounded px-2 py-1.5 text-left hover:bg-secondary/60 ${open ? "bg-secondary/60" : ""}`} data-testid={`row-coach-trade-${t.id}`}>
+    <button type="button" onClick={onToggle} aria-expanded={open} className={`flex w-full items-center gap-3 rounded px-2 py-1.5 text-left hover:bg-secondary/60 ${focus ? "max-sm:flex-wrap" : ""} ${open ? "bg-secondary/60" : ""}`} data-testid={`row-coach-trade-${t.id}`}>
       <span className={`h-4 w-0.5 shrink-0 rounded ${side === "long" ? "bg-bull" : side === "short" ? "bg-bear" : "bg-border"}`} aria-hidden />
       <span className="w-12 shrink-0 text-[11px] text-muted-foreground">{word}</span>
       <span className="text-sm font-semibold"><SymbolIcon symbol={t.instrument} size={14} />{t.instrument}</span>
       {side && side !== "unknown" && <span className={`text-[11px] font-semibold uppercase ${side === "long" ? "text-bull" : "text-bear"}`}>{side}</span>}
       <LeadLine t={t} />
+      {focus && <CallLinks id={t.id} t={t} />}
       {isNew && <NewDot />}
       <span className={`ml-auto text-sm font-semibold tabular-nums ${figure?.tone ?? ""}`}>{figure?.text ?? ""}</span>
     </button>
@@ -365,12 +369,24 @@ export function CoachCalls({ ctx, id, instruments, tradeIds, go }: { ctx: CallCt
   // Where the Terminal is switched on, a post opens on its chart.
   const session = useQuery<{ terminal?: boolean }>({ queryKey: ["/api/session"] });
   const cards = view.instruments.filter((i) => instruments.includes(i.instrument));
+  const focus = useLayout().version === "v5";
+  const u = useUnfold();
+  const tradesOn = (k: string) => [...view.trades.open, ...view.trades.planned].filter((t) => t.instrument === k);
   const shown = new Set(cards.map((c) => c.instrument));
   const loose = tradeIds.map((t) => ctx.trades.find((x) => x.id === t)).filter((t): t is CoachTrade => !!t && !shown.has(t.instrument ?? ""));
   return (
     <div className="flex flex-col gap-3 pt-2" data-testid={`news-unfold-${id}`}>
       {cards.map((inst) => (
-        <InstrumentCard key={inst.instrument} ctx={ctx} inst={inst} id={id} day={day} isNew={false} trades={[...view.trades.open, ...view.trades.planned].filter((t) => t.instrument === inst.instrument)} go={go} terminalChart={session.data?.terminal === true && !!inst.item} />
+        <Fragment key={inst.instrument}>
+          {/* His trades here, each opening as itself: the card below is what he said, not how a trade stands. */}
+          {focus && tradesOn(inst.instrument).map((t) => (
+            <div key={t.id}>
+              <TradeRow ctx={ctx} t={t} isNew={tradeIds.includes(t.id)} open={u.id === t.id} onToggle={() => u.toggle(t.id)} />
+              {u.id === t.id && <TradeUnfold ctx={ctx} t={t} go={go} />}
+            </div>
+          ))}
+          <InstrumentCard ctx={ctx} inst={inst} id={id} day={day} isNew={false} trades={tradesOn(inst.instrument)} go={go} terminalChart={session.data?.terminal === true && !!inst.item} />
+        </Fragment>
       ))}
       {loose.map((t) => (
         <TradeUnfold key={t.id} ctx={ctx} t={t} go={go} />
