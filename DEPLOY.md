@@ -571,7 +571,7 @@ server, three buttons there do it for real:
   profit since. On its way to his stop, it goes in at full risk up to halfway,
   at half of that with every further tenth of the way, and not from 90% on: then
   it waits for price to come back, unless the stop was touched. A call with a
-  zone goes in whole anywhere inside the zone, short of those 90%.
+  zone goes in whole anywhere inside the zone, with no part past those 90%.
   An order goes out while its own stop, on top of what the day has lost, stays
   within 2.2% of the account, and while the stops of all that is filled, with
   it, stay within 5.5% in all; resting orders that no longer fit are pulled.

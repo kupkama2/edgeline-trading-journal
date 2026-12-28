@@ -259,6 +259,8 @@ describe("propr: which calls it takes", () => {
     // A zone that reaches almost to his stop: whole inside it, but not with nine tenths of the way gone.
     const deep = zec({ entryZone: [815, 844.5] });
     expect(on(840, deep).ticket!.market).toBe(true);
+    // 842.9 is nine tenths of the way: no part rests past it.
+    expect(on(840, deep).ticket!.rungs!.map((r) => r.entry)).toEqual([841.13, 842.25]);
     expect(on(843.5, deep).why).toBe("price is too near the stop");
     // The middle of the zone written down as his entry does not halve it; a worked-out stop does. His own scale counts.
     expect(on(812, zec({ inferred: ["entry"] })).ticket!.risk).toBeGreaterThan(95);

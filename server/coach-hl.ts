@@ -665,7 +665,7 @@ async function judge(x: Ctx, his: CoachTrade, c: CoachTrade, m: ProprMarket | nu
     // One that has waited, for price to come back from near his stop, say: from then on, with the candle it was in.
     // Not once he has got in anew since.
     const waited = doc.near?.[his.id] ?? Infinity;
-    const near = own != null && own > waited ? Infinity : waited;
+    const near = Date.parse(String(his.openedAt ?? "")) > waited ? Infinity : waited;
     const since = Math.min(now, own ?? Math.max(gaveAt, Date.parse(String(his.openedAt ?? "")) || 0), near);
     const bars = await barsSince(m.coin, since, now);
     if (!bars || (near < Infinity && !bars.length)) return no("no live price");

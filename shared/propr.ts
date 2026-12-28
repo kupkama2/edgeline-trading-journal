@@ -619,7 +619,8 @@ function laddered(t: CoachTrade, plan: { side: "long" | "short"; entry: number; 
   const near = zone.near;
   const inside = dir * (m.mid - near) <= 0;
   // Whole anywhere in his zone, but not with the stop all but reached.
-  if (!lateShare((dir * (near - m.mid)) / Math.abs(near - plan.stop))) return no(NEAR);
+  const gone = (px: number) => (dir * (near - px)) / Math.abs(near - plan.stop);
+  if (gone(m.mid) >= PROPR_LIMITS.lateNone) return no(NEAR);
   const start = inside ? m.mid : near;
   const first = inside ? m.mid * (1 + dir * PROPR_LIMITS.cross) : near;
 
@@ -640,11 +641,11 @@ function laddered(t: CoachTrade, plan: { side: "long" | "short"; entry: number; 
   const all = risk / per;
   const z = sizeHlPlan({ asset: 0, szDecimals: m.szDecimals, long, entry: first, stop: plan.stop, target: two?.last ?? plan.target, risk: all * LADDER_PARTS.first * Math.abs(parts[0].px - stop) });
   if (z.problems.length) return no(z.problems[0]);
-  // Only parts still beyond the first, on the stop's side of it and short of the stop, and large enough to be an order.
+  // Only parts still beyond the first, on the stop's side of it and well short of the stop, and large enough to be an order.
   const rungs = parts
     .slice(1)
     .map((p) => ({ entry: p.px, size: hlSize(all * p.w, m.szDecimals) }))
-    .filter((r) => dir * (r.entry - z.entry) < 0 && dir * (r.entry - stop) > 0 && r.size * r.entry >= HL_MIN_NOTIONAL);
+    .filter((r) => dir * (r.entry - z.entry) < 0 && dir * (r.entry - stop) > 0 && gone(r.entry) < PROPR_LIMITS.lateNone && r.size * r.entry >= HL_MIN_NOTIONAL);
   const every = [{ entry: z.entry, size: z.size }, ...rungs];
   const loss = every.reduce((x, r) => x + r.size * (Math.abs(r.entry - z.stop) + r.entry * 2 * PROPR_FEE), 0);
   const notional = every.reduce((x, r) => x + r.size * r.entry, 0);

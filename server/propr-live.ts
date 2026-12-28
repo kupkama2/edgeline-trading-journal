@@ -1604,7 +1604,7 @@ async function pass(now: number): Promise<void> {
           // One that has waited, for price to come back from near his stop, say: from then on, with the candle it was in.
           // Not once he has got in anew since.
           const waited = doc.near?.[his.id] ?? Infinity;
-          const near = own != null && own > waited ? Infinity : waited;
+          const near = Date.parse(String(his.openedAt ?? "")) > waited ? Infinity : waited;
           const got = own ?? Math.max(gaveAt, Date.parse(String(his.openedAt ?? "")) || 0, doc.inAt?.[his.id] ?? 0);
           const since = Math.min(now, got, near);
           const [bars, plan] = [await barsSince(market.coin, since, now), pilotPlan(c)!];

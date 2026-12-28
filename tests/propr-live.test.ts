@@ -5185,6 +5185,46 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       else delete bars.ABC;
     }
   });
+  it("remembers since when a trade waited for its coin: the stop touched hours ago ends it, unless the coach got in anew since", async () => {
+    await begin();
+    const [h, q] = [3600_000, 900_000];
+    const at = Math.floor(now() / q) * q;
+    const was = { mid: mids.ABC, bars: bars.ABC };
+    const save = async (x: object) => store.set("meta", "proprLive", JSON.stringify({ ...(await doc()), ...x }), iso(Date.now()));
+    const day = { status: "open", entry: 100, stop: 95, target: 115, postedAt: undefined, date: iso(now()).slice(0, 10) } as const;
+    try {
+      mids.ABC = "100";
+      await save({ from: Math.floor(now() / 1000) - 2 * 86_400 });
+      // His own hand is on the coin.
+      fake.positions.push(pos({ positionId: "H", base: "ABC", quantity: "1" }));
+      await put(fresh(day));
+      await tick();
+      expect((await doc()).waiting).toMatchObject([{ id: "t1", cond: "already long ABC" }]);
+      await save({ near: { t1: now() - 3 * h } });
+      await tick();
+      bars.ABC = [{ t: at - 2 * h, c: 100, l: 94 }, { t: at - h, c: 100, l: 99 }, { t: at, c: 100, l: 99 }] as never;
+      fake.positions = [];
+      await tick();
+      expect((await doc()).decisions[0]).toMatchObject({ id: "t1", why: "price has been to the stop" });
+      // In anew an hour ago: the same wait does not count against it. Only the day of the plan is known here, or its time too.
+      for (const [id, postedAt] of [["t2", undefined], ["t3", iso(now() - 4 * h)]] as const) {
+        fake.orders = [];
+        fake.positions = [];
+        await save({ near: { [id]: now() - 3 * h }, trades: [] });
+        await put(fresh({ ...day, id, postedAt, openedAt: iso(at - h + 60_000) }));
+        await tick();
+        expect(fake.entries, id).toHaveLength(1);
+        // Over for the coach, the note goes.
+        await put(fresh({ ...day, id, status: "win" }));
+        await tick();
+        expect((await doc()).near).toEqual({});
+      }
+    } finally {
+      mids.ABC = was.mid;
+      if (was.bars) bars.ABC = was.bars;
+      else delete bars.ABC;
+    }
+  });
   it("goes on taking calls when the stops of all that is on would pass the day's limit together", async () => {
     await begin();
     const coins = ["ABC", "BTC", "ETH", "SOL", "XRP"];
