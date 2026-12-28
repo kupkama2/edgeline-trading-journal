@@ -447,7 +447,7 @@ describe.skipIf(!DB)("terminal rules against a stub venue", () => {
       return barReads;
     };
     /** A held Fib from 90,000 to 100,000 with an alert at 0.5 (95,000), read once since the stream began. */
-    const watched = async () => {
+    const watched = async (follow = false, alerts = [{ from: 0.5, to: 0.5 }]) => {
       vi.useFakeTimers({ toFake: ["Date"], now: T });
       tape.clear();
       mid = 99_000;
@@ -458,7 +458,7 @@ describe.skipIf(!DB)("terminal rules against a stub venue", () => {
         const s = { readyState: 0, on: (ev: string, fn: any) => void (on[ev] ??= []).push(fn), send() {}, close() {}, emit: (ev: string, ...a: any[]) => on[ev]?.forEach((f) => f(...a)) };
         return (ws = s);
       });
-      const fib = await rules.createRule(userId, { kind: "fib", coin: "BTC", a: { t: T - 60 * M, p: 90_000 }, b: { t: T - M, p: 100_000 }, follow: false, until: 0.786, alerts: [{ from: 0.5, to: 0.5 }], confirm: true });
+      const fib = await rules.createRule(userId, { kind: "fib", coin: "BTC", a: { t: T - 60 * M, p: 90_000 }, b: { t: T - M, p: 100_000 }, follow, until: 0.786, alerts, confirm: true });
       await pass(T + M + 1_000);
       vi.setSystemTime(T + M + 2_000);
       ws.readyState = 1;
@@ -499,6 +499,34 @@ describe.skipIf(!DB)("terminal rules against a stub venue", () => {
       expect((await alert()).status).toBe("done");
     });
 
+    it("does not take the low of a minute before a new high for price coming back from it", async () => {
+      const { fib, alert } = await watched(true);
+      // Down to 95,300, above the level at 95,000; a minute later the high lifts the level to 95,500.
+      frame(T + 2 * M, 99_000, 95_300);
+      await pass(T + 2 * M + 45_000);
+      frame(T + 3 * M, 101_000, 99_000);
+      mid = 100_500;
+      await pass(T + 3 * M + 5_000);
+      await pass(T + 3 * M + 20_000);
+      await pass(T + 3 * M + 35_000);
+      expect(((await rules.listRules(userId)).find((x) => x.id === fib.id)!.state as any).b.p).toBe(101_000);
+      expect((await alert()).status).toBe("live");
+      frame(T + 3 * M, 101_000, 95_400);
+      await pass(T + 3 * M + 50_000);
+      expect(await alert()).toMatchObject({ status: "done", note: "at 95500" });
+    });
+
+    it("asks the venue nothing for a Fib that only follows, and still moves its end", async () => {
+      const { fib } = await watched(true, []);
+      let asked = 0;
+      for (let i = 2; i < 5; i++) {
+        frame(T + i * M, 100_000 + i * 100, 99_000);
+        for (const s of [5, 20, 35, 50]) asked += await pass(T + i * M + s * 1_000);
+      }
+      expect(asked).toBe(0);
+      expect(((await rules.listRules(userId)).find((x) => x.id === fib.id)!.state as any).b.p).toBe(100_400);
+    });
+
     it("asks again as soon as the stream breaks, and hears of what happened meanwhile", async () => {
       const { alert } = await watched();
       frame(T + 2 * M, 99_000, 99_000);
@@ -516,6 +544,9 @@ describe.skipIf(!DB)("terminal rules against a stub venue", () => {
       frame(T + 2 * M, 99_000, 99_000);
       expect(await pass(T + 2 * M + 5_000)).toBe(1);
       expect(await pass(T + 2 * M + 20_000)).toBe(1);
+      // And a minute it has read from the venue is final once it has ended.
+      await pass(T + 3 * M + 1_000);
+      expect(((await rules.listRules(userId)).find((x) => x.id === fib.id)!.state as any).through).toBe(T + 2 * M);
       await rules.stopRule(userId, peg.id);
     });
   });
