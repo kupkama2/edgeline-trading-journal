@@ -3,7 +3,8 @@
  *
  * The full "Levels" script is some 87 KB and is typed into TradingView by a model at every push. The reader mostly
  * needs one coach's levels, so that coach gets a few KB of Pine, built here from the same calls: per instrument, the
- * newest call of the last ten days that has levels for it, read by callForPine as the Call Sheet reads it.
+ * newest call of the last ten days that has levels for it, read by callForPine as the Call Sheet reads it. On ES and
+ * NQ the coach's own read of the day stands in a corner, looking as it does in the full script.
  */
 import { callForPine, pineHash, pragueDaysAgo } from "./call-sheet-pine";
 
@@ -49,6 +50,54 @@ export function pineLabel(raw: unknown): string {
   const cut = Array.from(s).slice(0, 34).join("").trim();
   // "-" alone is how a box without a label is packed.
   return cut && cut !== "-" ? cut : "Level";
+}
+
+/** What the coach said about one instrument, ready to stand in a corner of its chart. */
+interface Context {
+  date: string;
+  at: string;
+  head: string;
+  body: string;
+  color: string;
+}
+
+/** The instruments whose context is shown, as in the full script. */
+const WITH_CONTEXT = ["ES", "NQ"];
+const ROW = 58;
+const CONTEXT_MAX = 600;
+
+/** Free text as it can stand inside a Pine string. */
+const pineText = (raw: unknown): string =>
+  (typeof raw === "string" ? raw : "")
+    .replace(/"/g, "'")
+    .replace(/[\\\s\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e]+/g, " ")
+    .trim();
+
+/** A coach's words in rows of up to 58 characters (`\n` as Pine writes it), cut at a word when very long. */
+export function contextRows(raw: unknown): string {
+  let text = pineText(raw);
+  if (text.length > CONTEXT_MAX) text = `${text.slice(0, CONTEXT_MAX).replace(/\s+\S*$/, "")}…`;
+  const rows: string[] = [];
+  for (const word of text.split(" ")) {
+    const last = rows.length - 1;
+    if (last >= 0 && rows[last].length + 1 + word.length <= ROW) rows[last] += ` ${word}`;
+    else rows.push(word);
+  }
+  return rows.join("\\n");
+}
+
+/** `tvContext` is the scan's short version for the chart; `context` the full one. */
+function contextOf(title: string, key: string, date: string, at: string, it: Record<string, any>): Context | null {
+  const body = contextRows(it.tvContext) || contextRows(it.context);
+  if (!body) return null;
+  const bias = pineText(it.bias).slice(0, 60);
+  return {
+    date,
+    at,
+    head: [title, key, `${date.slice(8, 10)}.${date.slice(5, 7)}`, bias].filter(Boolean).join(" · "),
+    body,
+    color: /bear/i.test(bias) ? "#ef5350" : /bull/i.test(bias) ? "#26a69a" : "#d1d4dc",
+  };
 }
 
 const isPrice = (x: unknown): x is number => typeof x === "number" && x > 0 && x < 1e12;
@@ -98,21 +147,31 @@ export function coachPine(coach: string, calls: Record<string, any>[], now = Dat
   const from = pragueDaysAgo(10, now);
   const notes: string[] = [];
   const newest = new Map<string, { date: string; at: string; packed: string[] }>();
+  const contexts = new Map<string, Context>();
+  const title = coach.split("-").filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(" ");
   for (const raw of calls) {
     const date = String(raw.date ?? "");
     if (raw.source !== coach || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date < from) continue;
     const byKey = new Map<string, Record<string, any>[]>();
     const items = callForPine(raw).items;
+    const said = new Map<string, Context>();
     for (const it of Array.isArray(items) ? items : []) {
-      if (!Array.isArray(it?.levels)) continue;
+      if (!it || typeof it !== "object") continue;
       const name = String(it.instrument ?? "").toUpperCase().replace(/[^A-Z0-9._]/g, "");
       if (!name) continue;
       const key = ALIAS[name] ?? name;
+      const c = WITH_CONTEXT.includes(key) && !said.has(key) ? contextOf(title, key, date, String(raw.at ?? ""), it) : null;
+      if (c) said.set(key, c);
+      if (!Array.isArray(it.levels)) continue;
       const levels = it.levels.filter((l: unknown) => l && typeof l === "object");
       const bad = levels.filter((l: Record<string, any>) => !isPrice(l.price)).length;
       if (bad) notes.push(`${date} ${key}: ${bad} without a usable price, left out.`);
       byKey.set(key, [...(byKey.get(key) ?? []), ...levels]);
     }
+    said.forEach((c, key) => {
+      const have = contexts.get(key);
+      if (!have || (byText(c.date, have.date) || byText(c.at, have.at) || byText(c.head + c.body, have.head + have.body)) > 0) contexts.set(key, c);
+    });
     byKey.forEach((levels, key) => {
       const packed = packLevels(levels);
       if (!packed.length) return;
@@ -125,8 +184,12 @@ export function coachPine(coach: string, calls: Record<string, any>[], now = Dat
   }
   if (!newest.size) return null;
   const drawn = Array.from(newest).sort((a, b) => byText(a[0], b[0]));
-  const title = coach.split("-").filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(" ");
-  const data = drawn.map(([key, c]) => [`    if ${onChart(key)}`, `        tip := "${title} ${c.date}"`, ...chunkLevels(c.packed).map((s) => `        array.push(data, "${s}")`)].join("\n"));
+  // Never words older than the levels they stand beside.
+  const words = (key: string, c: { date: string; at: string }): string[] => {
+    const x = contexts.get(key);
+    return x && (byText(x.date, c.date) || byText(x.at, c.at)) >= 0 ? [`        head := "${x.head}"`, `        body := "${x.body}"`, `        tone := ${x.color}`] : [];
+  };
+  const data = drawn.map(([key, c]) => [`    if ${onChart(key)}`, `        tip := "${title} ${c.date}"`, ...words(key, c), ...chunkLevels(c.packed).map((s) => `        array.push(data, "${s}")`)].join("\n"));
   const code = script(title, data.join("\n"), new Date(now).toISOString().slice(0, 16).replace("T", " "));
   return {
     code,
@@ -148,6 +211,9 @@ const script = (title: string, data: string, stamp: string): string => `//@versi
 indicator("${title} levels", overlay=true, max_lines_count=500, max_labels_count=500, max_boxes_count=500)
 bool others = input.bool(true, "Other levels")
 string txtSize = input.string(size.small, "Text size", options=[size.tiny, size.small, size.normal])
+bool ctxOn = input.bool(true, "Context box (ES, NQ)")
+string ctxPos = input.string(position.bottom_left, "Context position", options=[position.bottom_left, position.top_left, position.bottom_right, position.top_right])
+var table ctxBox = table.new(ctxPos, 1, 2, bgcolor=color.new(#000000, 35))
 float gap = nz(ta.atr(14)) * 0.4
 var array<line> lines = array.new<line>()
 var array<box> boxes = array.new<box>()
@@ -157,7 +223,13 @@ sym(string s) => syminfo.ticker == s or syminfo.root == s or (syminfo.basecurren
 if barstate.islast
     array<string> data = array.new<string>()
     string tip = ""
+    string head = ""
+    string body = ""
+    color tone = #d1d4dc
 ${data}
+    if ctxOn and body != ""
+        table.cell(ctxBox, 0, 0, head, text_color=tone, text_size=txtSize, text_halign=text.align_left)
+        table.cell(ctxBox, 0, 1, body, text_color=color.new(#d1d4dc, 10), text_size=txtSize, text_halign=text.align_left)
     for x in lines
         line.delete(x)
     for x in boxes

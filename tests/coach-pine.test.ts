@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { pragueDaysAgo } from "../server/call-sheet-pine";
-import { CHUNK, chunkLevels, coachPine, pineLabel } from "../server/coach-pine";
+import { CHUNK, chunkLevels, coachPine, contextRows, pineLabel } from "../server/coach-pine";
 
 /** One coach's own small indicator: what is packed into it, and what may and may not change its hash. */
 const NOW = Date.parse("2026-12-10T10:00:00Z");
@@ -50,6 +50,34 @@ describe("how a level is drawn", () => {
     const { code } = build([{ ...call([]), items: ["MES", "CL", "GOLD", "BTC"].map((instrument) => ({ instrument, levels: [{ label: "a", price: 0.0000123 }] })) }]);
     for (const c of ['fut("ES") or fut("MES")', 'fut("CL") or fut("MCL")', 'sym("XAU") or sym("GOLD")', 'sym("BTC")']) expect(code).toContain(`    if ${c}\n`);
     expect(packed(code)[0]).toBe("2~0.0000123~a");
+  });
+});
+
+describe("the coach's context", () => {
+  const item = (more: Record<string, unknown>, instrument = "ES") => ({ instrument, levels: [{ label: "VAH", price: 7300 }], ...more });
+  const day = (items: Record<string, unknown>[], more: Record<string, unknown> = {}) => ({ ...call([]), items, ...more });
+  const shown = (code: string) => ({ heads: Array.from(code.matchAll(/head := "([^"]*)"/g), (m) => m[1]), bodies: Array.from(code.matchAll(/body := "([^"]*)"/g), (m) => m[1]) });
+  it("stands on ES and NQ only, the chart's short version first, coloured by bias", () => {
+    const { code } = build([day([item({ context: "Long text", tvContext: "Few trades today.", bias: "bullish, selective" }), item({ context: "Below the VAL.", bias: "bearish" }, "MNQ"), item({ context: "No" }, "BTC")])]);
+    expect(shown(code)).toEqual({ heads: ["Coach A · ES · 10.12 · bullish, selective", "Coach A · NQ · 10.12 · bearish"], bodies: ["Few trades today.", "Below the VAL."] });
+    expect(Array.from(code.matchAll(/tone := (#\w+)/g), (m) => m[1])).toEqual(["#26a69a", "#ef5350"]);
+    expect(code).toContain('ctxOn = input.bool(true, ');
+  });
+  it("takes a newer call's words even without levels, never words older than the levels", () => {
+    const older = day([item({ context: "Old words" })], { date: "2026-12-09", at: "2026-12-09T08:00:00Z" });
+    expect(shown(build([older, day([{ instrument: "ES", context: "Sitting out" }])]).code)).toMatchObject({ heads: ["Coach A · ES · 10.12"], bodies: ["Sitting out"] });
+    expect(shown(build([older, day([item({})])]).code).bodies).toEqual([]);
+  });
+  it("cannot leave its string, and breaks into rows, cut when very long", () => {
+    expect(contextRows('a "b" \\ c\nd')).toBe("a 'b' c d");
+    expect(contextRows(undefined)).toBe("");
+    const rows = contextRows("word ".repeat(400)).split("\\n");
+    expect(Math.max(...rows.map((r) => r.length))).toBeLessThanOrEqual(59);
+    expect(rows.join(" ").length).toBeLessThanOrEqual(601);
+    expect(rows.at(-1)).toMatch(/word…$/);
+  });
+  it("moves the hash when the words change", () => {
+    expect(build([day([item({ context: "a" })])]).hash).not.toBe(build([day([item({ context: "b" })])]).hash);
   });
 });
 
