@@ -15,10 +15,10 @@ import { isTypesFetchCut } from "../server/db-cut";
  */
 const DB = process.env.DATABASE_URL;
 
-/** A wire to the database. `refuse` cuts whoever calls, `cutOn` cuts each connection that sends that text (`cutAll`: every one there is), `cutAfter` after so many bytes of answer. */
+/** A wire to the database. `refuse` cuts whoever calls, `cutOn` cuts each connection that sends that text (`cutAll`: every one there is; `gently`: closed in the ordinary way, not reset), `cutAfter` after so many bytes of answer. */
 function wire() {
   const to = new URL(DB!);
-  const state = { refuse: false, cutOn: "", cutAll: false, cutAfter: Infinity, answered: 0, sent: "", port: 0, close: () => {} };
+  const state = { refuse: false, cutOn: "", cutAll: false, gently: false, cutAfter: Infinity, answered: 0, sent: "", port: 0, close: () => {} };
   const socks = new Set<net.Socket>();
   const server = net.createServer((c) => {
     if (state.refuse) return void c.destroy();
@@ -29,7 +29,7 @@ function wire() {
     c.on("data", (d) => {
       const text = d.toString("latin1");
       state.sent += text;
-      if (state.cutOn && text.includes(state.cutOn)) return void (state.cutAll ? socks.forEach((x) => x.resetAndDestroy()) : cut());
+      if (state.cutOn && text.includes(state.cutOn)) return void (state.cutAll ? socks.forEach((x) => (state.gently ? x.destroy() : x.resetAndDestroy())) : cut());
       up.write(d);
     });
     up.on("data", (d) => {
@@ -121,12 +121,14 @@ describe.skipIf(!DB)("a cut database connection", () => {
   }, 30_000);
 
   it("cut while Propr's lock is asked for, or held by work under way: the server stays up", async () => {
-    const [asks, holds] = [await cutWire(), await cutWire()];
-    asks.cutOn = "pg_try_advisory_xact_lock";
-    [holds.cutOn, holds.cutAll] = ["cut every wire", true];
-    const [lock, work] = await Promise.all([run("lock-cut-child", through(asks.port), "lock"), run("lock-cut-child", through(holds.port), "work")]);
-    expect(lock).toEqual({ code: 0, out: "rejected\nalive\n" });
-    expect(work).toEqual({ code: 0, out: "rejected\nalive\n" });
+    const cut = async (what: "lock" | "work", gently: boolean) => {
+      const w = await cutWire();
+      Object.assign(w, { cutOn: what === "lock" ? "pg_try_advisory_xact_lock" : "cut every wire", cutAll: true, gently });
+      return run("lock-cut-child", through(w.port), what);
+    };
+    const ends = await Promise.all([cut("lock", false), cut("lock", true), cut("work", false), cut("work", true)]);
+    const [lock, work] = ["rejected", "ended: done"].map((x) => ({ code: 0, out: `${x}\nalive\n` }));
+    expect(ends).toEqual([lock, lock, work, work]);
   }, 30_000);
 
   it("a session read that failed while the database was away works once it is back", async () => {

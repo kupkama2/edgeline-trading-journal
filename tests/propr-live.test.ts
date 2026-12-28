@@ -4503,16 +4503,17 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
         const work = m.alone(async () => {
           begun = true;
           await held;
-          if (fails) throw new Error("the work's own trouble");
+          if (fails) throw new Error("its own trouble");
         });
-        const said = work.then(() => "ended", (e) => String(e));
+        const said = work.then(() => "ended", (e) => e.message);
         await vi.waitFor(() => expect(begun).toBe(true));
         await sql`SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND objid = 7205512 AND pid <> pg_backend_pid()`;
         await settle();
         // The lock is free now, and the work still under way.
         expect(await m.alone(async () => "beside it")).toBeNull();
         end();
-        expect(await said).toMatch(/CONNECTION|terminat/i);
+        // What came of it is told, not that the connection dropped: an order may have gone out.
+        expect(await said).toBe(fails ? "its own trouble" : "ended");
         await settle();
         expect(await m.alone(async () => "after it")).toBe("after it");
       }
