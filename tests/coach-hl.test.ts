@@ -1426,4 +1426,21 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     await tick();
     expect(hl.on.filter((r) => !r.reduce)).toEqual([]);
   });
+  it("lists what the owner opened there himself, and leaves it alone", async () => {
+    await begin();
+    hl.pos.DEF = { q: 0.5, px: 50 };
+    hl.rows.push({ oid: 9_999, coin: "DEF", buy: false, px: 45, sz: 0.5, left: 0.5, reduce: true, trig: 45, tp: false, status: "open" } as never);
+    await inNow();
+    const d = await doc();
+    expect(d.own).toMatchObject([{ coin: "DEF", side: "long", entry: 50, qty: 0.5, stop: 45, first: 45 }]);
+    expect((await page()).own).toEqual(d.own);
+    expect(d.trades.map((t) => [t.id, t.state])).toEqual([["t1", "open"]]);
+    // Whatever that list says, nothing sent is about it.
+    await store.set("meta", "hlCoach", JSON.stringify({ ...d, own: [{ ...d.own![0], coin: "ABC", side: "long", ref: "x" }] }), iso(Date.now()));
+    hl.sent = [];
+    await tick();
+    expect(hl.sent).toEqual([]);
+    expect(hl.pos.DEF).toEqual({ q: 0.5, px: 50 });
+    expect((await doc()).own).toMatchObject([{ coin: "DEF" }]);
+  });
 });
