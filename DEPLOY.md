@@ -584,8 +584,11 @@ server, three buttons there do it for real:
 
 It switches itself off, closing everything on the account (positions and
 orders the owner put there himself too), at 2.2% lost in a day or 5.5% in all.
-Prices are held against that every two seconds. After it, press Start to go on (a Classic 1-Step ends at 3% and 6%; Turbo and Pro end sooner in all, so
-do not run it on those). Every limit is a share of the account's own size. What it does is told on Telegram, with each day's result after midnight UTC.
+Prices are held against that every two seconds. **Start** works again once the
+loss is within the limits: after a day's loss, from midnight UTC.
+A Classic 1-Step ends at 3% and 6%; Turbo and Pro end sooner in all, so do not
+run it on those. Every limit is a share of the account's own size. What it does
+is told on Telegram, with each day's result after midnight UTC.
 
 | Variable | Default | |
 |---|---|---|

@@ -211,8 +211,12 @@ export interface ProprLive {
   levels?: Record<string, { at: number; gap: number }>;
   /** Why it switched itself off. */
   halted?: string;
-  /** While everything is closed at a loss limit: what else was on the account then, by position (how often a close was sent, when last, for how many passes it is gone) and the orders that open one (null until read). */
-  pull?: { positions: Record<string, { n: number; at: number; gone?: number }>; orders: string[] | null };
+  /**
+   * While everything is closed at a loss limit, since `at` (ms): what else was on the account then. Its positions (how
+   * often a close was sent and when last, for how many passes it is gone, its trouble told), and its orders, null
+   * until read: those that open one, and the stops and targets of a position (`exit`).
+   */
+  pull?: { at: number; positions: Record<string, { n: number; at: number; gone?: number; told?: true }>; orders: Record<string, { exit?: string; gone?: number }> | null };
   trades: LiveTrade[];
   decisions: ProprDecision[];
   /** When a call that was seen waiting was first seen with the coach in (ms): the sheet keeps only when he gave the plan. */
@@ -536,6 +540,17 @@ export function results(fills: PxFill[], positions: PxPosition[], nowMs: number)
   }
   return { day, total };
 }
+
+/**
+ * The positions without those losing ones whose own closing fills of the last minute took off all that is still
+ * listed: the list is late, and their loss is in the fills already.
+ */
+export const stillOn = (fills: PxFill[], positions: PxPosition[], nowMs: number): PxPosition[] =>
+  positions.filter((p) => {
+    if (!(num(p.unrealizedPnl) < 0)) return true;
+    const off = fills.filter((f) => f.positionId === p.positionId && num(f.realizedPnl) !== 0 && nowMs - Date.parse(f.executedAt) < 60_000).reduce((x, f) => x + num(f.quantity), 0);
+    return off < num(p.quantity) * (1 - 1e-6);
+  });
 
 /**
  * Where the challenge ends, as results in all, and how far the account is from each end. The day's limit is of the
