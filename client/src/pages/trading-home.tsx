@@ -257,7 +257,7 @@ export function useHomeRows(terminal: boolean) {
   }
   const personalOpen = positions.length;
   const personalOrders = orders.length;
-  const theirs = coaches ? coachRows(coaches, undefined, !follows.size) : null;
+  const theirs = coaches ? coachRows(coaches, undefined, !!settings && !follows.size) : null;
   if (hl.isError || (coaches && coachesStale(coaches))) issues.push(COACHES_HL);
   if (follow.isError || (ownit && ownitStale(ownit))) issues.push(OWNIT);
   const sourceOf = (id?: string | null) => id ? isHand(id) ? "Propr · Manual" : "Propr · Auto" : "Propr";

@@ -36,7 +36,7 @@ export function coachRows(d: HlCoachLive, now = Date.now(), own = false): { open
   }
   // What the owner put on that account himself: its stop is not known here.
   for (const p of own ? d.positions : []) {
-    if (!p.qty || d.trades.some((t) => t.state === "open" && t.ticket.coin === p.coin && t.ticket.side === p.side)) continue;
+    if (!p.qty || d.trades.some((t) => t.state !== "done" && t.ticket.coin === p.coin && t.ticket.side === p.side)) continue;
     const entry = p.mark - (p.pnl / p.qty) * (p.side === "short" ? -1 : 1);
     open.push({ key: `hl-own-${p.coin}-${p.side}`, href: "/calls/hyperliquid", market: p.coin, side: p.side, source: COACHES_HL, price: entry, entry, size: p.qty, pnl: p.pnl, mark: p.mark, stop: null, target: null, r: null, guarded: true });
   }

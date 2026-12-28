@@ -41,6 +41,8 @@ describe("the coaches' Hyperliquid trades on Home", () => {
     expect(coachRows(d, NOW).open).toHaveLength(1);
     const own = coachRows(d, NOW, true).open;
     expect(own).toHaveLength(2);
+    // One of theirs that filled a moment ago is not his.
+    expect(coachRows({ ...d, trades: [trade("a")] }, NOW, true).open.map((r) => r.market)).toEqual(["DEF"]);
     expect(own[1]).toMatchObject({ market: "DEF", side: "short", price: 53, size: 10, pnl: 30, stop: null, guarded: true });
   });
   it("is out of date only once a read is really missing", () => {

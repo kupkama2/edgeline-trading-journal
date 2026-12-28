@@ -135,7 +135,7 @@ export function registerOwnitFollowRoutes(app: Express): void {
           // Followed trades are read by the browser they were started in, and by no other.
           if (d.on || running(d).length) return { message: "Ownit is being followed." };
           // Browsers may be signed in to different accounts: they do not take turns while there is something to show of one.
-          if (d.page && d.page.positions.length + d.page.orders.length && d.page.account !== w.snap.account && now - d.page.at < 86_400_000) return { message: "Another Ownit account is shown." };
+          if (d.page && d.page.positions.length + d.page.orders.length && d.page.account !== w.snap.account && now - d.page.at < 12 * 3600_000) return { message: "Another Ownit account is shown." };
           d.page = pageOf(w.snap, now);
           see(d, w.snap, now);
           return {};

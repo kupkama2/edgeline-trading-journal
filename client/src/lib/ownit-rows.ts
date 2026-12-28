@@ -23,7 +23,7 @@ type OpenRow = Row & { opened?: number };
 /** A position at the price of its market now; without one, at the page's own. */
 export function ownitMarked(r: OpenRow, now?: number): OpenRow {
   // One far from the page's is of another market with the same short name.
-  const mark = now != null && r.mark && Math.abs(now / r.mark - 1) < 0.3 ? now : r.mark;
+  const mark = now != null && (!r.mark || Math.abs(now / r.mark - 1) < 0.3) ? now : r.mark;
   if (mark == null || r.price == null || r.size == null) return r;
   const pnl = (mark - r.price) * r.size * (r.side === "short" ? -1 : 1);
   return { ...r, mark, pnl, r: r.initialRisk ? pnl / r.initialRisk : null };
@@ -68,7 +68,8 @@ export function ownitRows(d: OwnitShown, propr: Pick<LiveTrade, "id" | "instrume
     const entry = Number(p.entry);
     const mine = t ? undefined : own(p, true, entry);
     // The 1 of its R, as the Accounts board has it: the stop it was got into with.
-    const each = mine?.first.stop == null ? 0 : (entry - mine.first.stop) * (p.long ? 1 : -1);
+    const first = mine?.first.stop ?? mine?.stop;
+    const each = first == null ? 0 : (entry - first) * (p.long ? 1 : -1);
     const stop = px(p.stop) ?? nearest("stop");
     // Stops for more than is on: one is of an order still waiting, and the position's own is the one the page gives it.
     const more = p.stop != null && exits.filter((o) => o.kind === "stop").reduce((n, o) => n + o.size, 0) > p.size * 1.001;
