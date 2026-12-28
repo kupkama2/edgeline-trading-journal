@@ -175,10 +175,10 @@ describe("the accounts' board", () => {
   describe("with what the owner placed himself", () => {
     const AT = NOW - 60_000;
     // His own numbers of 28 Dec, sizes made up: the call, and what he sent to two accounts by hand minutes later.
-    const call: Call = { id: "c1", source: "coach-a", symbol: "BTC", side: "long", entry: 48357.7, stop: 48057.9, target: 49410.5, at: AT - 8 * 60_000 };
-    const byHand = trade("me:1", { source: "you", instrument: "BTC", state: "open", positionId: "p", filledAt: AT, fill: 48530, qty: 0.3, stop: 48058, ticket: { coin: "BTC", side: "long", entry: 48630, stop: 48058, target: 49411, size: 0.3, risk: 193.48 } });
-    const main = (x: Partial<HandTrade> = {}): HandTrade => ({ ref: "journal:7", account: "hl", book: "Main", open: true, symbol: "BTC", side: "long", entry: 48515, qty: 0.4, stop: 48058, target: 49411, now: 48058, at: AT + 90_000, fee: 0.0003, ...x });
-    const views = (trades = [byHand]) => [propr(doc(trades, { positions: [{ id: "p", coin: "BTC", side: "long", mark: 48600, pnl: 21, qty: 0.3 }] }))];
+    const call: Call = { id: "c1", source: "coach-a", symbol: "BTC", side: "long", entry: 40357.7, stop: 40057.9, target: 41410.5, at: AT - 8 * 60_000 };
+    const byHand = trade("me:1", { source: "you", instrument: "BTC", state: "open", positionId: "p", filledAt: AT, fill: 40530, qty: 0.3, stop: 40058, ticket: { coin: "BTC", side: "long", entry: 40630, stop: 40058, target: 41411, size: 0.3, risk: 193.48 } });
+    const main = (x: Partial<HandTrade> = {}): HandTrade => ({ ref: "journal:7", account: "hl", book: "Main", open: true, symbol: "BTC", side: "long", entry: 40515, qty: 0.4, stop: 40058, target: 41411, now: 40058, at: AT + 90_000, fee: 0.0003, ...x });
+    const views = (trades = [byHand]) => [propr(doc(trades, { positions: [{ id: "p", coin: "BTC", side: "long", mark: 40600, pnl: 21, qty: 0.3 }] }))];
     const board = (hand = [main()], calls = [call], said: Said = {}, v = views()) => {
       const j = joinHand(v, hand, calls, said);
       return boardOf(j.views, j.loose);
@@ -186,9 +186,9 @@ describe("the accounts' board", () => {
     it("is one trade, the coach's, with every place under it", () => {
       const b = board();
       expect(b.rows).toHaveLength(1);
-      expect(b.rows[0]).toMatchObject({ id: "c1", source: "coach-a", state: "open", cells: { propr: { state: "open", refs: [{ id: "me:1", hand: "guess" }] }, hl: { state: "open", refs: [{ id: "journal:7", hand: "guess" }], at: { entry: 48515, qty: 0.4 } } } });
+      expect(b.rows[0]).toMatchObject({ id: "c1", source: "coach-a", state: "open", cells: { propr: { state: "open", refs: [{ id: "me:1", hand: "guess" }] }, hl: { state: "open", refs: [{ id: "journal:7", hand: "guess" }], at: { entry: 40515, qty: 0.4 } } } });
       expect(b.accounts.map((a) => [a.id, a.live])).toEqual([["propr", 1], ["hl", 1]]);
-      expect(b.rows[0].cells.hl!.open).toBeCloseTo((48515 - 48058 + 48515 * 0.0006) * 0.4);
+      expect(b.rows[0].cells.hl!.open).toBeCloseTo((40515 - 40058 + 40515 * 0.0006) * 0.4);
       expect(b.open.usd).toBeCloseTo(b.accounts[0].open + b.accounts[1].open);
       expect(b.open.r).toBeLessThanOrEqual(1);
       expect(b.loose).toEqual([]);
@@ -198,19 +198,19 @@ describe("the accounts' board", () => {
       expect(b.rows.map((r) => [r.id, Object.keys(r.cells)])).toEqual([["me:1", ["propr", "hl"]]]);
     });
     it("is not the same with another stop, target or side, a far entry, or hours apart", () => {
-      for (const x of [{ stop: 47900, now: 47900 }, { target: 49800 }, { target: null }, { entry: 48900 }, { at: AT + 3 * 3600_000 }, { symbol: "ETH" }]) {
+      for (const x of [{ stop: 39900, now: 39900 }, { target: 41800 }, { target: null }, { entry: 40900 }, { at: AT + 3 * 3600_000 }, { symbol: "ETH" }]) {
         const b = board([main(x)], []);
         expect([b.rows.length, b.loose.map((h) => h.ref)]).toEqual([1, ["journal:7"]]);
         expect(b.accounts.map((a) => a.id)).toEqual(["propr"]);
       }
     });
     it("is the same trade while one still waits, and by the levels both were moved to before they filled", () => {
-      const resting = { ...byHand, state: "resting" as const, filledAt: undefined, fill: undefined, at: AT - 5 * 3600_000, ticket: { ...byHand.ticket, entry: 48515 } };
+      const resting = { ...byHand, state: "resting" as const, filledAt: undefined, fill: undefined, at: AT - 5 * 3600_000, ticket: { ...byHand.ticket, entry: 40515 } };
       const rows = (h: HandTrade, t: LiveTrade = resting) => board([h], [], {}, [propr(doc([t]))]).rows;
       expect(rows(main())).toHaveLength(1);
       expect(rows(main())[0]).toMatchObject({ state: "open", waiting: { usd: 193.48 }, cells: { propr: { state: "order" }, hl: { state: "open" } } });
-      expect(rows(main({ stop: 47900, target: 49900 }), { ...resting, mine: { stop: 47900, target: 49900 } })[0].cells.hl).toBeDefined();
-      expect(rows(main({ open: false, to: NOW }))[0].waiting.usd).toBeCloseTo(193.48 + (457 + 48515 * 0.0006) * 0.4);
+      expect(rows(main({ stop: 39900, target: 41900 }), { ...resting, mine: { stop: 39900, target: 41900 } })[0].cells.hl).toBeDefined();
+      expect(rows(main({ open: false, to: NOW }))[0].waiting.usd).toBeCloseTo(193.48 + (457 + 40515 * 0.0006) * 0.4);
     });
     it("stays with the call it was found for, though the coach has moved his target since", () => {
       const first = joinHand(views([]), [main()], [call], {});
@@ -228,7 +228,7 @@ describe("the accounts' board", () => {
     it("counts R against the whole trade once some of it is taken off, and never against less than nothing", () => {
       const half = board([main({ whole: 0.8 })]).rows[0].cells.hl!;
       expect(half.open! / half.unit!).toBeCloseTo(0.5);
-      expect(board([main({ stop: 48058, entry: 48057, now: 48058 })], undefined, { "journal:7": "c1" }).rows[0].cells.hl!.unit).toBeGreaterThan(0);
+      expect(board([main({ stop: 40058, entry: 40057, now: 40058 })], undefined, { "journal:7": "c1" }).rows[0].cells.hl!.unit).toBeGreaterThan(0);
     });
     it("is one trade on two of his own accounts there, but two orders of one account are not each other's", () => {
       const two = (book: string) => board([main(), main({ ref: "journal:8", book })], [], {}, [propr(doc([]))]);
@@ -236,9 +236,9 @@ describe("the accounts' board", () => {
       expect(two("Main")).toMatchObject({ rows: [], loose: [{ ref: "journal:7" }, { ref: "journal:8" }] });
     });
     it("knows it by the stop it was placed with, and counts the one it has now", () => {
-      const b = board([main({ now: 48515 })]);
+      const b = board([main({ now: 40515 })]);
       expect(b.rows).toHaveLength(1);
-      expect(b.rows[0].cells.hl!.open).toBeCloseTo(48515 * 0.0006 * 0.4);
+      expect(b.rows[0].cells.hl!.open).toBeCloseTo(40515 * 0.0006 * 0.4);
     });
     it("goes by his own word over the prices, both ways", () => {
       const apart = board(undefined, undefined, { "journal:7": null });
