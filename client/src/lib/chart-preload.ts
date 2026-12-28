@@ -43,7 +43,7 @@ export function useChartPreload() {
   }, [calls]);
   const list = tickers.join(",");
   useEffect(() => {
-    if (!terminal || names.isLoading) return;
+    if (!terminal || !names.isFetched) return;
     let off = false;
     const run = async () => {
       for (const sym of list.split(",")) {
@@ -64,7 +64,7 @@ export function useChartPreload() {
       off = true;
       window.clearTimeout(t);
     };
-  }, [terminal, names.isLoading, names.data, list]);
+  }, [terminal, !names.isFetched, names.data, list]);
 }
 
 /**

@@ -165,15 +165,24 @@ describe.skipIf(!DB)("Terminal moves on Hyperliquid", () => {
   it("shows the orders just read without asking again, and never ones from before an order was sent", async () => {
     const { shownOpenOrders, fetchFrontendOpenOrders } = await import("../server/hyperliquid");
     const shown = async () => (await shownOpenOrders(WALLET)).length;
+    // Longer than the venue may take to list what it has just accepted.
+    const settle = () => new Promise((r) => setTimeout(r, 2_050));
+    await settle();
     await fetchFrontendOpenOrders(WALLET);
     bookReads = 0;
     expect(await shown()).toBe(0);
     expect(bookReads).toBe(0);
     await waiting();
     expect(await shown()).toBe(1);
+    // Read so soon after, it may still miss the order: asked for anew the next time, until it can be relied on.
+    bookReads = 0;
+    await shown();
+    expect(bookReads).toBe(1);
+    await settle();
     // An answer on its way while another order is sent does not have that order.
     let free = () => {};
     slow = new Promise((r) => (free = r));
+    bookReads = 0;
     const late = fetchFrontendOpenOrders(WALLET);
     while (bookReads < 1) await new Promise((r) => setTimeout(r, 5));
     await new Promise((r) => setTimeout(r, 50));
@@ -181,12 +190,13 @@ describe.skipIf(!DB)("Terminal moves on Hyperliquid", () => {
     await waiting(90_000, 89_000);
     free();
     expect(await late).toHaveLength(1);
+    await settle();
     expect(await shown()).toBe(2);
     // Past its time it is asked for again.
     bookReads = 0;
     await shownOpenOrders(WALLET, null, 0);
     expect(bookReads).toBe(1);
-  });
+  }, 20_000);
 
   it("does not pause an order that is no longer on the book, so a resume cannot send it again", async () => {
     const { t } = await waiting();

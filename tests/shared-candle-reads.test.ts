@@ -124,6 +124,13 @@ describe("the candles since a call", () => {
     expect((await barsSince(coin, froms[0], now + 61_000))!.length).toBeGreaterThan(0);
     expect(await barsSince(coin, froms[2], now + 61_000)).toBeNull();
   });
+  it("since just now are read on their own, not from another's far moment", async () => {
+    await barsSince(coin, froms[0], now);
+    for (let s = 20; s < 60; s += 20) expect(await barsSince(coin, now + s * 1000, now + s * 1000)).toEqual(right(now, now + s * 1000));
+    expect(reads.slice(1).every((r) => r.from === DAY0)).toBe(true);
+    // Nor does one of those make the other's next read longer or more frequent.
+    expect(await barsSince(coin, froms[0], now + 50_000)).toEqual(right(froms[0], now));
+  });
   it("of very long ago are read on their own", async () => {
     const old = now - 45 * 86_400_000;
     await barsSince(coin, old, now);

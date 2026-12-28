@@ -705,7 +705,7 @@ const since15 = new Map<string, { at: number; bars: Bar15[] | null }>();
 const wanted15 = new Map<string, Map<number, number>>();
 /** A moment nobody asked from for this long is left out of the next read. */
 const WANTED_MS = 3 * 60_000;
-/** Moments older than this are read on their own: together they would come near the most one answer holds. */
+/** Moments within the last candle or older than this are read on their own: the first are a new one on every pass, the others near the most one answer holds. */
 const TOGETHER_MS = 40 * 86_400_000;
 /**
  * A market's 15-minute candles from the one `since` (ms) falls in, or null when they cannot be read or none has come
@@ -720,11 +720,11 @@ export async function barsSince(coin: string, since: number, now: number): Promi
     if (!froms.size) wanted15.delete(c);
   }
   const froms = wanted15.get(coin) ?? new Map<number, number>();
-  wanted15.set(coin, froms.set(since, now));
+  const shares = now - since >= CLOSE_MS["15m"] && now - since < TOGETHER_MS;
+  if (shares) wanted15.set(coin, froms.set(since, now));
   const had = since15.get(key);
   if (had) return had.bars;
-  const near = (from: number) => now - from < TOGETHER_MS;
-  const all = near(since) ? Array.from(froms.keys()).filter(near) : [since];
+  const all = shares ? Array.from(froms.keys()).filter((from) => now - from < TOGETHER_MS) : [since];
   const got = await read15(coin, Math.min(...all), now);
   // A read that failed says nothing about what the others already have.
   for (const from of got ? all : [since]) {

@@ -524,18 +524,23 @@ export async function fetchClearinghouseState(address: string, dex?: string | nu
 const lastOrders = new Map<string, { at: number; rows: HlOpenOrder[] }>();
 /** Counts what was sent to the exchange: an answer asked for before one was sent says nothing about after it. */
 let changes = 0;
+let changedAt = 0;
+/** What the venue says of its orders can be this far behind what it has just accepted: an answer from within it is not kept. */
+const SETTLES_MS = 2_000;
 /** Something is about to be sent to the exchange, or was just answered: what was read of the orders until now no longer counts. */
 export function ordersChanged(): void {
   changes++;
+  changedAt = Date.now();
   lastOrders.clear();
 }
 
 /** The wallet's resting orders now, trigger prices included. A builder book is asked for by name, as above. */
 export async function fetchFrontendOpenOrders(address: string, dex?: string | null): Promise<HlOpenOrder[]> {
   const asked = changes;
+  const settled = Date.now() - changedAt >= SETTLES_MS;
   const read = parseFrontendOpenOrders(await info(dex ? { type: "frontendOpenOrders", user: address, dex } : { type: "frontendOpenOrders", user: address }));
   const rows = dex ? read.map((o) => ({ ...o, coin: onBook(o.coin, dex) })) : read;
-  if (asked === changes) lastOrders.set(`${address.toLowerCase()} ${dex ?? ""}`, { at: Date.now(), rows });
+  if (settled && asked === changes) lastOrders.set(`${address.toLowerCase()} ${dex ?? ""}`, { at: Date.now(), rows });
   return rows;
 }
 
