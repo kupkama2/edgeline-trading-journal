@@ -7,6 +7,8 @@ import { apiRequest } from "@/lib/queryClient";
 export const PROPR_LIVE = ["/api/call-sheet/propr/live"];
 /** How each call stands in Pilot and Propr: asked again after anything done on the account. */
 export const CALL_LINKS = ["/api/call-sheet/links"];
+/** The chosen coaches' trades on a Hyperliquid sub-account. */
+export const HL_COACH = ["/api/call-sheet/hl-coach"];
 export const PROPR_DESK = ["/api/call-sheet/propr/desk"];
 
 /** When something was last pressed (ms): the page asks sooner for a while after (livePollMs). */
@@ -67,7 +69,10 @@ export function useProprSend(card: string) {
     let ok = false;
     lastPress.at = Date.now();
     try {
-      if (check?.live) {
+      if (check?.hl) {
+        await apiRequest("POST", HL_COACH[0], { ...check.hl, key: nonce });
+        put({ busy: false, done: "Sent", error: null });
+      } else if (check?.live) {
         await apiRequest("POST", "/api/call-sheet/propr/live", { ...check.live, nonce });
         put({ busy: false, done: "Sent", error: null });
       } else {
@@ -83,6 +88,7 @@ export function useProprSend(card: string) {
     }
     void qc.invalidateQueries({ queryKey: PROPR_LIVE });
     void qc.invalidateQueries({ queryKey: PROPR_DESK });
+    void qc.invalidateQueries({ queryKey: HL_COACH });
     void qc.invalidateQueries({ queryKey: CALL_LINKS });
     return ok;
   };
@@ -112,7 +118,7 @@ export function ProprAct({ act, card, quiet }: { act: DeskAct; card: string; qui
       <p className="font-mono">{q.data ? q.data.line : q.isError ? plain(q.error, true) : "…"}</p>
       {q.data && (
         <div className="flex items-center gap-2 pt-1">
-          <button type="button" disabled={busy || !!done} onClick={() => void send(act, q.data).then((ok) => void (ok || q.refetch()))} className={actButton} title="Goes to your Propr account when you press" data-testid="propr-act-press">
+          <button type="button" disabled={busy || !!done} onClick={() => void send(act, q.data).then((ok) => void (ok || q.refetch()))} className={actButton} title={`Goes to ${q.data.hl ? "Hyperliquid" : "your Propr account"} when you press`} data-testid="propr-act-press">
             {busy ? `${q.data.button}…` : done ?? q.data.button}
           </button>
           {error && <span className="text-[11px] text-loss">{error}</span>}

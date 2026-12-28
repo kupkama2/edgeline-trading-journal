@@ -23,20 +23,26 @@ export class HlExchangeError extends Error {}
 /** The request may have reached the venue and no usable answer came back: the venue may have acted on it. */
 export class HlNoAnswerError extends HlExchangeError {}
 
+/** Nothing was done with it: no connection, or too many requests. It says nothing of the order, which may be tried again. */
+export class HlNotTakenError extends HlExchangeError {}
+
 /** Failures that come before a connection is open: nothing was sent. Any other network error may have cut off an order already taken. */
 const NEVER_SENT = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);
 
-/** Sign and send one action. Returns the venue's `response` (its `data.statuses` for orders). Throws on a refusal. */
-export async function hlExchange(agentKey: string, action: unknown, timeoutMs = 12_000): Promise<any> {
+/**
+ * Sign and send one action. Returns the venue's `response` (its `data.statuses` for orders). Throws on a refusal.
+ * `vault` is the sub-account it is for, left out for the account itself; past `expiresAfter` (ms) the venue refuses it.
+ */
+export async function hlExchange(agentKey: string, action: unknown, timeoutMs = 12_000, { vault = null, expiresAfter = null }: { vault?: string | null; expiresAfter?: number | null } = {}): Promise<any> {
   const n = nonce();
-  const signature = await signHlAction(agentKey, action, n, MAINNET);
+  const signature = await signHlAction(agentKey, action, n, MAINNET, vault, expiresAfter);
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs);
   try {
     const res = metered("hl:exchange", await undiciFetch(`${BASE}/exchange`, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json" },
-      body: JSON.stringify({ action, nonce: n, signature, vaultAddress: null }),
+      body: JSON.stringify({ action, nonce: n, signature, vaultAddress: vault, ...(expiresAfter == null ? {} : { expiresAfter }) }),
       signal: ctl.signal,
       dispatcher: egressFor(BASE),
     } as any));
@@ -49,6 +55,7 @@ export async function hlExchange(agentKey: string, action: unknown, timeoutMs = 
     }
     // A gateway's 5xx, or an answer that cannot be read, says nothing about the order behind it.
     if (res.status >= 500 || (res.ok && json == null)) throw new HlNoAnswerError(`Hyperliquid gave no clear answer (HTTP ${res.status}): ${text.slice(0, 300)}`);
+    if (res.status === 429) throw new HlNotTakenError("Hyperliquid answered HTTP 429: too many requests.");
     if (!res.ok) throw new HlExchangeError(`Hyperliquid answered HTTP ${res.status}: ${text.slice(0, 300)}`);
     if (json?.status !== "ok") throw new HlExchangeError(`Hyperliquid refused: ${typeof json?.response === "string" ? json.response : text.slice(0, 300)}`);
     return json.response;
@@ -56,7 +63,7 @@ export async function hlExchange(agentKey: string, action: unknown, timeoutMs = 
     if (ctl.signal.aborted || err?.name === "AbortError") throw new HlNoAnswerError(`Hyperliquid did not answer within ${Math.round(timeoutMs / 1000)} s.`);
     if (err instanceof HlExchangeError) throw err;
     const code = err?.cause?.code ?? err?.code;
-    if (NEVER_SENT.has(code)) throw new HlExchangeError(`Hyperliquid could not be reached (${code}): nothing was sent.`);
+    if (NEVER_SENT.has(code)) throw new HlNotTakenError(`Hyperliquid could not be reached (${code}): nothing was sent.`);
     throw new HlNoAnswerError(`The connection to Hyperliquid broke before it answered: ${err?.cause?.message ?? err?.message ?? err}`);
   } finally {
     clearTimeout(timer);
