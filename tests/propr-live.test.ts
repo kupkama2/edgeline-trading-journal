@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PROPR_LIMITS } from "../shared/propr";
 import type { CoachTrade } from "../shared/call-sheet-view";
-import { LIVE_POLL_MS, LIVE_SOON_FOR_MS, LIVE_SOON_MS, cutSeen, cutWaits, dayHolds, emptyLive, fillCost, fillTally, liveBook, liveCurve, livePending, livePollMs, liveSteps, mineProblem, noRoom, partsAgain, results, scaleWanted, stopRisk, wantedStop, zoneWorked, type LiveTrade, type PxOrder, type PxPosition } from "../shared/propr-live";
+import { LIVE_POLL_MS, LIVE_SOON_FOR_MS, LIVE_SOON_MS, cutSeen, cutWaits, emptyLive, fillCost, fillTally, liveBook, liveCurve, livePending, livePollMs, liveSteps, lossHolds, lossOut, movedBy, mineProblem, noRoom, partsAgain, results, scaleWanted, stopRisk, wantedStop, zoneWorked, type LiveTrade, type PxOrder, type PxPosition } from "../shared/propr-live";
 
 // Made-up coach, coin and prices.
 const NOW = Date.parse("2026-03-02T10:00:00Z");
@@ -234,12 +234,20 @@ describe("propr live: what a trade needs", () => {
   it("counts the day as Propr does, fees and open trades included", () => {
     const fill = (at: string, pnl: string) => ({ tradeId: at, positionId: "p", base: "ABC", realizedPnl: pnl, fee: "1", executedAt: at });
     expect(results([fill("2026-03-01T23:00:00Z", "-50"), fill("2026-03-02T01:00:00Z", "-20")], [pos({ unrealizedPnl: "-5" })], NOW)).toEqual({ day: -26, total: -77 });
+    // Everything closes at 110 of 5,000: what is on is not counted beside one more, only what is lost.
     const book = { openRisk: 60, margin: 0, day: -50, sides: new Map() };
-    expect(dayHolds(5000, book, 12)).toBe(true);
-    expect(dayHolds(5000, book, 16)).toBe(false);
-    // And the account in all: 275 of 5,000.
-    expect(dayHolds(5000, { ...book, lostAll: -200 }, 12)).toBe(true);
-    expect(dayHolds(5000, { ...book, lostAll: -210 }, 12)).toBe(false);
+    expect(lossHolds(5000, book, 60)).toBe(true);
+    expect(lossHolds(5000, book, 61)).toBe(false);
+    // The account in all, 275 of 5,000, is held with everything that is on lost too.
+    expect(lossHolds(5000, { ...book, lostAll: -200 }, 15)).toBe(true);
+    expect(lossHolds(5000, { ...book, lostAll: -200 }, 16)).toBe(false);
+    expect([lossOut(5000, -109, -109), lossOut(5000, -110, -110), lossOut(5000, 10, -275)]).toEqual([false, true, true]);
+  });
+  it("tells what prices have made of the open trades since they were read", () => {
+    const p = (coin: string, side: string, mark: number, qty?: number) => ({ id: coin, coin, side, mark, pnl: 0, qty });
+    expect(movedBy([p("BTC", "long", 100, 2), p("xyz:SP500", "short", 50, 1)], { BTC: 90, "xyz:SP500": 53 })).toBe(-23);
+    // One whose price or size is not known stands as it was read.
+    expect(movedBy([p("BTC", "long", 100, 2), p("ZEC", "long", 100, 2), p("ETH", "long", 0, 2), p("SOL", "long", 100)], { BTC: 101, ETH: 5, SOL: 1 })).toBe(2);
   });
   it("counts a trade that is on once: its risk from the entry, not what it stands at now", () => {
     const doc = { ...emptyLive(5000), trades: [live({ positionId: "p1" })] };
@@ -270,19 +278,20 @@ describe("propr live: what a trade needs", () => {
     // One order filled in part: half is on, and what is left of it rests on.
     const part = { ...doc, trades: [live({ positionId: "p1", rest: 5.15 })] };
     expect(liveBook(part, [pos({ quantity: "1", unrealizedPnl: "0" })], [], [], NOW)).toMatchObject({ openRisk: 5.075 + 5.15, filled: 5.075 });
-    // And is what has no room, when the day has none.
-    expect(Array.from(noRoom(5000, { openRisk: 0, filled: 121, margin: 0, day: 0, lost: 0, lostAll: 0, sides: new Map() }, part.trades))).toEqual(["t1"]);
+    // And is what has no room, when the account has none.
+    expect(Array.from(noRoom(5000, { openRisk: 0, filled: 121, margin: 0, day: 0, lost: 0, lostAll: -150, sides: new Map() }, part.trades))).toEqual(["t1"]);
   });
   it("keeps every resting order that fits beside what is on by itself", () => {
     const rests = (id: string, at: number, risk: number) => live({ id, at, state: "resting", filledAt: undefined, ticket: { ...live().ticket, risk } });
-    const book = { openRisk: 999, filled: 40, margin: 0, day: -40, lost: -40, lostAll: -40, sides: new Map() };
+    const book = { openRisk: 999, filled: 40, margin: 0, day: -40, lost: -40, lostAll: -190, sides: new Map() };
     const trades = [rests("new", 3, 20), rests("mid", 2, 20), rests("old", 1, 20)];
-    // 125 may be lost: 40 is, 40 is on, and each of 20 fits beside that, though not all three at once.
+    // 275 may be lost in all: 190 is, 40 is on, and each of 20 fits beside that, though not all three at once.
     expect(Array.from(noRoom(5000, book, trades))).toEqual([]);
     expect(Array.from(noRoom(5000, { ...book, filled: 66 }, trades))).toEqual(["new", "mid", "old"]);
     expect(Array.from(noRoom(5000, book, [rests("small", 3, 4), rests("big", 2, 60)]))).toEqual(["big"]);
-    // The account in all: 275.
-    expect(Array.from(noRoom(5000, { ...book, lost: 0, lostAll: -216 }, trades))).toEqual(["new", "mid", "old"]);
+    // The day: 110, of what is lost alone.
+    expect(Array.from(noRoom(5000, { ...book, lost: -91, lostAll: -91 }, trades))).toEqual(["new", "mid", "old"]);
+    expect(Array.from(noRoom(5000, { ...book, filled: 150, lost: -40, lostAll: -40 }, trades))).toEqual([]);
     // One sent at the price now is counted as on already, and is not one that rests.
     const sent = { ...emptyLive(5000), trades: [rests("sent", 1, 20)] };
     sent.trades[0].ticket.market = true;
@@ -5125,10 +5134,60 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
   });
   /** A loss booked today, beside the trades here. */
   const lossOf = (usd: number) => fake.fills.push({ tradeId: `L${usd}`, positionId: "x", base: "ZZZ", realizedPnl: String(-usd), fee: "0", executedAt: iso(now()) } as never);
-  it("lets more rest than could be lost in a day, and pulls the others once enough of it has filled", async () => {
+  /** The same of the day before: it counts for the account in all, not for today. */
+  const lostBefore = (usd: number) => fake.fills.push({ tradeId: `B${usd}`, positionId: "x", base: "ZZZ", realizedPnl: String(-usd), fee: "0", executedAt: iso(now() - 86_400_000) } as never);
+  it("goes on taking calls when the stops of all that is on would pass the day's limit together", async () => {
     await begin();
+    const coins = ["ABC", "BTC", "ETH", "SOL", "XRP"];
+    expect((await press("coach", "coach-a", { risk: 40 })).status).toBe(200);
+    for (const coin of coins) {
+      await put(fresh({ id: coin, instrument: coin }));
+      for (let i = 0; i < 2; i++) await tick();
+      for (const o of fake.on.filter((o) => !o.reduceOnly)) fake.fill(o);
+      for (let i = 0; i < 2; i++) await tick();
+    }
+    const d = await doc();
+    const on = d.trades.filter((t) => t.state === "open");
+    // Propr's end of the day is 150 on this account.
+    expect(on.reduce((x, t) => x + t.ticket.risk, 0)).toBeGreaterThan(150);
+    expect(d.on).toBe(true);
+  });
+  it("wakes a pass as soon as prices take the open trades to the loss where everything closes", async () => {
+    await begin();
+    await put(fresh());
+    await tick();
+    fake.fill(fake.entries[0]);
+    for (let i = 0; i < 2; i++) await tick();
+    lossOf(100);
+    await tick();
+    expect(await doc()).toMatchObject({ on: true, positions: [{ coin: "ABC" }] });
+    const p = (await doc()).positions![0];
+    const was = mids.ABC;
+    m.setWakeGap(0);
+    m.startProprLive(600_000);
+    try {
+      // Nine more lost by the price: not there yet.
+      const passes = fake.passAt.length;
+      mids.ABC = p.mark - 9 / p.qty!;
+      await m.lossWatch();
+      await new Promise((r) => setTimeout(r, 300));
+      expect(fake.passAt).toHaveLength(passes);
+      // Eleven more.
+      mids.ABC = p.mark - 11 / p.qty!;
+      fake.positions[0].unrealizedPnl = "-11";
+      await m.lossWatch();
+      await vi.waitFor(async () => expect(await doc()).toMatchObject({ on: false, halted: expect.stringMatching(/loss limit/) }), 3000);
+      await vi.waitFor(() => expect(fake.positions.filter((x) => Number(x.quantity) > 0)).toEqual([]), 3000);
+    } finally {
+      m.stopProprLive();
+      mids.ABC = was;
+    }
+  });
+  it("lets more rest than the account may lose, and pulls the others once enough of it has filled", async () => {
+    await begin();
+    lostBefore(150);
     const coins = ["ABC", "BTC", "ETH", "SOL", "XRP", "ADA", "DOT", "LTC", "BNB"].filter((x) => mids[x] != null);
-    // Two at twice the usual are 80 of the 125 a day may lose, the third 120.
+    // Two at twice the usual are 80 of the 125 it may still lose, the third 120.
     expect((await press("coach", "coach-a", { risk: 40 })).status).toBe(200);
     for (const coin of coins) await put(fresh({ id: coin, instrument: coin }));
     for (let i = 0; i < 2; i++) await tick();
@@ -5154,16 +5213,18 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     const n = fake.entries.length;
     for (const o of fake.entries.slice(0, 2)) fake.fill(o);
     for (let i = 0; i < 3; i++) await tick();
-    // On 40, and 58 lost: 27 of room. A tenth of the third fills, and the list of positions is a pass late with it.
+    // On 40, and 208 lost: 27 of room. A tenth of the third fills, and the list of positions is a pass late with it.
+    lostBefore(150);
     lossOf(58);
     const third = fake.entries[2];
     third.cumulativeQuantity = String(Number(third.quantity) / 10);
     for (let i = 0; i < 2; i++) await tick();
     expect(fake.entries.slice(2).map((o) => o.status)).toEqual(Array(n - 2).fill("open"));
   });
-  it("keeps what rests however much is filled, and pulls it once it could end the day past its limit", async () => {
+  it("keeps what rests however much is filled, and pulls it once it could end the account past its limit", async () => {
     await begin();
-    // Five calls of 20 each on an account of 5,000: the day's worst is 125.
+    // Five calls of 20 each on an account of 5,000 with 125 of its 275 left.
+    lostBefore(150);
     for (const [i, coin] of ["ABC", "BTC", "ETH", "SOL", "XRP"].entries()) await put(fresh({ id: `c${i}`, instrument: coin }));
     for (let i = 0; i < 2; i++) await tick();
     const resting = (await doc()).trades.filter((t) => t.state === "resting");
@@ -5171,7 +5232,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     for (const o of fake.entries.slice(0, 3)) fake.fill(o);
     for (let i = 0; i < 4; i++) await tick();
     expect((await doc()).trades.filter((t) => t.state === "resting")).toHaveLength(resting.length - 3);
-    // Booked since: with the three that are on, one more could take the day past it.
+    // Booked since: with the three that are on, one more could take the account past it.
     lossOf(60);
     for (let i = 0; i < 4; i++) await tick();
     const d = await doc();
@@ -5179,8 +5240,8 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(d.trades.filter((t) => t.state === "resting")).toEqual([]);
     expect(fake.entries.filter((o) => o.status === "open")).toEqual([]);
     // Not put aside: they wait for room.
-    expect(d.waiting?.filter((w) => w.cond === "could pass the day's limit").length).toBeGreaterThan(0);
-    expect(d.decisions.filter((x) => x.why === "could pass the day's limit")).toEqual([]);
+    expect(d.waiting?.filter((w) => w.cond === "could pass the loss limit").length).toBeGreaterThan(0);
+    expect(d.decisions.filter((x) => x.why === "could pass the loss limit")).toEqual([]);
   });
   describe("a zone whose parts were taken back for want of room", () => {
     const zone = (x: object = {}) => fresh({ id: "zr", source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115, ...x } as never);
@@ -5189,10 +5250,11 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     const pass = async (n = 1) => {
       for (let i = 0; i < n; i++) await m.proprLiveTick(now() + (at += 20_000));
     };
-    /** The zone's first order fills, others' trades fill beside it, and a loss leaves too little of the day for its parts. */
+    /** The zone's first order fills, others' trades fill beside it, and a loss leaves too little of the account's room for its parts. */
     const crowd = async () => {
       at = 0;
       await begin();
+      lostBefore(150);
       await put(zone());
       await pass(3);
       expect(parts()).toEqual(["100", "99", "98", "97"]);
@@ -5255,13 +5317,14 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       await pass(3);
       expect(fake.entries).toHaveLength(sent);
     });
-    it("keeps to what the day may still lose", async () => {
+    it("keeps to what the account may still lose", async () => {
       await crowd();
       await pass(3);
       fake.on.filter((o) => o.base === "ABC" && !o.reduceOnly).forEach((o) => (o.status = "cancelled"));
-      // One other trade stays on, and most of the day's room is lost.
+      // One other trade stays on, and most of the room is lost.
       for (const coin of ["ETH", "SOL"]) await put(fresh({ id: `o${coin}`, instrument: coin, status: "win" }));
       fake.fills = [{ tradeId: "L", positionId: "x", base: "ZZZ", realizedPnl: "-99.5", fee: "0", executedAt: iso(now()) }] as never;
+      lostBefore(155);
       await pass(6);
       expect((await doc()).on).toBe(true);
       expect(parts()).toEqual([]);
@@ -5389,7 +5452,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     for (let i = 0; i < 3; i++) await tick();
     expect(fake.on.filter((o) => !o.reduceOnly)).toEqual([]);
     expect((await doc()).on).toBe(true);
-    expect((await doc()).waiting).toMatchObject([{ id: "all", cond: "could pass the day's limit" }]);
+    expect((await doc()).waiting).toMatchObject([{ id: "all", cond: "could pass the loss limit" }]);
   });
   it("scales one order's risk on the owner's word, and takes half of a filled trade off", async () => {
     await begin();
@@ -5687,7 +5750,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       expect(await desk.deskDo({ do: "protect", position: "H", stop: 98 }, nonce())).toBe("Set.");
       expect(fake.on.map((o) => o.triggerPrice)).toEqual(["98"]);
       // Farther is his to choose, but not past what the day may lose.
-      await expect(desk.deskDo({ do: "protect", position: "H", stop: 1 }, nonce())).rejects.toThrow(/day's limit/);
+      await expect(desk.deskDo({ do: "protect", position: "H", stop: 1 }, nonce())).rejects.toThrow(/a loss limit/);
     });
 
     it("closes a position nobody follows when Hyperliquid's list of markets cannot be read", async () => {
@@ -5877,16 +5940,17 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       handPos({ base: "ETH" });
       await expect(desk.deskCheck(act)).rejects.toThrow(/ETH long on the account has no stop/);
       fake.orders.push(stopAt(45, { base: "ETH" }));
-      await expect(desk.deskCheck(act)).rejects.toThrow(/could pass the day's limit/);
+      lostBefore(200);
+      await expect(desk.deskCheck(act)).rejects.toThrow(/could pass the loss limit/);
     });
     it("sends nothing of his own that could take the day past its limit", async () => {
       await begin();
       const lost = (usd: number) => (fake.fills = [{ tradeId: "L", positionId: "x", base: "ZZZ", realizedPnl: String(-usd), fee: "0", executedAt: iso(now()) }] as never);
       const act = { do: "open", market: "ABC", side: "long", stop: 95, risk: 40 } as const;
-      lost(80);
+      lost(69);
       await expect(desk.deskCheck(act)).resolves.toBeTruthy();
-      lost(96);
-      await expect(desk.deskCheck(act)).rejects.toThrow(/pass the day's limit/);
+      lost(71);
+      await expect(desk.deskCheck(act)).rejects.toThrow(/pass the loss limit/);
     });
     it("takes a trade at the market back when it did not fill, and one worked out at another price is asked anew", async () => {
       await begin();

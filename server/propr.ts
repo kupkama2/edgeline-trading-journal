@@ -9,7 +9,7 @@
 import { createHash } from "node:crypto";
 import type { Express, Request, Response } from "express";
 import { PROPR_LOOK_MS, proprBook, proprJudge, proprOrders, ulidOf, withDecision, type ProprDecision, type ProprDoc, type ProprMarket } from "@shared/propr";
-import { dayHolds } from "@shared/propr-live";
+import { lossHolds } from "@shared/propr-live";
 import { HL_TRADFI } from "@shared/call-sheet";
 import { postedAtSec } from "@shared/call-sheet-trades";
 import type { CoachTrade } from "@shared/call-sheet-view";
@@ -73,7 +73,7 @@ export async function runPropr(now = Date.now()): Promise<ProprDecision[]> {
       const over = t.status !== "planned" && t.status !== "open";
       const book = proprBook(doc, pilot?.positions ?? [], now);
       let { ticket, why } = over ? { ticket: null, why: "over before it was seen" as string | null } : proprJudge(t, await marketOf(t.instrument, mids), doc.size, book, now);
-      if (ticket && !dayHolds(doc.size, book, ticket.risk)) [ticket, why] = [null, "could pass the day's limit"];
+      if (ticket && !lossHolds(doc.size, book, ticket.risk)) [ticket, why] = [null, "could pass the loss limit"];
       const d: ProprDecision = { id: t.id, at: new Date(now).toISOString(), source: String(t.source ?? ""), instrument: t.instrument, side: String(t.side ?? ""), ticket, why };
       doc = withDecision(doc, d);
       out.push(d);

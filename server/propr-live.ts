@@ -22,12 +22,12 @@ import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
 import { BAND_BARS, CLOSE_FROM, CLOSE_MS, COACH_MAX, COACH_MIN, NO_PLAN, RAN, clearCall, coachShare, closesTf, endedSince, gotInAt, hisEntry, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, ladderZone, movedClose, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, tooOld, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprBook, type ProprMarket, type ProprTicket } from "@shared/propr";
-import { AT_FIRST, FIRST_TRIES, LIVE_LIMITS, ROOM_TRIES, TIMED_OUT, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, noRoom, num, orderSide, outOrder, partRisk, partsAgain, results, stopOrder, targetOrder, wantedStop, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder, zoneWorked } from "@shared/propr-live";
+import { AT_FIRST, FIRST_TRIES, ROOM_TRIES, TIMED_OUT, emptyLive, isLive, liveBook, livePositions, liveSteps, lossHolds, lossOut, mineProblem, movedBy, noRoom, num, orderSide, outOrder, partRisk, partsAgain, results, stopOrder, targetOrder, wantedStop, type LivePosition, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder, zoneWorked } from "@shared/propr-live";
 import { deskNonce, handCall, isHand } from "@shared/propr-desk";
 import { callConfidence, firstOf, pilotPlan, voidOf, wasFilled, type PilotDoc } from "@shared/pilot";
 import { callSheetStore } from "./storage";
 import { sql } from "./db";
-import { fetchAllMidsNow, readHlCandles } from "./hyperliquid";
+import { fetchAllMids, fetchAllMidsNow, readHlCandles } from "./hyperliquid";
 import { hlMarket, HlExchangeError } from "./hl-trade";
 import { levelCalls, otherReader, type OtherReader } from "./propr-other";
 import { ProprNoAnswer, ProprRefused, propr, proprKey, proprWrites, saveProprKey } from "./propr-api";
@@ -979,7 +979,8 @@ async function pass(now: number): Promise<void> {
     // Traded as the owner set it, where he corrected a price or said what it waits for.
     if (c) calls.set(r.id, proprCall(untargeted(doc, c)));
   }
-  const out = day <= -LIVE_LIMITS.dayOut * doc.size || total <= -LIVE_LIMITS.totalOut * doc.size;
+  const out = lossOut(doc.size, day, total);
+  onNow = doc.on ? { size: doc.size, day, total, positions: doc.positions } : null;
   if (out && doc.on) {
     doc.on = false;
     doc.halted = `loss limit: ${usd(day)} today, ${usd(total)} in all`;
@@ -1092,7 +1093,7 @@ async function pass(now: number): Promise<void> {
     if (!on || "waits" in on || !on.market) return false;
     const book = bookOf({ ...doc, trades: doc.trades.filter((x) => x !== t) }, positions, [], fills, now);
     const { ticket } = proprJudge(on.c, on.market, doc.size, book, now, doc.scale?.[t.id] ?? 1, brokeFor(doc, call), shareOf(t.id, t.source));
-    return !!ticket && dayHolds(doc.size, book, ticket.risk) && Math.abs(ticket.risk - t.ticket.risk) > 0.1 * t.ticket.risk;
+    return !!ticket && lossHolds(doc.size, book, ticket.risk) && Math.abs(ticket.risk - t.ticket.risk) > 0.1 * t.ticket.risk;
   };
   /**
    * Whether another coach's level, clearly nearer to price, would go out now if this level's order did not hold the
@@ -1112,7 +1113,7 @@ async function pass(now: number): Promise<void> {
       // As it would be sent: at the usual size where the day has no room for its coach's larger one.
       for (const at of share > 1 ? [share, 1] : [share]) {
         const { ticket } = proprJudge(on.c, on.market, doc.size, book, now, doc.scale?.[c.id] ?? 1, brokeFor(doc, c), at);
-        if (ticket && dayHolds(doc.size, book, ticket.risk)) return true;
+        if (ticket && lossHolds(doc.size, book, ticket.risk)) return true;
       }
     }
     return false;
@@ -1194,7 +1195,7 @@ async function pass(now: number): Promise<void> {
         let risk = t.rest ?? 0;
         for (const i of partsAgain(t, his, orders.find((o) => o.intentId === idOf(account, t.at, t.id, "entry")) ?? null, orders, pos, t.sz ?? 0, now, doc.inAt?.[t.id])) {
           const more = partRisk(t, i);
-          if (!dayHolds(doc.size, book, risk + more + 0.01)) break;
+          if (!lossHolds(doc.size, book, risk + more + 0.01)) break;
           fits.push(i);
           risk += more;
         }
@@ -1381,7 +1382,7 @@ async function pass(now: number): Promise<void> {
           // is counted to there from the start.
           const wide = j.ticket && market && !market.other ? wideStop(c, j.ticket, gap, market.szDecimals) : null;
           const ticket = j.ticket && wide ? { ...j.ticket, risk: countedTo(j.ticket, wide.hard) } : j.ticket;
-          return ticket && !dayHolds(doc.size, book, ticket.risk) ? { ticket: null, why: "could pass the day's limit", wide: null } : { ticket, why: j.why, wide };
+          return ticket && !lossHolds(doc.size, book, ticket.risk) ? { ticket: null, why: "could pass the loss limit", wide: null } : { ticket, why: j.why, wide };
         };
         const share = shareOf(his.id, String(his.source ?? ""));
         let first: { ticket: ProprTicket | null; why: string | null; wide: ReturnType<typeof wideStop> } = over ? { ticket: null, why: "over before it was seen", wide: null } : judged(share);
@@ -1396,7 +1397,7 @@ async function pass(now: number): Promise<void> {
           else if ((long ? bars[0].c >= target! : bars[0].c <= target!) && !bars.slice(1).some((b) => (long ? b.l <= entry : b.h >= entry))) first = judged(share, (beyond = true));
         }
         // No room in the day for a coach's larger size: the usual one, as he had before, not none.
-        if (!over && share > 1 && first.why === "could pass the day's limit") first = judged(1, beyond);
+        if (!over && share > 1 && first.why === "could pass the loss limit") first = judged(1, beyond);
         // Through the entry after his first step, in or not: from here the stop ends it.
         if (step?.at != null && market && way && (way.side === "long" ? market.mid > way.entry : market.mid < way.entry)) step.through = asked;
         const { wide } = first;
@@ -1495,7 +1496,7 @@ let every = 20_000;
  */
 let counts = true;
 /** A pass was asked for while one was running: one more follows it. Who asked. */
-let wanted: "write" | "press" | null = null;
+let wanted: Waker | null = null;
 /** When the last pass ended (ms), whoever asked for it. */
 let endedAt = 0;
 /** False when another server held the lock, so no pass was made: one of two, for the minute a deploy has both running. */
@@ -1519,7 +1520,7 @@ export async function proprLiveTick(now = Date.now(), woken = false): Promise<bo
 let failing = 0;
 /** One of the loop's passes came due while a woken one was running: it is made when that one ends. One, however many came due. */
 let owed = false;
-function run(woken: boolean, by: "write" | "press" = "write", tries = 0): void {
+function run(woken: boolean, by: Waker = "write", tries = 0): void {
   // Nothing was read, so nothing is said of whether Propr can be: the count of failed passes stands.
   if (!woken && busy) return void (owed ||= !counts);
   let again = 0;
@@ -1558,19 +1559,20 @@ let soonAt = 0;
 /** The least time between the end of one pass and one woken by a write to the sheet: writes come in bursts. */
 let wakeGap = 2_000;
 /** The most woken passes in a minute, by what woke them, so that a burst cannot hammer Propr and cannot use up the owner's. */
-const WAKES_A_MIN = { write: 6, press: 10 } as const;
+const WAKES_A_MIN = { write: 6, press: 10, loss: 12 } as const;
+type Waker = keyof typeof WAKES_A_MIN;
 /** How often a woken pass is asked again when the other server holds the lock. */
 const LOCK_TRIES = 5;
-const woke: Record<keyof typeof WAKES_A_MIN, number[]> = { write: [], press: [] };
+const woke: Record<Waker, number[]> = { write: [], press: [], loss: [] };
 /** For tests. */
-export const setWakeGap = (ms: number) => ((wakeGap = ms), (woke.write.length = 0), (woke.press.length = 0), (endedAt = 0));
+export const setWakeGap = (ms: number) => ((wakeGap = ms), (woke.write.length = 0), (woke.press.length = 0), (woke.loss.length = 0), (endedAt = 0));
 /**
  * A pass now, not at the next of the twenty seconds: the owner pressed something (`press`), or a coach's trade was
- * written (`write`). Several at once make one pass; asked for during a pass, one more follows it. One woken by a write
+ * written (`write`), or prices say the loss is where everything is closed (`loss`). Several at once make one pass; asked for during a pass, one more follows it. One woken by a write
  * is never sooner than `wakeGap` after the pass before, and there are six of those a minute at most, ten for what
- * the owner presses: past that it is the loop's own pass, twenty seconds away at most. Nothing before the loop is started.
+ * the owner presses, twelve for a loss: past that it is the loop's own pass, twenty seconds away at most. Nothing before the loop is started.
  */
-export function wakeProprLive(inMs = 250, by: keyof typeof WAKES_A_MIN = "write", tries = 0): void {
+export function wakeProprLive(inMs = 250, by: Waker = "write", tries = 0): void {
   if (!looping) return;
   const now = Date.now();
   const at = now + Math.max(inMs, by === "write" ? endedAt + wakeGap - now : 0);
@@ -1589,6 +1591,30 @@ export function wakeProprLive(inMs = 250, by: keyof typeof WAKES_A_MIN = "write"
   }, at - now);
   soon.unref();
 }
+/** What was on when the account was last read, and what it stood at then. Null while nothing is to be watched. */
+let onNow: { size: number; day: number; total: number; positions: LivePosition[] } | null = null;
+let looking = false;
+/**
+ * Between two passes, whether Hyperliquid's prices have taken the open trades to the loss at which everything is closed.
+ * They are pushed to this server, so it asks nobody anything. It only wakes a pass: that one reads the account, and
+ * goes by what Propr says.
+ */
+export async function lossWatch(): Promise<void> {
+  const was = onNow;
+  if (looking || busy || !was?.positions.length) return;
+  looking = true;
+  try {
+    const books = Array.from(new Set(was.positions.map((p) => (p.coin.includes(":") ? p.coin.split(":")[0] : ""))));
+    const mids: Record<string, number> = Object.assign({}, ...(await Promise.all(books.map((b) => fetchAllMids(b || undefined).catch(() => ({}))))));
+    if (was !== onNow) return;
+    const moved = movedBy(was.positions, mids);
+    if (lossOut(was.size, was.day + moved, was.total + moved)) wakeProprLive(0, "loss");
+  } finally {
+    looking = false;
+  }
+}
+const LOSS_EVERY_MS = 2_000;
+let lossLoop: ReturnType<typeof setInterval> | null = null;
 /** The loop's own passes, `every` ms apart. */
 let loop: ReturnType<typeof setInterval> | null = null;
 const loopAnew = () => {
@@ -1601,12 +1627,16 @@ export function startProprLive(everyMs = 20_000): void {
   looping = true;
   every = everyMs;
   loopAnew();
+  if (lossLoop) clearInterval(lossLoop);
+  lossLoop = setInterval(() => void lossWatch(), LOSS_EVERY_MS);
+  lossLoop.unref();
 }
 /** For tests. */
 export const stopProprLive = () => {
   looping = false;
   if (loop) clearInterval(loop);
-  loop = null;
+  if (lossLoop) clearInterval(lossLoop);
+  loop = lossLoop = null;
 };
 
 /* ---------------------------------- the test --------------------------------- */
