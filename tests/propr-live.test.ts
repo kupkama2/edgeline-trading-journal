@@ -4489,6 +4489,38 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(await word()).toMatch(/boot/);
     expect(await word()).not.toBe(before);
   });
+  it("outlives a drop of the lock's connection, and lets the work under way end before other work begins", async () => {
+    const { sql } = await import("../server/db");
+    const crashed: unknown[] = [];
+    const hear = (e: unknown) => void crashed.push(e);
+    process.on("uncaughtExceptionMonitor", hear);
+    const settle = () => new Promise((r) => setTimeout(r, 200));
+    try {
+      for (const fails of [false, true]) {
+        let end = () => {};
+        const held = new Promise<void>((r) => (end = r));
+        let begun = false;
+        const work = m.alone(async () => {
+          begun = true;
+          await held;
+          if (fails) throw new Error("the work's own trouble");
+        });
+        const said = work.then(() => "ended", (e) => String(e));
+        await vi.waitFor(() => expect(begun).toBe(true));
+        await sql`SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND objid = 7205512 AND pid <> pg_backend_pid()`;
+        await settle();
+        // The lock is free now, and the work still under way.
+        expect(await m.alone(async () => "beside it")).toBeNull();
+        end();
+        expect(await said).toMatch(/CONNECTION|terminat/i);
+        await settle();
+        expect(await m.alone(async () => "after it")).toBe("after it");
+      }
+    } finally {
+      process.off("uncaughtExceptionMonitor", hear);
+    }
+    expect(crashed).toEqual([]);
+  });
   it("keeps a part that fills while an older ladder is taken back for its wider stop", async () => {
     await begin();
     await put(fresh({ id: "cs", source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115, invalidation: "H4 close below 92" } as never));

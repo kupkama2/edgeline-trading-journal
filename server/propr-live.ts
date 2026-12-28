@@ -79,10 +79,27 @@ const working = new Set<Promise<unknown>>();
  * goes with the connection, so a server that dies lets go.
  */
 export async function alone<T>(fn: () => Promise<T>): Promise<T | null> {
-  const work = sql.begin(async (tx) => {
-    const [row] = await tx<{ got: boolean }[]>`SELECT pg_try_advisory_xact_lock(${LOCK}) AS got`;
-    return row?.got && !leaving ? await fn() : null;
-  }) as Promise<T | null>;
+  // One whose connection dropped may still be ending, with its lock free for the taking.
+  if (working.size) return null;
+  let mine: Promise<T> | null = null;
+  let dropped = false;
+  const work = sql
+    .begin(async (tx) => {
+      // The driver writes the end of this to its connection, and on one that has dropped that throws where nothing can
+      // catch it and ends the server: such a one is never ended.
+      try {
+        const [row] = await tx<{ got: boolean }[]>`SELECT pg_try_advisory_xact_lock(${LOCK}) AS got`;
+        return row?.got && !leaving ? await (mine = fn()) : null;
+      } finally {
+        if (dropped) await new Promise(() => {});
+      }
+    })
+    // The connection drops and this is refused at once, while the work goes on: it is let end before another begins here.
+    .catch(async (err) => {
+      dropped = true;
+      await mine?.catch(() => undefined);
+      throw err;
+    }) as Promise<T | null>;
   working.add(work);
   try {
     return await work;

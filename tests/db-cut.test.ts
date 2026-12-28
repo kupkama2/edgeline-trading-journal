@@ -15,10 +15,10 @@ import { isTypesFetchCut } from "../server/db-cut";
  */
 const DB = process.env.DATABASE_URL;
 
-/** A wire to the database. `refuse` cuts whoever calls, `cutOn` cuts each connection that sends that text, `cutAfter` after so many bytes of answer. */
+/** A wire to the database. `refuse` cuts whoever calls, `cutOn` cuts each connection that sends that text (`cutAll`: every one there is), `cutAfter` after so many bytes of answer. */
 function wire() {
   const to = new URL(DB!);
-  const state = { refuse: false, cutOn: "", cutAfter: Infinity, answered: 0, sent: "", port: 0, close: () => {} };
+  const state = { refuse: false, cutOn: "", cutAll: false, cutAfter: Infinity, answered: 0, sent: "", port: 0, close: () => {} };
   const socks = new Set<net.Socket>();
   const server = net.createServer((c) => {
     if (state.refuse) return void c.destroy();
@@ -29,7 +29,7 @@ function wire() {
     c.on("data", (d) => {
       const text = d.toString("latin1");
       state.sent += text;
-      if (state.cutOn && text.includes(state.cutOn)) return void cut();
+      if (state.cutOn && text.includes(state.cutOn)) return void (state.cutAll ? socks.forEach((x) => x.resetAndDestroy()) : cut());
       up.write(d);
     });
     up.on("data", (d) => {
@@ -51,9 +51,10 @@ const through = (port: number) => {
   return u.toString();
 };
 /** The child process (tests/setup/db-cut-child.ts): how it ended and what it said. */
-const child = (...args: string[]) =>
+const child = (...args: string[]) => run("db-cut-child", DB, ...args);
+const run = (file: string, db: string | undefined, ...args: string[]) =>
   new Promise<{ code: number | null; out: string }>((resolve) => {
-    const p = spawn(process.execPath, ["--import", "tsx", path.resolve(import.meta.dirname, "setup/db-cut-child.ts"), ...args], { env: { ...process.env, DATABASE_URL: DB }, stdio: ["ignore", "pipe", "ignore"] });
+    const p = spawn(process.execPath, ["--import", "tsx", path.resolve(import.meta.dirname, `setup/${file}.ts`), ...args], { env: { ...process.env, DATABASE_URL: db }, stdio: ["ignore", "pipe", "ignore"] });
     let out = "";
     p.stdout.on("data", (d) => (out += d));
     p.on("close", (code) => resolve({ code, out }));
@@ -117,6 +118,15 @@ describe.skipIf(!DB)("a cut database connection", () => {
     const rows = await sql`SELECT g FROM generate_series(1, 3) g`;
     expect(Array.from(rows)).toEqual([{ g: 1 }, { g: 2 }, { g: 3 }]);
     await sql.end();
+  }, 30_000);
+
+  it("cut while Propr's lock is asked for, or held by work under way: the server stays up", async () => {
+    const [asks, holds] = [await cutWire(), await cutWire()];
+    asks.cutOn = "pg_try_advisory_xact_lock";
+    [holds.cutOn, holds.cutAll] = ["cut every wire", true];
+    const [lock, work] = await Promise.all([run("lock-cut-child", through(asks.port), "lock"), run("lock-cut-child", through(holds.port), "work")]);
+    expect(lock).toEqual({ code: 0, out: "rejected\nalive\n" });
+    expect(work).toEqual({ code: 0, out: "rejected\nalive\n" });
   }, 30_000);
 
   it("a session read that failed while the database was away works once it is back", async () => {
