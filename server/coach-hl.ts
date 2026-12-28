@@ -792,7 +792,8 @@ async function pass(now: number, force?: Forced): Promise<void> {
     await keep();
   }
   // Taken back for a reason that passes: the call is looked at afresh.
-  putBack(doc, (t) => AGAIN.includes(t.how ?? ""));
+  // A refusal was told as it came.
+  for (const t of putBack(doc, (t) => AGAIN.includes(t.how ?? ""))) if (!t.how?.startsWith("refused: ")) tell(`${t.ticket.coin} ${t.ticket.side}, sent by you, is off: ${t.how}`);
   const back = doc.trades.filter((t) => t.state === "done" && !t.forced && !t.filledAt && !t.quit && AGAIN.includes(t.how ?? ""));
   for (const t of back) if (t.how === UNFILLED) (doc.unfilled ??= {})[t.id] = (doc.unfilled[t.id] ?? 0) + 1;
   if (back.length) {

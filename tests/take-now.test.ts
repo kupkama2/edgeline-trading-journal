@@ -3,6 +3,7 @@ import { takeable } from "../client/src/components/call-sheet/take-now";
 import type { CoachTrade } from "../shared/call-sheet-view";
 import { takeNow, type ProprBook, type ProprMarket } from "../shared/propr";
 import { deskAct } from "../shared/propr-desk";
+import { putBack, standing } from "../shared/propr-live";
 
 // A made-up coach, coin and prices.
 const NOW = Date.parse("2027-03-02T10:00:00Z");
@@ -53,6 +54,20 @@ describe("a call pushed through", () => {
     expect(wide.size).toBeLessThan(plain.size * 0.8);
     expect(wide.risk).toBeLessThanOrEqual(50.01);
   });
+});
+
+it("puts back what stood on a call however the push came to nothing, but not what filled or he took off himself", () => {
+  const was = { id: "t1", why: "price is too near the stop", ticket: null } as never;
+  const had = { id: "t1", state: "done", how: "closed by you" } as never;
+  const pushed = (x: object) => ({ id: "t1", state: "done", forced: { key: "k", was, had }, ...x }) as never;
+  for (const how of ["did not fill", "refused: no", "rejected", "expired", "never reached Propr"]) {
+    const doc = { trades: [pushed({ how })], decisions: [{ id: "t1", why: null } as never], spent: undefined };
+    // Pressed again before it was put back: what stood before the first press.
+    expect(standing(doc, "t1")).toEqual({ was, had });
+    expect(putBack(doc, (t) => t.how === "did not fill")).toHaveLength(1);
+    expect(doc).toEqual({ trades: [had], decisions: [was], spent: [{ key: "k", how }] });
+  }
+  for (const x of [{ how: "did not fill", filledAt: 1 }, { how: "did not fill", quit: true }, { how: "the coach is out" }, { state: "resting" }]) expect(putBack({ trades: [pushed(x)], decisions: [] }, (t) => t.how === "did not fill")).toEqual([]);
 });
 
 it("reads a press for either account", () => {

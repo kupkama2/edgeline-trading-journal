@@ -99,8 +99,8 @@ export function useProprSend(card: string) {
 
 export const actButton = "rounded border border-primary bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50";
 
-/** What it would do, as the server says it, and the button that does it. */
-export function ProprAct({ act, card, quiet }: { act: DeskAct; card: string; quiet?: boolean }) {
+/** What it would do, as the server says it, and the button that does it. `every`: worked out anew so often (ms), for an order at the price now. */
+export function ProprAct({ act, card, quiet, every }: { act: DeskAct; card: string; quiet?: boolean; every?: number }) {
   const { busy, done, error, send } = useProprSend(card);
   const q = useQuery<DeskCheck>({
     queryKey: ["/api/call-sheet/propr/desk/check", card],
@@ -108,6 +108,7 @@ export function ProprAct({ act, card, quiet }: { act: DeskAct; card: string; qui
     // Asked as the card opens; the line it was pressed with stays.
     enabled: !done,
     staleTime: done || busy ? Infinity : 0,
+    refetchInterval: every && !busy ? every : false,
     retry: false,
     refetchOnWindowFocus: false,
   });

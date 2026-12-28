@@ -693,7 +693,7 @@ export function standing(doc: Pick<Pushed, "trades" | "decisions">, id: string):
 }
 /** Pushed-through orders that came to nothing give the call back as it was: its decision, its earlier order, or neither. */
 export function putBack(doc: Pushed, again: (t: LiveTrade) => boolean): LiveTrade[] {
-  const off = doc.trades.filter((t) => t.forced && t.state === "done" && !t.filledAt && !t.quit && (again(t) || /^(refused: |never reached Propr$)/.test(t.how ?? "")));
+  const off = doc.trades.filter((t) => t.forced && t.state === "done" && !t.filledAt && !t.quit && (again(t) || /^(refused: |never reached Propr$|rejected$|expired$)/.test(t.how ?? "")));
   if (!off.length) return off;
   const ids = new Set(off.map((t) => t.id));
   doc.trades = [...off.flatMap((t) => t.forced!.had ?? []), ...doc.trades.filter((t) => !off.includes(t))];

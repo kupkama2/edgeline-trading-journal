@@ -42,7 +42,7 @@ function TakeRow({ id, v }: { id: string; v: Venue }) {
   const n = parseTypedNumber(text);
   const ok = n != null && n >= v.min && n <= v.max;
   useEffect(() => {
-    // Worked out once he has stopped typing: what is sent is always what the line says.
+    // Worked out once he has stopped typing: the dollars sent are always those of the line.
     const wait = setTimeout(() => setRisk(ok ? n : null), 400);
     return () => clearTimeout(wait);
   }, [n, ok]);
@@ -54,7 +54,7 @@ function TakeRow({ id, v }: { id: string; v: Venue }) {
         <input value={text} onChange={(e) => setText(e.target.value)} inputMode="decimal" aria-label={`Risk on ${v.name}`} title="Lost at the stop, fees included" className="w-20 rounded border border-border bg-background px-2 py-1 text-right text-xs tabular-nums text-foreground" data-testid={`take-${v.id}-risk`} />
       </label>
       <div className="min-w-0 flex-1">
-        {act ? <ProprAct key={risk} card={`take ${v.id} ${id} ${risk}`} act={act} /> : !ok && <p className="pt-3 text-xs text-loss">{fmtAmount(v.min, 0)} to {fmtAmount(v.max, 0)}</p>}
+        {act ? <ProprAct key={risk} card={`take ${v.id} ${id} ${risk}`} act={act} every={15_000} /> : !ok && <p className="pt-3 text-xs text-loss">{fmtAmount(v.min, 0)} to {fmtAmount(v.max, 0)}</p>}
       </div>
     </div>
   );
