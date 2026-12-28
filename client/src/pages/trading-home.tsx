@@ -6,9 +6,9 @@ import { tradeGrid } from "@/components/trade-line";
 import { homePosition } from "@/lib/home-position";
 import { currentStop } from "@shared/stops";
 import { positionLedger } from "@shared/fills";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import { ArrowUpRight, BookOpen, ChartCandlestick, Plus } from "lucide-react";
 import { HEALTH_LABELS, journalHealth } from "@shared/health";
 import { useAccountSettings, useAllTrades, useMarks, useTrades } from "@/lib/data";
@@ -28,6 +28,7 @@ import { isHand, type Desk } from "@shared/propr-desk";
 import { PROPR_DESK, PROPR_LIVE } from "@/components/propr-act";
 import { livePart } from "@shared/propr-live";
 import { deskRisk, managedPosition, riskText, type ManagedPosition } from "@/lib/propr-position";
+import { handTrade, type TradeView } from "@/lib/terminal-trade";
 import type { LiveData } from "@/components/call-sheet/propr";
 
 const TradeTerminalChart = lazy(() => import("@/components/coach-chart").then((m) => ({ default: m.TradeTerminalChart })));
@@ -41,6 +42,22 @@ const onChart = <R extends Row>(r: R): R => {
   return { ...r, average: at(r.average), price: at(r.price), entry: at(r.entry), stop: at(r.stop), target: at(r.target) };
 };
 const isStop = (kind?: string) => !!kind?.includes("stop");
+/** The row as a chart draws it, here and on the Terminal. */
+function tradeView(r: Row, orders: boolean): TradeView {
+  const c = onChart(r);
+  const box = homePosition(c, orders);
+  return {
+    key: r.key, side: r.side === "buy" ? "long" : r.side === "sell" ? "short" : r.side, source: r.source, r: r.r,
+    position: box && r.initialRisk && r.size ? {...box, riskUnit:r.initialRisk/r.size} : box,
+    levels: [
+      ...(r.entries ?? [r]).map(onChart).flatMap((e,i) => e.price == null ? [] : [{price:e.price, title:(r.entries?.length ?? 0) > 1 ? "Entry " + (i+1) : "Entry", color:"#94a3b8", keep:true}]),
+      ...(r.extraTargets ?? []).map((price,i) => ({price, title:"TP " + (i+2), color:upColor(), keep:true})),
+      ...(r.exits ?? []).filter(e => e.price !== r.stop && e.price !== r.target && e.price != null).map(e => ({price:e.price! + (r.gap ?? 0), title:orderName(e.kind), color:isStop(e.kind) ? downColor() : upColor(), keep:true})),
+      ...(c.stop == null || (orders && c.price === c.stop) ? [] : [{price:c.stop, title:"SL", color:downColor(), keep:true}]),
+      ...(c.target == null || (orders && c.price === c.target) ? [] : [{price:c.target, title:"TP", color:upColor(), keep:true}]),
+    ],
+  };
+}
 /** In hedge mode an order against its own side can only close, and is sent without saying so. */
 const closes = (o: Book["orders"][number]) => o.closePosition || o.reduceOnly || o.positionSide !== "BOTH";
 const tone = (v?: number | null) => !v ? "" : v > 0 ? "text-gain" : "text-loss";
@@ -57,7 +74,8 @@ function Risk({ row: r, partial }: { row: Row; partial: boolean }) {
   return <>{riskText(risk)}</>;
 }
 
-function BookRows({ rows, orders, loading, partial }: { rows: Row[]; orders?: boolean; loading: boolean; partial: boolean }) {
+function BookRows({ rows, orders, loading, partial, open }: { rows: Row[]; orders?: boolean; loading: boolean; partial: boolean; /** The Terminal, for who has it. */ open?: { binance: boolean } }) {
+  const [, navigate] = useLocation();
   const name = orders ? "Waiting to fill" : "Open trades";
   const [picked, setPicked] = useState<string>();
   const layout = tradeGrid;
@@ -84,7 +102,8 @@ function BookRows({ rows, orders, loading, partial }: { rows: Row[]; orders?: bo
             {rows.map((r) => {
               const active = picked === r.key;
               const c = onChart(r);
-              const box = active ? homePosition(c, !!orders) : null;
+              const view = active ? tradeView(r, !!orders) : null;
+              const box = view?.position;
               const size = r.entries ? r.entries.every(e => e.size != null) ? r.entries.reduce((n, e) => n + e.size!, 0) : null : r.size;
               return (
                 <div key={r.key}>
@@ -121,14 +140,9 @@ function BookRows({ rows, orders, loading, partial }: { rows: Row[]; orders?: bo
                     <div className="space-y-2">
                       <Suspense fallback={<div className="h-96 animate-pulse bg-secondary"/>}>
                         <TradeTerminalChart personal focus symbol={r.market} binancePair={r.href.startsWith("/terminal/")} height={390} testId="home-chart"
-                          management={r.management} position={box && r.initialRisk && r.size ? {...box,riskUnit:r.initialRisk/r.size} : box} from={box?.from || null}
-                          levels={[
-                            ...(r.entries ?? [r]).map(onChart).flatMap((e,i) => e.price == null ? [] : [{price:e.price, title:(r.entries?.length ?? 0) > 1 ? "Entry " + (i+1) : "Entry", color:"#94a3b8", keep:true}]),
-                            ...(r.extraTargets ?? []).map((price,i) => ({price, title:"TP " + (i+2), color:upColor(), keep:true})),
-                            ...(r.exits ?? []).filter(e => e.price !== r.stop && e.price !== r.target && e.price != null).map(e => ({price:e.price! + (r.gap ?? 0), title:orderName(e.kind), color:isStop(e.kind) ? downColor() : upColor(), keep:true})),
-                            ...(c.stop == null || (orders && c.price === c.stop) ? [] : [{price:c.stop, title:"SL", color:downColor(), keep:true}]),
-                            ...(c.target == null || (orders && c.price === c.target) ? [] : [{price:c.target, title:"TP", color:upColor(), keep:true}]),
-                          ]}
+                          management={r.management} position={box} from={box?.from || null}
+                          levels={view!.levels}
+                          terminal={open && { ...open, open: (at) => { handTrade({ ...view!, ...at }); navigate(r.href.startsWith("/terminal/") ? r.href : "/terminal"); } }}
                           fallback={<p className="p-3 text-xs text-muted-foreground">No chart available for this market.</p>}/>
                       </Suspense>
                       <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
@@ -155,7 +169,8 @@ function BookRows({ rows, orders, loading, partial }: { rows: Row[]; orders?: bo
   );
 }
 
-export default function TradingHome({ terminal }: { terminal: boolean }) {
+/** Every open and waiting trade of the accounts and the journal, a row each. */
+function useHomeRows(terminal: boolean) {
   const { isPublic } = usePublicMode();
   const status = useTerminalStatus(terminal && !isPublic);
   const accounts = terminal && !isPublic ? status.data?.accounts ?? [] : [];
@@ -171,13 +186,6 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
   const marks = useMarks(!isPublic && !!all.data?.some((t) => (t.status === "open" || t.status === "pending") && !t.contract?.trim()));
   const tracked = useTerminalTrades(terminal && !isPublic);
   const linked = (tracked.data ?? []).filter((t) => t.status === "open").map((t) => ({t, ref:parseTerminalRef(t.terminal)}));
-  const [filter, setFilter] = useState<"All" | "Personal" | "Propr">("All");
-  const personal = (journal.data ?? []).filter((t) => !t.paper && t.status === "closed");
-  const { data: settings = [] } = useAccountSettings();
-  const fees = new Set(settings.filter((a) => a.makerFee > 0 || a.takerFee > 0).map((a) => a.name.trim().toLowerCase()));
-  const gaps = journalHealth(personal, Date.now(), fees);
-  const stats = aggregate(statTrades(personal));
-  const missing = personal.filter((t) => !isReviewed(t));
   // Only the chart needs the original fill time.
   type ChartRow = Row & { opened?: number };
   const positions: ChartRow[] = [];
@@ -297,14 +305,48 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
       if (q?.isSuccess && q.data != null && q.data > 0) row.mark = q.data;
     }
   }
-  const visible = (rows: Row[], n: number) => filter === "Personal" ? rows.slice(0,n) : filter === "Propr" ? rows.slice(n) : rows;
   const loading = all.isLoading || (terminal && status.isLoading) || books.some((b) => b.isLoading) || propr.isLoading || (!!live && desk.isLoading);
+  return { isPublic, accounts, journal, live, positions, orders, personalOpen, personalOrders, issues, loading };
+}
+
+/** The rows with their exits, and the waiting ones as the trades they belong to. */
+function bookOf<R extends Row>(shown: R[], waiting: R[]) {
+  const { exits, separate } = groupExits(shown, waiting);
+  return { open: shown.map(p => ({ ...p, exits: exits.get(p.key) })), ...waitingPlans(separate) };
+}
+
+/** On the Terminal: the trade it was opened with, as its row stands now. Null once it is no longer there. */
+export function HomeTradeFeed({ tradeKey, onView }: { tradeKey: string; onView: (v: TradeView | null) => void }) {
+  const { isPublic, positions, orders, loading, issues } = useHomeRows(true);
+  const book = bookOf<Row>(positions, orders);
+  const open = book.open.find(r => r.key === tradeKey);
+  const waiting = open ? undefined : book.plans.find(r => r.key === tradeKey);
+  const row = open ?? waiting;
+  const stale = !!row && issues.some(i => row.source.startsWith(i) || row.source.endsWith(i));
+  const view = isPublic ? null : row ? { ...tradeView(row, !!waiting), stale } : loading ? undefined : null;
+  const said = JSON.stringify(view);
+  useEffect(() => {
+    if (view !== undefined) onView(view);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [said, onView]);
+  return null;
+}
+
+export default function TradingHome({ terminal }: { terminal: boolean }) {
+  const { isPublic, accounts, journal, live, positions, orders, personalOpen, personalOrders, issues, loading } = useHomeRows(terminal);
+  const [filter, setFilter] = useState<"All" | "Personal" | "Propr">("All");
+  const personal = (journal.data ?? []).filter((t) => !t.paper && t.status === "closed");
+  const { data: settings = [] } = useAccountSettings();
+  const fees = new Set(settings.filter((a) => a.makerFee > 0 || a.takerFee > 0).map((a) => a.name.trim().toLowerCase()));
+  const gaps = journalHealth(personal, Date.now(), fees);
+  const stats = aggregate(statTrades(personal));
+  const missing = personal.filter((t) => !isReviewed(t));
+  const visible = (rows: Row[], n: number) => filter === "Personal" ? rows.slice(0,n) : filter === "Propr" ? rows.slice(n) : rows;
   const shown = visible(positions, personalOpen);
   const pendingOrders = visible(orders, personalOrders);
-  const { exits, separate } = groupExits(shown, pendingOrders);
-  const { plans, unmatched } = waitingPlans(separate);
+  const { open, plans, unmatched } = bookOf(shown, pendingOrders);
   usePositionBars(terminal && !isPublic, shown.map(onChart), plans.map(onChart));
-  const props = { loading, partial: !!issues.length };
+  const props = { loading, partial: !!issues.length, open: terminal ? { binance: accounts.length > 0 } : undefined };
   if (isPublic) return <div className="space-y-4"><h1>Home</h1><p>Account details are hidden in public mode.</p><Link className={link} href="/journal">Journal</Link></div>;
   return (
     <div className="space-y-4" data-testid="trading-home">
@@ -319,7 +361,7 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
         {(["All","Personal","Propr"] as const).map((f) => <button key={f} type="button" aria-pressed={f === filter} onClick={() => setFilter(f)} className={`rounded-md px-3 py-1.5 text-xs font-medium ${f === filter ? "bg-secondary" : "text-muted-foreground hover:text-foreground"}`}>{f}</button>)}
       </div>
       {issues.length > 0 && <p role="status" className="text-xs text-amber-500">Data may be incomplete or out of date for {issues.join(", ")}.</p>}
-      <BookRows rows={shown.map(p => ({ ...p, exits: exits.get(p.key) }))} {...props}/>
+      <BookRows rows={open} {...props}/>
       <BookRows rows={plans} orders {...props}/>
       {!!unmatched.length && <details className={panel}>
         <summary className="cursor-pointer px-4 py-3 text-sm hover:bg-secondary">Unlinked orders ({unmatched.length})</summary>

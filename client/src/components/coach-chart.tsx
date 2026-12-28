@@ -4,6 +4,7 @@ import { useChartManager } from "./propr-chart-manager";
 import type { ManagedPosition } from "@/lib/propr-position";
 import { openingFrame, openingInterval, type PositionFrame } from "@/lib/position-frame";
 import { positionFeed } from "@/lib/position-bars";
+import { ownLines, type ChartAt } from "@/lib/terminal-trade";
 /**
  * The coaches' words beside a chart, and a chart of one market with one coach's levels on it: the Terminal's
  * chart without the order form, for reading a Call Sheet post where it was clicked.
@@ -398,6 +399,7 @@ export function TradeTerminalChart({
   position,
   drawings,
   extra,
+  terminal,
   fallback,
   testId,
 }: {
@@ -418,6 +420,8 @@ export function TradeTerminalChart({
   position?: ChartPosition | null;
   drawings?: ChartDrawing[];
   extra?: ReactNode;
+  /** Open this chart on the Terminal, by a double click or its button. `binance`: whether Binance's markets chart there. */
+  terminal?: { binance: boolean; open: (at: ChartAt) => void };
   fallback?: ReactNode;
   testId?: string;
 }) {
@@ -441,14 +445,11 @@ export function TradeTerminalChart({
   const [drag, setDrag] = useState<{ id: string; price: number } | null>(null);
   const at = (id: string, saved: number | null | undefined) => (drag?.id === id ? drag.price : saved);
   // The trade's own lines: the ones always kept in view, and the reader's stop and target with a handle.
-  const atBE = focus && position != null && position.entry === position.stop && !edit &&
-    levels.some(l=>l.price===position.stop && /^(stop|sl)$/i.test(l.title));
   const lines = useMemo<Level[]>(
     () => [
-      ...levels.filter(l => l.keep && !(atBE && /^entry$/i.test(l.title))).map(l => {
-        const id = l.title === "SL" ? "stop" : l.title === "TP" ? "target" : null;
-        return { price:l.price, label:atBE && /^(stop|sl)$/i.test(l.title) ? "Entry · BE" : l.title, color:l.color, dashed:!!l.dashed,
-          field:manager?.drag && id ? FIELD[id] : undefined };
+      ...ownLines(levels, focus && !edit ? position ?? null : null).map(l => {
+        const id = l.label === "SL" || l.label === "Entry · BE" ? "stop" : l.label === "TP" ? "target" : null;
+        return { ...l, field:manager?.drag && id ? FIELD[id] : undefined };
       }),
       // During a drag the chart moves the grabbed line. Leave its confirmed level behind.
       ...(ghost && management ? [{price:ghost.moving ? management[ghost.kind]! + management.gap : ghost.price,
@@ -459,7 +460,7 @@ export function TradeTerminalChart({
       }),
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [levels, atBE, edit?.lines, drag, !!manager?.drag, ghost?.price, ghost?.moving, ghost?.label, manager?.released, management],
+    [levels, focus, position?.entry, position?.stop, !edit, edit?.lines, drag, !!manager?.drag, ghost?.price, ghost?.moving, ghost?.label, manager?.released, management],
   );
   // The rest (his ladder, later targets) behind the candles, from where the trade began.
   const behind = useMemo<ContextLevel[]>(
@@ -513,6 +514,9 @@ export function TradeTerminalChart({
     const price = id === "stop" ? (long ? entry - gap : entry + gap) : long ? entry + gap : entry - gap;
     edit.onSet(id, Number(price.toPrecision(6)));
   };
+  // The Terminal charts the index futures from the sheet's source, and nothing else of it.
+  const charts = charted && (feed === "hyperliquid" || (feed === "sheet" ? SHEET_FUTURES.includes(charted) : terminal?.binance));
+  const toTerminal = terminal && charts ? () => terminal.open({ symbol: charted, feed, tf, frame }) : undefined;
   if (!loading && candles.length === 0 && fallback) return <>{fallback}</>;
   return (
     <div className="min-w-0 rounded-md border border-border" data-testid={testId}>
@@ -531,6 +535,11 @@ export function TradeTerminalChart({
             </button>
           ))}
         {pick?.active && <span className="px-1.5 text-[11px] text-primary">Click the chart where it was taken</span>}
+        {toTerminal && (
+          <button type="button" onClick={toTerminal} title="Open on the Terminal · double-click the chart" aria-label="Open on the Terminal" className="rounded p-1 text-muted-foreground hover:text-foreground" data-testid="button-trade-chart-terminal">
+            <Maximize2 className="h-3.5 w-3.5" />
+          </button>
+        )}
       </TfBar>
       <div className="p-1.5" onContextMenuCapture={manager?.drag ? e=>{
         if (!(e.target instanceof HTMLCanvasElement)) return;
@@ -552,6 +561,7 @@ export function TradeTerminalChart({
               candles={candles}
               levels={lines}
               onFitPosition={active ? ()=>setChoice("full") : undefined}
+              onMaximize={toTerminal}
               onLevelClick={manager?.drag ? field=>manager.drag?.(field) : undefined}
               onLevel={manager?.drag ?? (
                 edit
