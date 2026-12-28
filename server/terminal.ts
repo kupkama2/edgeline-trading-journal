@@ -1144,7 +1144,7 @@ export function registerTerminalRoutes(app: Express, deps: { llm?: (prompt: stri
       const paging = Number.isFinite(before) && before > 0;
       const kept = paging
         ? null
-        : await liveBars(seriesKey({ symbol, market: "futures", venue: hl ? "hyperliquid" : "binance" }, interval), interval, from, to, 1200, async (a, b, _late, _max, t) => ({ candles: (await read(a, b, t)) as CandleRead["candles"], coveredTo: b, source: "api" }), { staleOk: true, turn });
+        : await liveBars(seriesKey({ symbol, market: "futures", venue: hl ? "hyperliquid" : "binance" }, interval), interval, from, to, 1200, async (a, b, _late, _max, t) => ({ candles: (await read(a, b, t)) as CandleRead["candles"], coveredTo: b, source: "api" }), { staleOk: true, turn, stream: hl ? { type: "candle", coin: symbol, interval } : undefined });
       const candles = kept ? kept.candles : await read(from, to);
       res.json({ pair: symbol, interval, candles });
     }),

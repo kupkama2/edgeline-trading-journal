@@ -31,6 +31,7 @@ import { publicRelayFor, relayPublic } from "./relay";
 import { registerCache } from "./meter";
 import { Turn } from "./read-turn";
 import { forgetBars, liveBars, type BarRead } from "./bar-store";
+import type { HlSub } from "./hl-socket";
 
 /** The pair a trade is read against, on the venue its account names. */
 export function pairForTradeAt(
@@ -107,7 +108,7 @@ export async function readCandlesAt(
   const liveEnd = endMs > Date.now() - bar;
   // A window that runs to now is cut from the market's series in memory, topped up rather than read again (server/bar-store.ts).
   if (liveEnd) {
-    const kept = await liveBars(seriesKey(pair, interval), interval, startMs, endMs, maxBars, venueRead(pair, interval), { staleOk, allowLateStart, turn });
+    const kept = await liveBars(seriesKey(pair, interval), interval, startMs, endMs, maxBars, venueRead(pair, interval), { staleOk, allowLateStart, turn, stream: staleOk ? streamOf(pair, interval) : undefined });
     if (kept) return kept;
   }
   const key = `${pair.venue ?? "binance"}:${pair.symbol}:${pair.market}:${interval}:${Math.floor(startMs)}:${liveEnd ? Math.floor(endMs / bar) : Math.floor(endMs)}:${maxBars}:${allowLateStart ? 1 : 0}`;
@@ -211,6 +212,9 @@ export function forgetCandles(): void {
 
 /** The one name a market's series goes by, whoever asks: the trade charts, the terminal, the plan watch. */
 export const seriesKey = (pair: { symbol: string; market: string; venue?: string | null }, interval: Interval): string => `${pair.venue ?? "binance"}:${pair.symbol}:${pair.market}:${interval}`;
+
+/** The venue's stream of a market's candles, where the server follows one. */
+export const streamOf = (pair: { symbol: string; venue?: string | null }, interval: Interval): HlSub | undefined => (pair.venue === "hyperliquid" ? { type: "candle", coin: pair.symbol, interval } : undefined);
 
 /** How a series is read from its venue. */
 const venueRead =

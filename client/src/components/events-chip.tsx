@@ -123,7 +123,7 @@ export function EventsChip() {
             <span className={soon ? "" : "hidden 2xl:inline"}>
               <span className="2xl:hidden">{left(new Date(next.at).getTime() - now)}</span>
               <span className="hidden 2xl:inline">
-              {next.tag === "USD" ? next.title.replace(/ (m\/m|y\/y|q\/q)$/, "") : next.tag} {hm(next.at)} · {left(new Date(next.at).getTime() - now)}
+              <span className="inline-block max-w-28 truncate align-bottom">{next.tag === "USD" ? next.title.replace(/ (m\/m|y\/y|q\/q)$/, "") : next.tag}</span> {hm(next.at)} · {left(new Date(next.at).getTime() - now)}
               </span>
             </span>
           ) : today.length ? (

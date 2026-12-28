@@ -115,6 +115,8 @@ app.use(requestLog(log));
   (await import("./propr-live")).startProprLive();
   // The calls of the coaches the owner chose, on a Hyperliquid sub-account of their own: the same.
   (await import("./coach-hl")).startCoachHl();
+  // The same trades on Ownit run in the owner's browser: this only says so when that has gone quiet.
+  (await import("./ownit-follow")).startOwnitWatch();
   // Terminal rules beside them (server/terminal-rules.ts): conditional cancels, Fibs that follow, Fib alerts, pegged orders;
   // the setup watchlist (server/setup-watch.ts) on the same clock.
   (await import("./terminal-rules")).startRuleWatch();

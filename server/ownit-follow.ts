@@ -1,0 +1,148 @@
+/**
+ * The record behind Propr's trades on Ownit (shared/ownit-follow.ts), and what the browser asks of it. This server
+ * never reaches Ownit: the one browser it was started in reads Ownit's page through the add-on, posts that here, and
+ * is given at most one step to do. A step is saved as handed out before it is given, so none is given twice.
+ */
+import type { Express, Request, Response } from "express";
+import { z } from "zod";
+import { emptyFollow, followNext, followResult, followQuiet, running, type OwnitLive } from "@shared/ownit-follow";
+import { sql } from "./db";
+import { readLive } from "./propr-live";
+import { callSheetStore } from "./storage";
+import { sendTelegram } from "./telegram";
+
+/** Its own: 7_205_512 is the Propr sender's, 7_205_513 the Hyperliquid coaches'. */
+const LOCK = 7_205_514;
+const said = (err: unknown) => String((err as Error)?.message ?? err).slice(0, 200);
+
+/** The record, always from the database. One that cannot be read is an error, never an empty one. */
+async function readFollow(): Promise<OwnitLive> {
+  const [row] = await sql<{ body: string | null }[]>`SELECT (SELECT body FROM call_sheet_docs WHERE collection = 'meta' AND id = 'ownitLive') AS body`;
+  if (!row) throw new Error("meta/ownitLive could not be read");
+  if (row.body == null) return emptyFollow();
+  const d = JSON.parse(row.body) as OwnitLive;
+  if (!Array.isArray(d.trades)) throw new Error("meta/ownitLive is not readable");
+  return d;
+}
+/** Work that has the lock, or had it until its connection dropped, has not ended. */
+let underWay = false;
+/** Read, change and save it as the only one doing so. Null when another is at it. */
+async function change<T>(fn: (d: OwnitLive) => Promise<T> | T, needed: (got: T) => boolean = () => true): Promise<T | null> {
+  if (underWay) return null;
+  const work = async () => {
+    const d = await readFollow();
+    const halted = d.halted;
+    const out = await fn(d);
+    if (!needed(out)) return { out };
+    const news = [...(d.halted && d.halted !== halted ? [`switched off, ${d.halted}`] : []), ...(d.news ?? [])];
+    d.news = undefined;
+    await callSheetStore.set("meta", "ownitLive", JSON.stringify(d), new Date().toISOString());
+    for (const x of news) void sendTelegram(`Ownit: ${x}`).catch(() => false);
+    return { out };
+  };
+  let mine: Promise<{ out: T }> | null = null;
+  let dropped = false;
+  // As Propr's `alone`: the driver writes the end of this to its connection, and on one that has dropped that throws
+  // where nothing can catch it and ends the server. Such a one is never ended, and what the work gave is the answer.
+  const got = (await sql
+    .begin(async (tx) => {
+      try {
+        const [row] = await tx<{ got: boolean }[]>`SELECT pg_try_advisory_xact_lock(${LOCK}) AS got`;
+        if (!row?.got || underWay) return null;
+        underWay = true;
+        mine = work().finally(() => {
+          underWay = false;
+        });
+        return await mine;
+      } catch (err) {
+        // It may be the drop itself, heard here a moment before `dropped` is set.
+        await new Promise((r) => setTimeout(r, 100));
+        throw err;
+      } finally {
+        if (dropped) await new Promise(() => {});
+      }
+    })
+    .catch((err) => {
+      dropped = true;
+      if (mine) return mine;
+      throw err;
+    })) as { out: T } | null;
+  return got && got.out;
+}
+
+/** The browser it runs in may be closed, and then nothing asks: looked at here every minute. */
+export function startOwnitWatch(everyMs = 60_000): void {
+  setInterval(() => {
+    void readFollow()
+      .then((d) => (followQuiet(d, Date.now()) ? change((x) => followQuiet(x, Date.now()), (said) => said) : null))
+      .catch((err) => console.error(`[ownit] ${said(err)}`));
+  }, everyMs).unref();
+}
+
+const px = z.number().finite().nonnegative();
+const shown = z.string().max(30).regex(/^\d+(\.\d+)?$/);
+const market = { coin: z.string().min(1).max(40), long: z.boolean(), size: px };
+const snapshot = z.object({
+  account: z.string().min(4).max(60),
+  size: z.number().positive(),
+  equity: z.number().positive(),
+  room: px,
+  positions: z.array(z.object({ ...market, entry: shown, mark: shown, stop: shown.nullable(), target: shown.nullable() })).max(200),
+  orders: z.array(z.object({ ...market, kind: z.enum(["limit", "stop", "target", "close", "other"]), filled: z.number().min(0).max(1), price: shown.nullable(), stop: shown.nullable(), target: shown.nullable() })).max(500),
+});
+const runner = z.string().min(8).max(64);
+const press = z.discriminatedUnion("do", [
+  z.object({ do: z.literal("start"), runner, snap: snapshot }),
+  z.object({ do: z.literal("stop") }),
+  z.object({ do: z.literal("next"), runner, snap: snapshot }),
+  z.object({ do: z.literal("result"), runner, id: z.string().max(60), result: z.object({ ok: z.boolean(), text: z.string().max(2000), pressed: z.boolean().optional(), submitted: z.boolean().optional(), none: z.boolean().optional() }) }),
+]);
+
+export function registerOwnitFollowRoutes(app: Express): void {
+  app.get("/api/call-sheet/ownit/live", async (_req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "private, no-cache");
+    try {
+      const d = await readFollow();
+      res.json({ on: d.on, halted: d.halted ?? null, note: d.note ?? null, runner: d.runner, readAt: d.readAt ?? null, equity: d.equity ?? null, room: d.room ?? null, trades: d.trades, skipped: d.on ? d.skipped ?? [] : [] });
+    } catch (err) {
+      res.status(502).json({ message: said(err) });
+    }
+  });
+  app.post("/api/call-sheet/ownit/live", async (req: Request, res: Response) => {
+    const want = press.safeParse(req.body);
+    if (!want.success) return res.status(400).json({ message: "That could not be read." });
+    const w = want.data;
+    try {
+      const answer = await change<{ message?: string; step?: unknown }>(async (d) => {
+        const now = Date.now();
+        if (w.do === "stop") {
+          d.on = false;
+          return {};
+        }
+        if (w.do === "start") {
+          if (d.account && d.account !== w.snap.account) {
+            if (d.on) return { message: "Ownit shows another account than it was started on. Stop first." };
+            // Those stay with their own stops and targets where they are.
+            for (const t of running(d)) Object.assign(t, { state: "done", doneAt: 0, why: "on another Ownit account" });
+          }
+          if (!d.on) d.from = now;
+          Object.assign(d, { on: true, runner: w.runner, account: w.snap.account, size: w.snap.size, halted: undefined, flat: undefined, low: 0, note: undefined, wanted: {} });
+          return {};
+        }
+        if (d.runner !== w.runner) return { message: "Ownit is followed from another browser." };
+        if (w.do === "result") {
+          followResult(d, w.id, w.result, now);
+          return {};
+        }
+        const live = await readLive(true);
+        if (!live) return { step: null };
+        return { step: followNext(d, live, w.snap, now) };
+      });
+      if (!answer) return res.status(409).json({ message: "Busy. Try again." });
+      if (answer.message) return res.status(409).json({ message: answer.message });
+      res.json(answer);
+    } catch (err) {
+      res.status(502).json({ message: said(err) });
+    }
+  });
+}

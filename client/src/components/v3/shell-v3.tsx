@@ -144,7 +144,6 @@ function useWide(): boolean {
  * and the top bar says where you are instead of listing places. On a narrow one it is V3.
  */
 export function ShellV3({ session, strip, foot, docked = false, focus = false, notices, children }: { session: SessionResponse | undefined; strip: React.ReactNode; foot: React.ReactNode; docked?: boolean; focus?: boolean; notices?: React.ReactNode; children: React.ReactNode }) {
-  const [statusOpen, setStatusOpen] = useState(false);
   const [location, navigate] = useLocation();
   const trading = focus && !!session?.admin;
   const terminal = trading && (location === "/terminal" || location === "/continuations" || location.startsWith("/terminal/"));
@@ -225,7 +224,7 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
   return (
     <div className={`min-h-screen bg-background text-foreground ${dock ? "pl-[218px]" : ""}`} data-layout={focus ? "focus" : undefined} data-testid="shell-v3" data-docked={dock ? "1" : undefined}>
       <header className="pt-safe px-safe sticky top-0 z-30 border-b border-border/70 bg-background/95 backdrop-blur">
-        <div className="flex items-center gap-1 px-2 py-1.5 md:px-4">
+        <div className={`flex items-center gap-1 px-2 py-1.5 md:px-4 ${focus ? "max-sm:flex-wrap" : ""}`}>
           {focus ? (
             <>
               {!dock && (
@@ -239,7 +238,7 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
                 </Link>
               )}
               {trading && (
-                <nav aria-label="Trading" className="hidden min-w-0 items-center gap-1 overflow-x-auto lg:flex [&>a]:shrink-0">
+                <nav aria-label="Trading" className="hidden min-w-0 items-center gap-1 overflow-x-auto lg:flex [&>a]:shrink-0 max-2xl:[&_svg]:hidden">
                   {main.map((p) => <PlaceLink key={p.href} p={p} wide active={active === p.href} />)}
                 </nav>
               )}
@@ -327,13 +326,14 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
               Done
             </button>
           )}
-          <span className={`flex shrink-0 items-center gap-1.5 ${trading ? "ml-auto lg:ml-0" : "ml-auto"}`} data-testid="v3-strip-foot">
-            {focus ? (
-              <button type="button" aria-controls="market-status" aria-expanded={statusOpen} onClick={() => setStatusOpen(!statusOpen)} className="flex items-center gap-1 rounded-md p-1.5 text-xs font-medium hover:bg-secondary" aria-label="Session details">
-                <span className="hidden min-[360px]:inline">Session</span>
-                <ChevronDown className={`h-4 w-4 transition-transform ${statusOpen ? "rotate-180" : ""}`} />
-              </button>
-            ) : (
+          {/* The clocks and the bell stay on the top line; a phone gives them a line of their own. */}
+          {focus && (
+            <span className={`flex shrink-0 items-center gap-1.5 max-sm:order-last max-sm:w-full max-sm:px-1 sm:ml-auto ${trading ? "lg:ml-0" : ""}`} data-testid="v3-strip">
+              {strip}
+            </span>
+          )}
+          <span className={`flex shrink-0 items-center gap-1.5 ${focus ? "max-sm:ml-auto" : "ml-auto"}`} data-testid="v3-strip-foot">
+            {!focus && (
             <button type="button" onClick={() => setJump(true)} className="hidden h-9 w-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground sm:flex" title="Jump to a page · Ctrl K" aria-label="Jump to a page" data-testid="v3-jump">
               <Search className="h-4 w-4" />
             </button>
@@ -351,9 +351,11 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
           </nav>
         )}
         {notices && <div className="flex flex-wrap gap-2 px-4 pb-2 empty:hidden">{notices}</div>}
-        <div id="market-status" className={`${focus && !statusOpen ? "hidden" : "flex"} flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/50 px-3 py-1 md:px-5`} data-testid="v3-strip">
-          {strip}
-        </div>
+        {!focus && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/50 px-3 py-1 md:px-5" data-testid="v3-strip">
+            {strip}
+          </div>
+        )}
       </header>
 
       {/* The pointer at the left edge brings the sidebar out. */}

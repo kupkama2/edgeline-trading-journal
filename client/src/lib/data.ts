@@ -203,8 +203,11 @@ export async function candlesFor(path: string): Promise<CandlesAnswer> {
   return { ...r, pair: a.pair, market: a.market, interval: a.interval, candles: bars, source: "browser", archiveShort: false, tail: null, error: undefined, coveredTo: a.window.to };
 }
 
+/** Where a trade's bars are read, and the key they are kept under. */
+export const tradeCandlesPath = (tradeId: number | null, interval?: string) => `/api/trades/${tradeId}/candles${interval ? `?interval=${interval}` : ""}`;
+
 export function useTradeCandles(tradeId: number | null, interval?: string) {
-  const path = interval ? `/api/trades/${tradeId}/candles?interval=${interval}` : `/api/trades/${tradeId}/candles`;
+  const path = tradeCandlesPath(tradeId, interval);
   return useQuery<CandlesAnswer>({
     queryKey: [path],
     queryFn: () => candlesFor(path),
