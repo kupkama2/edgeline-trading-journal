@@ -94,6 +94,7 @@ export interface HlCoachDoc {
   broke?: ProprLive["broke"];
   /** Orders at the price of then that did not fill, by call. */
   unfilled?: Record<string, number>;
+  spent?: ProprLive["spent"];
   /** Markets found to take no shared margin, and when (ms). */
   alone?: Record<string, number>;
   /** Calls the owner was told there is not enough money for. */
