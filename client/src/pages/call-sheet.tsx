@@ -1,3 +1,4 @@
+import { useCallLinksClock } from "@/components/call-sheet/call-links";
 import { readingLate } from "@/lib/coach-reading";
 import { IntakeHealth } from "@/components/call-sheet/intake-health";
 import { useLayout } from "@/lib/layout";
@@ -171,6 +172,7 @@ export default function CallSheetPage() {
   const [, navigate] = useLocation();
   const focus = useLayout().version === "v5";
   const sheet = useCallSheet();
+  useCallLinksClock();
   const page = useCallPage(sheet);
   const urlTab: TabId = TABS.some((t) => t.id === params?.tab) ? (params?.tab as TabId) : "pilot";
   const urlArg = params?.arg ? decodeURIComponent(params.arg) : null;

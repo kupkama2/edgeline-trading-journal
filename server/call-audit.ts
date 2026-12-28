@@ -4,7 +4,7 @@ import { callSheetStore } from "./storage";
 import { callDocId } from "@shared/call-sheet";
 import type { CallDoc, CoachTrade } from "@shared/call-sheet-view";
 import type { StoredPost } from "@shared/call-sheet-intake";
-import { pilotOutcome, proprOutcome, type CallAudit, type Revision, type SourcePost } from "@shared/call-audit";
+import { callLinks, pilotOutcome, proprOutcome, type CallAudit, type Revision, type SourcePost } from "@shared/call-audit";
 import type { PilotDoc } from "@shared/pilot";
 import type { ProprLive } from "@shared/propr-live";
 
@@ -80,6 +80,13 @@ export async function callAudit(req: Request, res: Response) {
     propr: proprOutcome(key, t, live, process.env.PROPR_LIVE !== "off", now),
   }));
   res.json({ posts, records } satisfies CallAudit);
+}
+
+/** How every call stands in Pilot and Propr, for the rows of the Call Sheet. Read from the two records alone. */
+export async function callLinksRoute(_req: Request, res: Response) {
+  res.set("Cache-Control", "private, no-cache");
+  const [pilot, live] = await Promise.all([read<PilotDoc>("meta", "pilot"), read<ProprLive>("meta", "proprLive")]);
+  res.json(callLinks(pilot, live, Date.now()));
 }
 
 // Same private collection used by the chat. Return metadata only, never lesson bodies.
