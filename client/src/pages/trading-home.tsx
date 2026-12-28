@@ -27,6 +27,9 @@ import { downColor, upColor } from "@/lib/chart-theme";
 import { parseTerminalRef, rAt } from "@shared/terminal";
 import { isReviewed } from "@shared/review";
 import { isHand, type Desk } from "@shared/propr-desk";
+import { ExecutionHealth } from "@/components/execution-health";
+import { executionHealth } from "@shared/execution-health";
+import { followerRows } from "@/lib/follower-rows";
 import { COACHES_HL, coachRows, coachTrade, coachesStale, type HlCoachLive } from "@/lib/coach-rows";
 import { HL_COACH, PROPR_DESK, PROPR_LIVE } from "@/components/propr-act";
 import { livePart } from "@shared/propr-live";
@@ -98,7 +101,7 @@ function BookRows({ rows, orders, loading, partial, open }: { rows: Row[]; order
                           <ChartCandlestick size={14} className="hidden text-muted-foreground sm:block"/>
                         </span>
                         <span className="text-[11px] text-muted-foreground">
-                          {!r.places && r.source.startsWith("Propr") ? <><span className="sm:hidden">Propr</span><span className="max-sm:hidden">{r.source}</span></> : r.places ? r.source : r.source === COACHES_HL ? COACHES_HL : r.source.endsWith("Testnet") ? "Testnet" : "Personal"}
+                          {!r.places && r.source.startsWith("Propr") ? <><span className="sm:hidden">Propr</span><span className="max-sm:hidden">{r.source}</span></> : r.places ? r.source : r.source === "Ownit" ? "Ownit" : r.source === COACHES_HL ? COACHES_HL : r.source.endsWith("Testnet") ? "Testnet" : "Personal"}
                         </span>
                       </span>
                     </span>
@@ -173,7 +176,7 @@ export function useHomeRows(terminal: boolean) {
   const coaches = hl.data?.enabled ? hl.data : null;
   const settings = useAccountSettings().data;
   // Which positions are one trade on several accounts.
-  const board = useQuery<Board>({ queryKey: ["/api/call-sheet/accounts"], enabled: (!!live || !!coaches) && !isPublic, refetchInterval: 15000 });
+  const board = useQuery<Board>({ queryKey: ["/api/call-sheet/accounts"], enabled: (!!propr.data || !!coaches) && !isPublic, refetchInterval: 15000 });
   const journal = useTrades();
   const all = useAllTrades();
   const marks = useMarks(!isPublic && !!all.data?.some((t) => (t.status === "open" || t.status === "pending") && !t.contract?.trim()));
@@ -294,6 +297,13 @@ export function useHomeRows(terminal: boolean) {
     positions.push(...theirs.open);
     orders.push(...theirs.waiting);
   }
+  if (!isPublic && !board.isError && !board.isPaused && board.data) {
+    const follower = followerRows(board.data);
+    positions.push(...follower.open);
+    orders.push(...follower.orders);
+    if (executionHealth(board.data, Date.now()).some(a=>a.id==="ownit" && a.stale)) issues.push("Ownit");
+  }
+  if (board.isError || board.isPaused) issues.push("Accounts");
   const mids = useOrderMids(isPublic ? [] : orders.flatMap(r => r.coin ? [r.coin] : []));
   const tickers = isPublic ? [] : [...new Set(orders.flatMap(r => r.ticker ? [r.ticker] : []))];
   const quotes = useQueries({ queries: tickers.map(url => ({
@@ -307,8 +317,8 @@ export function useHomeRows(terminal: boolean) {
       if (q?.isSuccess && q.data != null && q.data > 0) row.mark = q.data;
     }
   }
-  const loading = all.isLoading || (terminal && status.isLoading) || books.some((b) => b.isLoading) || propr.isLoading || hl.isLoading || (!!live && desk.isLoading);
-  return { board: board.data, isPublic, accounts, journal, live, coaches, positions, orders, personalOpen, personalOrders, issues, loading };
+  const loading = all.isLoading || (terminal && status.isLoading) || books.some((b) => b.isLoading) || propr.isLoading || hl.isLoading || board.isLoading || (!!live && desk.isLoading);
+  return { board: isPublic || board.isError || board.isPaused ? undefined : board.data, isPublic, accounts, journal, live, coaches, positions, orders, personalOpen, personalOrders, issues, loading };
 }
 
 /** The rows with their exits, the waiting ones as the trades they belong to, and a trade on several accounts as one. */
@@ -333,14 +343,14 @@ export function HomeTradeFeed({ trade, onView }: { trade: Pick<TradeView, "key" 
 
 export default function TradingHome({ terminal }: { terminal: boolean }) {
   const { board, isPublic, accounts, journal, live, coaches, positions, orders, personalOpen, personalOrders, issues, loading } = useHomeRows(terminal);
-  const [filter, setFilter] = useState<"All" | "Personal" | "Propr" | "Hyperliquid">("All");
+  const [filter, setFilter] = useState<"All" | "Personal" | "Propr" | "Hyperliquid" | "Ownit">("All");
   const personal = (journal.data ?? []).filter((t) => !t.paper && t.status === "closed");
   const { data: settings = [] } = useAccountSettings();
   const fees = new Set(settings.filter((a) => a.makerFee > 0 || a.takerFee > 0).map((a) => a.name.trim().toLowerCase()));
   const gaps = journalHealth(personal, Date.now(), fees);
   const stats = aggregate(statTrades(personal));
   const missing = personal.filter((t) => !isReviewed(t));
-  const visible = (rows: Row[], n: number) => filter === "Personal" ? rows.slice(0,n) : filter === "All" ? rows : rows.slice(n).filter((r) => (r.source === COACHES_HL) === (filter === "Hyperliquid"));
+  const visible = (rows: Row[], n: number) => filter === "Personal" ? rows.slice(0,n) : filter === "All" ? rows : rows.slice(n).filter((r) => filter === "Hyperliquid" ? r.source === COACHES_HL : placeName(r.source) === filter);
   const shown = visible(positions, personalOpen);
   const pendingOrders = visible(orders, personalOrders);
   const { open, plans, waiting, unmatched } = bookOf(shown, pendingOrders, board);
@@ -356,9 +366,10 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
           <Link className={link} href="/journal/log"><Plus size={15}/>Log trade</Link>
         </div>
       </div>
-      <div role="group" aria-label="Filter positions and orders" className="flex gap-1">
-        {(["All","Personal","Propr",...(coaches ? ["Hyperliquid" as const] : [])] as const).map((f) => <button key={f} type="button" aria-pressed={f === filter} onClick={() => setFilter(f)} className={`rounded-md px-3 py-1.5 text-xs font-medium ${f === filter ? "bg-secondary" : "text-muted-foreground hover:text-foreground"}`}>{f}</button>)}
+      <div role="group" aria-label="Filter positions and orders" className="flex flex-wrap gap-1">
+        {(["All","Personal","Propr",...(coaches ? ["Hyperliquid" as const] : []),...(board?.accounts.some(a=>a.id==="ownit") ? ["Ownit" as const] : [])] as const).map((f) => <button key={f} type="button" aria-pressed={f === filter} onClick={() => setFilter(f)} className={`rounded-md px-3 py-1.5 text-xs font-medium ${f === filter ? "bg-secondary" : "text-muted-foreground hover:text-foreground"}`}>{f}</button>)}
       </div>
+      <ExecutionHealth board={board}/>
       {issues.length > 0 && <p role="status" className="text-xs text-amber-500">Data may be incomplete or out of date for {issues.join(", ")}.</p>}
       <BookRows rows={open} {...props}/>
       <BookRows rows={waiting} orders {...props}/>

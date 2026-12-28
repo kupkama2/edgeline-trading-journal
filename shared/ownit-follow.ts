@@ -107,6 +107,8 @@ export interface FollowTrade {
   /** Readings in a row, once it is on, without its order, or all of it filled: past `gone` no order there is its own and its position only gets smaller. */
   entered?: number;
   openedAt?: number;
+  /** Read-only evidence for Accounts. Never used to decide a step. */
+  display?: { at:number; mark?:number; stop?:number; target?:number; limitStop?:number; limitTarget?:number; waiting?:number };
   /** Readings in a row it was missing in. */
   gone?: number;
   /** Readings in a row its position had no stop. */
@@ -282,6 +284,13 @@ function look(doc: OwnitLive, snap: OwnitSnap, now: number): void {
   for (const t of running(doc)) {
     if (t.state === "new") continue;
     const { order, pos, grown, unclear } = mineOf(t, snap);
+    // Retain numbers for this matched order or position only, never the page or account.
+    if (pos || order) {
+      const positive = (v?: Shown | null) => Number(v)>0 && Number.isFinite(Number(v)) ? Number(v) : undefined;
+      t.display = { at:now, mark:positive(pos?.mark), stop:positive(pos?.stop), target:positive(pos?.target),
+        limitStop:positive(order?.stop), limitTarget:positive(order?.target),
+        waiting:order ? t.size*(1-order.filled) : undefined };
+    }
     // The two lists are read a moment apart, so once says nothing.
     if (t.state === "resting" && order) t.beside = order.filled === 0 && positionsOf(snap, t.coin).some((x) => x.long === t.long && x.size > t.size * 0.01) ? (t.beside ?? 0) + 1 : 0;
     if (pos) {

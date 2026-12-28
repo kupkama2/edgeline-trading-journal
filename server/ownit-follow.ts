@@ -16,7 +16,7 @@ const LOCK = 7_205_514;
 const said = (err: unknown) => String((err as Error)?.message ?? err).slice(0, 200);
 
 /** The record, always from the database. One that cannot be read is an error, never an empty one. */
-async function readFollow(): Promise<OwnitLive> {
+export async function readFollow(): Promise<OwnitLive> {
   const [row] = await sql<{ body: string | null }[]>`SELECT (SELECT body FROM call_sheet_docs WHERE collection = 'meta' AND id = 'ownitLive') AS body`;
   if (!row) throw new Error("meta/ownitLive could not be read");
   if (row.body == null) return emptyFollow();

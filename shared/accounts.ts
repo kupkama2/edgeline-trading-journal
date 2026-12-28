@@ -62,6 +62,9 @@ export interface Ref {
 /** One call on one account. */
 export interface AccountCell {
   state: LinkState;
+  /** Follower evidence in its own prices. Excludes private account and runner details. */
+  follower?: { coin:string; side:string; entry:number; size:number; mark?:number; stop?:number; target?:number;
+    limit:number; waiting:number; limitStop?:number; limitTarget?:number; opened?:number; stale:boolean };
   /** Dollars lost at the stop by what is on, costs included; below nothing when the stop keeps some of it. Null: it has no stop. */
   open?: number | null;
   /** Dollars the orders still resting would lose at the stop. */

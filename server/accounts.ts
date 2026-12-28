@@ -7,6 +7,8 @@ import { PROPR_FEE, gotInAt, saidSec } from "@shared/propr";
 import { currentStop } from "@shared/stops";
 import { coachHlOn, readHl } from "./coach-hl";
 import { proprLiveOn, proprReadAt, readLive } from "./propr-live";
+import { followerView } from "@shared/execution-health";
+import { readFollow } from "./ownit-follow";
 import { accounts, callSheetStore, storageFor } from "./storage";
 
 /** The owner's own word, and what was found by the prices. */
@@ -59,7 +61,9 @@ export async function accountsRoute(_req: Request, res: Response) {
   const now = Date.now();
   const hl = await readHl();
   const [live, enabled, hand, before, said] = await Promise.all([readLive(), proprLiveOn(), readHand(now, hl?.sub), read<Record<string, string>>(FOUND), read<Said>(SAID)]);
+  const follower = await readFollow();
   const views: AccountView[] = [];
+  if (follower.account || follower.on || follower.trades.length) views.push(followerView(follower,now));
   if (live) views.push(liveView("propr", live, enabled, proprReadAt() || null, now));
   if (hl) views.push(hlView(hl, coachHlOn(), now));
   const all = joinHand(views, hand, await readCalls(now, new Set([...Object.values(before), ...Object.values(said).filter((x) => x != null)])), said, before);
