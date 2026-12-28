@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accountOf, closedNow, listed, openPnl, openRisk, stillOn, type Venue } from "@/lib/open-risk";
+import { moneyOf, closedNow, listed, openPnl, openRisk, stillOn, type Venue } from "@/lib/open-risk";
 import { oneTrade, type Place } from "@/lib/one-trade";
 
 type R = Place & { market: string; venue?: Venue; unit?: number; fee?: number };
@@ -46,10 +46,10 @@ describe("the open result, all closed now", () => {
 describe("a trade of his own accounts", () => {
   const set = (x: object) => ({ name: "A", wallet: null, kind: "live", feeMode: "percent", makerFee: 0.01, takerFee: 0.05, ...x }) as never;
   it("is the firm's money on an evaluation, and pays the rate the settings give", () => {
-    expect(accountOf([set({})], "A")).toEqual({ venue: undefined, fee: 0.0005 });
-    expect(accountOf([set({ wallet: "0x1", takerFee: 0 })], "A")).toEqual({ venue: "hl", fee: 0.00045 });
-    expect(accountOf([set({ kind: "evaluation", feeMode: "perContract", takerFee: 2 })], "A")).toEqual({ venue: "firm", fee: 0 });
-    expect(accountOf(undefined, "A")).toEqual({ fee: 0 });
+    expect(moneyOf([set({})], "A")).toEqual({ venue: undefined, fee: 0.0005 });
+    expect(moneyOf([set({ wallet: "0x1", takerFee: 0 })], "A")).toEqual({ venue: "hl", fee: 0.00045 });
+    expect(moneyOf([set({ kind: "evaluation", feeMode: "perContract", takerFee: 2 })], "A")).toEqual({ venue: "firm", fee: 0 });
+    expect(moneyOf(undefined, "A")).toEqual({ fee: 0 });
   });
   it("makes what is still on makes, funding included: what was banked is no open result", () => {
     const t = { direction: "long", entryPrice: 100, initialStop: 90, size: 10, sizeUnit: "base", pointValue: 2, funding: -4, fills: [{ id: 1, kind: "partial", price: 200, size: 5, at: "2026-12-28T10:00:00Z" }] } as never;

@@ -162,6 +162,8 @@ export interface OwnitLive {
   room?: number;
   /** The last reading of the page as it was, the owner's own trades too: only to be shown, no step comes from it. */
   page?: OwnitPage;
+  /** Why it could not be read since, as the add-on said it. */
+  missed?: { at: number; text: string };
   n: number;
   /** Propr's trades that are on or waiting there and not here, and why. */
   /** Readings in a row with a loss limit near. */

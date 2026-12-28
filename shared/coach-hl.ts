@@ -5,6 +5,7 @@
  * What a call asks for (whether to take it, when its stop moves, what comes off) is read by the same rules as on
  * Propr (./propr, ./propr-live), so a coach is understood one way. What is the venue's own is here.
  */
+import type { HlOwn } from "./hl-own";
 import type { ProprDecision, ProprTicket } from "./propr";
 import type { LivePosition, LiveTest, LiveTrade, ProprLive, PxOrder, PxPosition } from "./propr-live";
 import type { HlOpenOrder, HlPosition } from "./hyperliquid";
@@ -84,6 +85,8 @@ export interface HlCoachDoc {
   /** What new trades may count on; `one`: both draw on the same money; `total`: the balance with open gains. */
   equity?: { crypto: number; other: number; one?: boolean; total?: number };
   readAt?: number;
+  /** What the owner opened there himself, for the lists alone. */
+  own?: HlOwn[];
   first?: ProprLive["first"];
   triggered?: ProprLive["triggered"];
   metAs?: ProprLive["metAs"];

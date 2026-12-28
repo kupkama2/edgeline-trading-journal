@@ -9,7 +9,7 @@ export type Money = "real" | "prop";
 export const HOME_FILTERS = ["All", "Personal", "Prop", "Hyperliquid", "Ownit"] as const;
 export type HomeFilter = (typeof HOME_FILTERS)[number];
 
-const isProp = (v?: Venue) => v === "propr" || v === "ownit" || v === "firm";
+export const isProp = (v?: Venue) => v === "propr" || v === "ownit" || v === "firm";
 export function listed(filter: HomeFilter, venue?: Venue): boolean {
   if (filter === "Personal") return !isProp(venue);
   if (filter === "Prop") return isProp(venue);
@@ -41,7 +41,7 @@ const unitOf = (p: Held) => p.unit ?? p.initialRisk ?? (p.pnl && p.r && p.pnl / 
 export const HL_FEE = 0.00045;
 type Account = Pick<AccountSettings, "name" | "wallet" | "kind" | "feeMode" | "takerFee">;
 /** Whose money one of his accounts is, and what closing there costs. */
-export function accountOf(settings: Account[] | undefined, name: string | null | undefined): { venue?: Venue; fee: number } {
+export function moneyOf(settings: Account[] | undefined, name: string | null | undefined): { venue?: Venue; fee: number } {
   const s = settings?.find((x) => x.name === name);
   if (!s) return { fee: 0 };
   return { venue: s.kind === "evaluation" ? "firm" : s.wallet ? "hl" : undefined, fee: s.feeMode === "percent" && s.takerFee > 0 ? s.takerFee / 100 : s.wallet ? HL_FEE : 0 };

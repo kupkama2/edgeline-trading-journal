@@ -11,7 +11,7 @@ import { tradeView, type Row } from "@/lib/home-trade";
 import { scopedKey } from "@/lib/scoped-storage";
 import type { TradeView } from "@/lib/terminal-trade";
 import { useHlStatus } from "@/lib/terminal-hl";
-import { accountsIn, accountsOf, notShown, onAccount } from "@/lib/trade-list";
+import { accountsIn, notShown, onAccount, openedOf } from "@/lib/trade-list";
 import { bookOf, useHomeRows } from "@/pages/trading-home";
 import { fmtMoney, fmtR } from "@shared/metrics";
 
@@ -76,12 +76,14 @@ export default function AllTrades({ here, shown, onPick, onOpen }: {
           {rows.map((r) => {
             const view = tradeView(r, waits);
             const on = shown === r.key;
+            const by = openedOf(r, board);
+            const says = [by.who, by.where].filter(Boolean).join(" · ");
             return (
               <button key={r.key} type="button" aria-pressed={on} onClick={() => onPick(view, r)} title={on ? "Take it off the chart" : "Show it on the chart"}
                 className={`grid w-full grid-cols-[minmax(0,1fr)_44px_minmax(0,1.2fr)_64px] items-center gap-2 px-3 py-2 text-left tabular-nums transition-colors hover:bg-secondary/60 ${on ? "bg-secondary" : ""}`} data-testid={`all-trades-${r.key}`}>
                 <span className="flex min-w-0 items-center gap-2"><SymbolIcon symbol={r.market} size={16} /><b className="truncate font-medium">{r.market}</b></span>
                 <span className={`capitalize ${view.side === "long" ? "text-gain" : "text-loss"}`}>{view.side}</span>
-                <span className="truncate text-muted-foreground">{accountsOf(r).join(" + ")}</span>
+                <span className="truncate text-muted-foreground" title={says}>{says}</span>
                 <span className="text-right">
                   {waits ? <EntryGap entry={r.price} mark={r.mark} /> : r.r != null ? <b className={`font-medium ${r.r > 0 ? "text-gain" : r.r < 0 ? "text-loss" : ""}`}>{fmtR(r.r)}</b> : r.pnl != null ? <b className={`font-medium ${r.pnl > 0 ? "text-gain" : r.pnl < 0 ? "text-loss" : ""}`}>{fmtMoney(r.pnl)}</b> : "—"}
                 </span>

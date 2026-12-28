@@ -36,14 +36,22 @@ describe("the coaches' Hyperliquid trades on Home", () => {
     expect(coachRows(doc([part]), NOW).waiting.map((o) => [o.price, o.size])).toEqual([[98, 4]]);
     expect(coachRows(doc([{ ...part, how: "closing" }]), NOW).waiting).toEqual([]);
   });
-  it("lists what the owner put on that account himself, without a word on a stop it does not know", () => {
-    const d = doc([on("a")], { positions: [pos, { id: "DEF", coin: "DEF", side: "short", mark: 50, pnl: 30, qty: 10 }] });
+  it("lists what the owner opened on that account himself, with the stop it has there", () => {
+    const own = { ref: "coaches:DEF:short:1", coin: "DEF", side: "short" as const, entry: 53, qty: 10, whole: 20, stop: 55, target: null, first: 55, since: 1 };
+    const d = doc([on("a", { source: "coach-a" })], { positions: [pos, { id: "DEF", coin: "DEF", side: "short", mark: 50, pnl: 30, qty: 10 }], own: [own] });
     expect(coachRows(d, NOW).open).toHaveLength(1);
-    const own = coachRows(d, NOW, true).open;
-    expect(own).toHaveLength(2);
-    // One of theirs that filled a moment ago is not his.
-    expect(coachRows({ ...d, trades: [trade("a")] }, NOW, true).open.map((r) => r.market)).toEqual(["DEF"]);
-    expect(own[1]).toMatchObject({ market: "DEF", side: "short", price: 53, size: 10, pnl: 30, stop: null, guarded: true });
+    const [theirs, his] = coachRows(d, NOW, true).open;
+    expect(theirs.by).toEqual([{ coach: "coach-a" }]);
+    expect(his).toMatchObject({ refs: [own.ref], by: [{ me: true }], market: "DEF", side: "short", price: 53, size: 10, pnl: 30, mark: 50, stop: 55, initialRisk: 40, r: 0.75 });
+    // Not told as without a stop where a part of it has one.
+    expect(coachRows({ ...d, own: [{ ...own, stop: null, first: null, part: true }] }, NOW, true).open[1]).toMatchObject({ stop: null, guarded: true, r: null });
+    expect(coachRows(doc([on("a", { forced: { key: "k" } })]), NOW).open[0].by).toEqual([{ me: true, coach: "coach-a" }]);
+  });
+  it("lists one that is not known for the owner's yet, as while an order of theirs waits there, with no stop told", () => {
+    const at = { positions: [{ id: "ABC", coin: "ABC", side: "long", mark: 50, pnl: -30, qty: 10 }] };
+    for (const d of [doc([trade("a")], at), doc([], { ...at, own: [] })])
+      expect(coachRows(d, NOW, true).open).toEqual([expect.objectContaining({ market: "ABC", price: 53, pnl: -30, stop: null, guarded: true })]);
+    expect(coachRows(doc([on("a")]), NOW, true).open).toHaveLength(1);
   });
   it("is out of date only once a read is really missing", () => {
     const min = 60_000;

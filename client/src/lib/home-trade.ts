@@ -1,11 +1,12 @@
 /** A row of Home: an open or waiting trade, and how a chart draws it, there and on the Terminal. */
 import { downColor, upColor } from "./chart-theme";
 import { homePosition } from "./home-position";
+import type { Opener } from "@shared/opened-by";
 import type { Venue } from "./open-risk";
 import type { ManagedPosition } from "./propr-position";
 import type { DeskPick, TradeView } from "./terminal-trade";
 
-export type Row = { /** Whose money it is, and where. */ venue?: Venue; /** What it was sent to risk: its 1R. */ unit?: number; /** What closing it costs, as a share of what it is worth. */ fee?: number; /** Its price is not of now. */ old?: boolean; /** The Terminal's own trade it is. */ desk?: DeskPick; refs?: string[]; places?: Row[]; management?: ManagedPosition; liveRisk?:number|null; initialRisk?:number; guarded?: boolean; extraTargets?: number[]; average?: number; entries?: Row[]; multiplier?: number; tradeId?: string; groupId?: string; gap?: number; parent?: string; exits?: Row[]; pending?: boolean; ticker?: string; coin?: string; short?: boolean; entry?: number | null; r?: number | null; stop?: number | null; target?: number | null; key: string; market: string; side: string; source: string; price: number | null; size: number | null; href: string; pnl?: number | null; mark?: number; kind?: string };
+export type Row = { /** Whose money it is, and where. */ venue?: Venue; /** What it was sent to risk: its 1R. */ unit?: number; /** What closing it costs, as a share of what it is worth. */ fee?: number; /** Its price is not of now. */ old?: boolean; /** The Terminal's own trade it is. */ desk?: DeskPick; refs?: string[]; /** Who opened it, as its own account tells; not said: the owner. */ by?: Opener[]; places?: Row[]; management?: ManagedPosition; liveRisk?:number|null; initialRisk?:number; guarded?: boolean; extraTargets?: number[]; average?: number; entries?: Row[]; multiplier?: number; tradeId?: string; groupId?: string; gap?: number; parent?: string; exits?: Row[]; pending?: boolean; ticker?: string; coin?: string; short?: boolean; entry?: number | null; r?: number | null; stop?: number | null; target?: number | null; key: string; market: string; side: string; source: string; price: number | null; size: number | null; href: string; pnl?: number | null; mark?: number; kind?: string };
 export const orderName = (kind = "order") => kind.includes("limit") ? "Limit" : kind[0].toUpperCase() + kind.slice(1);
 /** The row in its chart's prices: a coach quotes the future, a gap away from the market the trade is in. */
 export const onChart = <R extends Row>(r: R): R => {

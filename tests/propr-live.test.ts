@@ -5164,6 +5164,31 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
   const lossOf = (usd: number) => fake.fills.push({ tradeId: `L${usd}`, positionId: "x", base: "ZZZ", realizedPnl: String(-usd), fee: "0", executedAt: iso(now()) } as never);
   /** The same of the day before: it counts for the account in all, not for today. */
   const lostBefore = (usd: number) => fake.fills.push({ tradeId: `B${usd}`, positionId: "x", base: "ZZZ", realizedPnl: String(-usd), fee: "0", executedAt: iso(now() - 86_400_000) } as never);
+  it("goes in at a quarter with price 70% of the way to the stop, and puts it aside for good from 90% on", async () => {
+    await begin();
+    const was = { mid: mids.ABC, bars: bars.ABC };
+    try {
+      mids.ABC = "98.5";
+      await put(fresh({ status: "open", entry: 108, stop: 98, target: 130 }));
+      await tick();
+      expect((await doc()).decisions[0]).toMatchObject({ id: "t1", ticket: null, why: "price is too near the stop" });
+      mids.ABC = "104";
+      await tick();
+      expect(fake.entries).toEqual([]);
+      mids.ABC = "101";
+      await put(fresh({ id: "t2", status: "open", entry: 108, stop: 98, target: 130 }));
+      await tick();
+      expect(fake.entries).toHaveLength(1);
+      // A trade here risks $20.
+      const { risk } = (await doc()).trades[0].ticket;
+      expect(risk).toBeGreaterThan(4);
+      expect(risk).toBeLessThanOrEqual(5);
+    } finally {
+      mids.ABC = was.mid;
+      if (was.bars) bars.ABC = was.bars;
+      else delete bars.ABC;
+    }
+  });
   it("goes on taking calls when the stops of all that is on would pass the day's limit together", async () => {
     await begin();
     const coins = ["ABC", "BTC", "ETH", "SOL", "XRP"];
@@ -5474,6 +5499,20 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       lossOf(130);
       await woken();
       his({ positionId: "N", base: "ETH" });
+      for (let i = 0; i < 2; i++) await woken();
+      expect(left()).toEqual([]);
+    });
+    it("closes the rest of an entry of ours that was never listed, though the owner sold some of it", async () => {
+      await lost("ABC");
+      await put(fresh({ id: "ETH", instrument: "ETH" }));
+      fake.fills = fake.fills.filter((f: any) => f.base !== "ZZZ");
+      fake.swallow = (o) => !o.reduceOnly && o.base === "ETH";
+      await tick();
+      lossOf(130);
+      await woken();
+      his({ positionId: "N", base: "ETH", quantity: "1" });
+      hand({ orderId: "HS", intentId: "h1", positionId: "N", type: "market", side: "sell", base: "ETH", status: "filled", cumulativeQuantity: "1", reduceOnly: true });
+      fake.fills.push({ tradeId: "HF", orderId: "HS", positionId: "N", base: "ETH", realizedPnl: "1", fee: "0", quantity: "1", executedAt: iso(now()) } as never);
       for (let i = 0; i < 2; i++) await woken();
       expect(left()).toEqual([]);
     });
@@ -6294,11 +6333,11 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
 
     it("pushes a skipped call through at the owner's dollars, once, and follows the coach from there", async () => {
       await begin();
-      // Three quarters of the way from the coach's entry to his stop: skipped.
+      // Price has left the coach's entry: skipped.
       mids.ABC = "101.2";
-      await put(fresh({ status: "open", entry: 104, stop: 100, target: 115 }));
+      await put(fresh({ status: "open", entry: 100.5, stop: 100, target: 115 }));
       await tick();
-      expect((await doc()).decisions[0]).toMatchObject({ id: "t1", ticket: null, why: expect.stringMatching(/stop/) });
+      expect((await doc()).decisions[0]).toMatchObject({ id: "t1", ticket: null, why: "price has left the entry" });
       const act = { do: "take", id: "t1", risk: 25 } as const;
       expect((await desk.deskCheck(act)).line).toMatch(/^ABC long [\d.]+ at the market · stop 100 · target 115 · risk \$(24\.\d\d|25\.00)$/);
       expect(fake.orders).toEqual([]);
@@ -6316,7 +6355,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       expect(t.ticket.risk).toBeLessThanOrEqual(25);
       expect((await doc()).trades).toHaveLength(1);
       // The coach is out, and so is it.
-      await put(fresh({ status: "closed", entry: 104, stop: 100, target: 115 }));
+      await put(fresh({ status: "closed", entry: 100.5, stop: 100, target: 115 }));
       for (let i = 0; i < 5; i++) await tick();
       expect((await doc()).trades[0]).toMatchObject({ state: "done", how: "the coach is out" });
       await expect(desk.deskDo(act, nonce())).rejects.toThrow(/traded already/);
@@ -6357,7 +6396,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     it("puts the call back as it was when a push does not fill in a minute", async () => {
       await begin();
       mids.ABC = "101.2";
-      await put(fresh({ status: "open", entry: 104, stop: 100, target: 115 }));
+      await put(fresh({ status: "open", entry: 100.5, stop: 100, target: 115 }));
       await tick();
       const why = (await doc()).decisions[0].why;
       // Nobody sells at that price.
