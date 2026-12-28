@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PILOT_RISK, PILOT_RISK_INFERRED, PILOT_START, bookOf, coachRisk, inView, netOf, newPosition, pilotPlan, pilotReasons, pilotTakes, pricedAs, stepPilot, tally, wasFilled, wayOf, withPosition, type PilotBar, type PilotDoc, type PilotFunding, type PilotPos } from "../shared/pilot";
+import { PILOT_RISK, PILOT_RISK_INFERRED, PILOT_START, bookOf, coachRisk, inView, netOf, newPosition, pilotPlan, pilotReasons, pilotTakes, pricedAs, stepPilot, voidOf, tally, wasFilled, wayOf, withPosition, type PilotBar, type PilotDoc, type PilotFunding, type PilotPos } from "../shared/pilot";
 import type { CoachTrade } from "../shared/call-sheet-view";
 
 // Made-up coach, market and prices.
@@ -99,6 +99,31 @@ describe("pilot: one trade through the bars", () => {
     const moved = stepPilot(follow(t, swept, FROM, NOW)!, { ...t, firstPrice: 104.2 } as CoachTrade, [bar(20, 102, 102, 97.5, 97.6)], FROM, NOW)!;
     expect(moved.state).toBe("waiting");
     expect(moved.first).toBeUndefined();
+  });
+  it("reads the price that ends a two-step plan, and does not enter once it came first", () => {
+    const t = trade({ side: "long", entry: 100, stop: 95, target: 110, firstPrice: 99, firstDir: "below", trigger: "15m close back above 100 after the dip to ~99; only if it drops there before taking out 110" });
+    expect(voidOf(t)).toEqual({ price: 110, dir: "above" });
+    const says = (trigger: string, x: object = {}) => voidOf({ ...t, trigger, ...x } as CoachTrade);
+    expect(voidOf({ ...t, firstPrice: 46500, trigger: "only if BTC drops there before taking out 51,100" } as CoachTrade)?.price).toBe(51100);
+    expect(voidOf({ ...t, firstPrice: 46500, trigger: "only a long if we dip before reaching 51.1k." } as CoachTrade)?.price).toBe(51100);
+    for (const x of ["only before taking 110% of it", "only before breaking 150m high", "only before reaching 98", "only before the close", "back above 100", "only before taking out 1100", "only before touching the 110 EMA", "only before taking 110 points", "dip to 99 before taking out 110", "doesn't matter if it dips before taking out 110"]) expect(says(x), x).toBeNull();
+    expect(says("only if it drops to 98.5 before taking out 110.5")?.price).toBe(110.5);
+    // The owner's condition may lie past the coach's ending price: that one still ends it.
+    expect(says("4h close above 112", { condBy: "you", triggerPrice: 112, triggerDir: "above", coachTrigger: "only if it dips before taking out 110" })?.price).toBe(110);
+    // His own entry or trigger is not what ends it.
+    expect(says("only if it dips to 99 before breaking above 100")).toBeNull();
+    expect(says("only if it dips before breaking 102", { triggerPrice: 103, triggerDir: "above" })).toBeNull();
+    expect(says("", { offPrice: 100 })).toBeNull();
+    expect(says("", { offPrice: 108 })?.price).toBe(108);
+    expect(says("before taking out 110", { firstPrice: undefined })).toBeNull();
+    // The owner's own condition stands in for the coach's; his first step and its end stay.
+    expect(says("4h close above 101", { condBy: "you", coachTrigger: "only before taking out 110" })?.price).toBe(110);
+    const dip = bar(10, 101, 101, 98.5, 99.5);
+    const up = bar(15, 99.5, 101, 99.5, 101);
+    expect(follow(t, [bar(5, 104, 105, 103, 104), dip, up], FROM, NOW)).toMatchObject({ state: "open" });
+    expect(follow(t, [bar(5, 104, 110, 103, 104), dip, up], FROM, NOW)).toMatchObject({ state: "waiting", off: 110 });
+    // The dip first: the plan is on, whatever comes after.
+    expect(follow(t, [dip, bar(12, 99.5, 99.8, 99.2, 99.5), up], FROM, NOW)).toMatchObject({ state: "open" });
   });
   it("waits for the coach's trigger, then rests at his entry", () => {
     const t = trade({ entry: 100, stop: 95, triggerPrice: 104, triggerDir: "above" });

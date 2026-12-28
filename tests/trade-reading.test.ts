@@ -19,6 +19,7 @@ it("shows the rule that is checked, and whether its timeframe is the usual one",
   expect(tradeReading({ ...t, trigger: "4h reclaim trend" }).fallback).toBe(false);
   expect(tradeReading({ ...t, triggerDir: "below" })).toMatchObject({ check: "", conditional: false });
   expect(tradeReading({ ...base, side: "short", stop: 110, target: 80, trigger: "lose 95", triggerPrice: 95, triggerDir: "below", firstPrice: 105, firstDir: "above" }).check).toMatch(/^first above 105.*, then .*below 95/);
+  expect(tradeReading({ ...base, trigger: "above 100, only if the dip comes before taking out 110", triggerPrice: 100, triggerDir: "above", firstPrice: 95, firstDir: "below" }).check).toMatch(/^first below 95\S* before 110/);
 });
 it("calls words without a price no condition: the call trades as a limit", () => {
   expect(tradeReading({ ...base, trigger: "after a sweep of the lows" })).toMatchObject({ conditional: false, check: "", trigger: "after a sweep of the lows" });

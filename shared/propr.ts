@@ -8,7 +8,7 @@
  * a breach is final and counts open losses.
  */
 import { HL_TRADFI } from "./call-sheet";
-import { initialStop, isInferred, ownOf, postedAtSec, stopAt, stopPath, tradeEvents, withCond } from "./call-sheet-trades";
+import { initialStop, isInferred, laterTargets, ownOf, postedAtSec, stopAt, stopPath, tradeEvents, withCond } from "./call-sheet-trades";
 import type { CoachTrade } from "./call-sheet-view";
 import { HL_MIN_NOTIONAL, hlPrice, hlSize, hlWire, sizeHlPlan } from "./hl-orders";
 import { firstOf, pilotPlan, type PilotPos } from "./pilot";
@@ -61,6 +61,8 @@ export interface ProprTicket {
   size: number;
   /** Dollars lost at the stop, fees in and out included. */
   risk: number;
+  /** The coach's first target where he has a separate one beyond it (`target`): `FIRST_SHARE` comes off here. */
+  part?: number;
   /** The part of the usual risk its coach is set to that this one was sized at (1 left out). */
   share?: number;
   /** The coach was already in: taken at the price then, not at his entry. */
@@ -328,6 +330,26 @@ const LADDER = { source: /^haven-loma$/, from: Date.UTC(2026, 11, 25) / 1000 };
 /** The owner's split of such a zone: this share at its near edge, the rest in equal parts at these shares of the way to its far edge. */
 export const LADDER_PARTS = { first: 1 / 3, at: [0.25, 0.5, 0.75] } as const;
 const hisWay = (t: CoachTrade): boolean => LADDER.source.test(String(t.source ?? "")) && (saidSec(t) ?? 0) >= LADDER.from;
+/** What comes off at that coach's first of two targets, percent, and where he says "some" without a share: he takes 40 to 60. */
+export const FIRST_SHARE = 50;
+/** From here on, times the way to the first, a further target is one of its own. Nearer, the two are the ends of one area (735 to 720). */
+const SEPARATE = 1.5;
+/** From when (ms) his trades are sent so. The ones on before go whole at the target they were sent with, as the owner wants. */
+const STEPS_FROM = Date.UTC(2026, 11, 28, 12);
+/** Whether a trade, sent at `at` (ms), is that coach's, who takes his profit in steps. */
+export const inSteps = (source: string, at: number): boolean => LADDER.source.test(source) && at >= STEPS_FROM;
+/**
+ * That coach's two targets, where he gave two and not the ends of one area: some comes off at `first`, the rest at
+ * `last`. Null where all of it goes at the one target, as for any other coach, or where the owner set the target.
+ */
+export function twoTargets(t: CoachTrade): { first: number; last: number } | null {
+  const plan = pilotPlan(t);
+  if (!hisWay(t) || !plan || plan.target == null || t.targetBy === "you") return null;
+  const way = (x: number) => (plan.side === "long" ? 1 : -1) * (x - plan.entry);
+  const near = way(plan.target);
+  const last = laterTargets(t).filter((x) => way(x) >= near * SEPARATE).sort((a, b) => way(a) - way(b))[0];
+  return near > 0 && last != null ? { first: plan.target, last } : null;
+}
 const ladders = (t: CoachTrade): boolean => (t.status === "planned" || t.status === "open") && hisWay(t);
 /** Where the stop on the book sits when the coach gets out on a candle's close: this many of his risk from his entry, to three figures (865 for 822.5 and 846, as the owner put it). */
 export const CLOSE_STOP_R = 1.8;
@@ -493,6 +515,7 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   const long = plan.side === "long";
   const dir = long ? 1 : -1;
   const per = Math.abs(plan.entry - plan.stop);
+  const two = twoTargets(t);
   // On its way from his first step through the entry: until then it may stand anywhere, past the stop too.
   const f = waiting && !through && breaksIn(t, plan, false) ? firstOf(t) : null;
   if (f && dir * (m.mid - plan.entry) <= 0) return no("waits for a breakout");
@@ -535,7 +558,7 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   const sized = (rate: number, of: number) => {
     // The owner's own word on this call's size, within what the limits below still allow.
     const risk = size * rate * (inferred ? 0.5 : 1) * times(scale, of);
-    return sizeHlPlan({ asset: 0, szDecimals: m.szDecimals, long, entry, stop: plan.stop, target: plan.target, risk: (risk * away) / (away + entry * 2 * fee) });
+    return sizeHlPlan({ asset: 0, szDecimals: m.szDecimals, long, entry, stop: plan.stop, target: two?.last ?? plan.target, risk: (risk * away) / (away + entry * 2 * fee) });
   };
   const roomy = (notional: number) => book.margin + notional / (m.leverage ?? proprLeverage(m.coin)) <= PROPR_LIMITS.margin * size;
   const rate = !m.other || clearCall(t) ? PROPR_LIMITS.risk : OTHER.risk;
@@ -548,7 +571,7 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   if (z.problems.length) return no(z.problems[0]);
   const loss = z.loss + z.notional * 2 * fee;
   if (!roomy(z.notional)) return no("needs too much margin");
-  return { ticket: { coin: m.coin, side: plan.side, entry: z.entry, stop: z.stop, target: z.target, size: z.size, risk: Math.round(loss * 100) / 100, ...(of === 1 ? {} : { share: of }), ...(now ? { market: true as const } : {}) }, why: null };
+  return { ticket: { coin: m.coin, side: plan.side, entry: z.entry, stop: z.stop, target: z.target, ...(two ? { part: hlPrice(two.first, m.szDecimals) } : {}), size: z.size, risk: Math.round(loss * 100) / 100, ...(of === 1 ? {} : { share: of }), ...(now ? { market: true as const } : {}) }, why: null };
 }
 
 /**
@@ -576,13 +599,14 @@ function laddered(t: CoachTrade, plan: { side: "long" | "short"; entry: number; 
   const inferred = isInferred(t, "stop") || isInferred(t, "target") || (Array.isArray(t.inferred) && t.inferred.some((x) => x === "trigger" || x === "tf"));
   const risk = size * PROPR_LIMITS.risk * (inferred ? 0.5 : 1) * times(scale, share);
   const stop = hlPrice(plan.stop, m.szDecimals);
+  const two = twoTargets(t);
   const rest = (1 - LADDER_PARTS.first) / LADDER_PARTS.at.length;
   const parts = [{ px: hlPrice(first, m.szDecimals), w: LADDER_PARTS.first }, ...LADDER_PARTS.at.map((f) => ({ px: hlPrice(start + f * (zone.far - start), m.szDecimals), w: rest }))];
   // What one unit of the whole loses at the stop, fees in and out, every part filled.
   const per = parts.reduce((x, p) => x + p.w * (Math.abs(p.px - stop) + p.px * 2 * PROPR_FEE), 0);
   if (!(per > 0)) return no("stop is at the entry");
   const all = risk / per;
-  const z = sizeHlPlan({ asset: 0, szDecimals: m.szDecimals, long, entry: first, stop: plan.stop, target: plan.target, risk: all * LADDER_PARTS.first * Math.abs(parts[0].px - stop) });
+  const z = sizeHlPlan({ asset: 0, szDecimals: m.szDecimals, long, entry: first, stop: plan.stop, target: two?.last ?? plan.target, risk: all * LADDER_PARTS.first * Math.abs(parts[0].px - stop) });
   if (z.problems.length) return no(z.problems[0]);
   // Only parts still beyond the first, on the stop's side of it and short of the stop, and large enough to be an order.
   const rungs = parts
@@ -593,7 +617,7 @@ function laddered(t: CoachTrade, plan: { side: "long" | "short"; entry: number; 
   const loss = every.reduce((x, r) => x + r.size * (Math.abs(r.entry - z.stop) + r.entry * 2 * PROPR_FEE), 0);
   const notional = every.reduce((x, r) => x + r.size * r.entry, 0);
   if (book.margin + notional / (m.leverage ?? proprLeverage(m.coin)) > PROPR_LIMITS.margin * size) return share > 1 ? laddered(t, plan, zone, m, size, book, scale, 1) : no("needs too much margin");
-  return { ticket: { coin: m.coin, side: plan.side, entry: z.entry, stop: z.stop, target: z.target, size: z.size, risk: Math.round(loss * 100) / 100, ...(share === 1 ? {} : { share }), ...(inside ? { market: true as const } : {}), rungs }, why: null };
+  return { ticket: { coin: m.coin, side: plan.side, entry: z.entry, stop: z.stop, target: z.target, ...(two ? { part: hlPrice(two.first, m.szDecimals) } : {}), size: z.size, risk: Math.round(loss * 100) / 100, ...(share === 1 ? {} : { share }), ...(inside ? { market: true as const } : {}), rungs }, why: null };
 }
 
 /* -------------------------------- the orders ------------------------------- */

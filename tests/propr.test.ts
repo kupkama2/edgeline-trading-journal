@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { callConfidence } from "../shared/pilot";
 import { condPatch, readCondition, reviewPatchOf, withOwn } from "../shared/call-sheet-trades";
-import { endedSince, tooOld, COACH_MAX, COACH_MIN, PROPR_LIMITS, coachShare, proprLeverage, closeStop, movedClose, proprHeld, proprCall, proprLater, closesTf, namedTf, trendBand, reclaimMet, reclaimOf, reclaimSays, triggerOf, proprBook, proprJudge, proprOrders, ulidOf, withDecision, type ProprBook, type ProprDecision, type ProprDoc, type ProprMarket } from "../shared/propr";
+import { endedSince, tooOld, twoTargets, COACH_MAX, COACH_MIN, PROPR_LIMITS, coachShare, proprLeverage, closeStop, movedClose, proprHeld, proprCall, proprLater, closesTf, namedTf, trendBand, reclaimMet, reclaimOf, reclaimSays, triggerOf, proprBook, proprJudge, proprOrders, ulidOf, withDecision, type ProprBook, type ProprDecision, type ProprDoc, type ProprMarket } from "../shared/propr";
 import type { PilotPos } from "../shared/pilot";
 import { shiftCall } from "../shared/propr-other";
 import type { CoachTrade } from "../shared/call-sheet-view";
@@ -181,6 +181,27 @@ describe("propr: which calls it takes", () => {
     expect(proprHeld(loma({ date: "2026-12-26", own: { hold: false } }))).toBe(false);
     expect(proprHeld(trade({ date: "2026-12-26" }))).toBe(false);
     expect(proprHeld(trade({ hold: true } as never))).toBe(true);
+  });
+  it("tells that coach's two targets from one area, and sends the order with the farther one", () => {
+    const at = Date.parse("2026-12-26T00:00:00Z");
+    const loma = (x: object = {}) => trade({ source: "haven-loma", side: "short", entry: 822.5, entryZone: [815, 830], stop: 846, target: 735, targets: [735, 720], postedAt: new Date(at - 300_000).toISOString(), ...x } as never);
+    const k = (t: CoachTrade) => proprJudge(t, { ...market, mid: 812 }, 25_000, empty(), at).ticket!;
+    // 735 to 720 is one area: all of it at 735.
+    expect(twoTargets(loma())).toBeNull();
+    expect(k(loma())).toMatchObject({ target: 735 });
+    expect(k(loma())).not.toHaveProperty("part");
+    expect(twoTargets(loma({ targets: [735, 650] }))).toEqual({ first: 735, last: 650 });
+    expect(k(loma({ targets: [735, 650] }))).toMatchObject({ part: 735, target: 650 });
+    // Sized the same either way.
+    expect(k(loma({ targets: [735, 650] })).size).toBe(k(loma()).size);
+    // The owner's own target, another coach, a target on the wrong side: one target.
+    expect(twoTargets(loma({ targets: [735, 650], targetBy: "you" }))).toBeNull();
+    expect(twoTargets(loma({ targets: [735, 650], source: "coach-a" }))).toBeNull();
+    expect(twoTargets(loma({ targets: [735, 900] }))).toBeNull();
+    expect(twoTargets(loma({ targets: undefined }))).toBeNull();
+    // Without a zone he can be in already, or be waited for as one order.
+    const plain = proprJudge(loma({ side: "long", entryZone: undefined, entry: 100, stop: 95, target: 110, targets: [110, 130], own: { hold: false } }), { ...market, mid: 101 }, 25_000, empty(), at).ticket;
+    expect(plain).toMatchObject({ entry: 100, part: 110, target: 130 });
   });
   it("works that coach's zone in parts: a third at its edge, the rest resting on toward the stop, one trade's risk in all", () => {
     const at = Date.parse("2026-12-26T00:00:00Z");
