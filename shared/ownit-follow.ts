@@ -69,6 +69,9 @@ export interface OwnitSnap {
   orders: OwnitOrder[];
 }
 
+export type OwnitPage = Pick<OwnitSnap, "account" | "positions" | "orders"> & { at: number };
+export const pageOf = (snap: OwnitSnap, now: number): OwnitPage => ({ at: now, account: snap.account, positions: snap.positions, orders: snap.orders });
+
 export type StepKind = "place" | "cancel" | "exits" | "reduce" | "close";
 export interface OwnitStep {
   id: string;
@@ -157,6 +160,8 @@ export interface OwnitLive {
   readAt?: number;
   equity?: number;
   room?: number;
+  /** The last reading of the page as it was, the owner's own trades too: only to be shown, no step comes from it. */
+  page?: OwnitPage;
   n: number;
   /** Propr's trades that are on or waiting there and not here, and why. */
   /** Readings in a row with a loss limit near. */
@@ -168,11 +173,11 @@ export interface OwnitLive {
   skipped?: { id: string; at: number; source: string; coin: string; long: boolean; why: string }[];
 }
 export const emptyFollow = (): OwnitLive => ({ on: false, from: 0, account: null, size: 0, runner: null, trades: [], n: 0 });
-export const running = (d: OwnitLive) => d.trades.filter((t) => t.state !== "done");
+export const running = (d: Pick<OwnitLive, "trades">) => d.trades.filter((t) => t.state !== "done");
 
 const base = (coin: string) => coin.replace(/^.*:/, "").toUpperCase();
 /** The add-on finds a market's orders by their short name, so two that share it count as one here. */
-const sameCoin = (a: string, b: string) => base(a) === base(b);
+export const sameCoin = (a: string, b: string) => base(a) === base(b);
 /** The page shows this price: equal to within half of its last digit. */
 const shows = (a: Shown | null | undefined, b: number) => a != null && Math.abs(Number(a) - b) <= 0.5 * 10 ** -(a.split(".")[1]?.length ?? 0) + Math.abs(b) * 1e-9;
 /** A position's entry is this price: an average, so a little beside it too. */
@@ -206,9 +211,10 @@ function shareLeft(p: LiveTrade): number {
   return p.state === "open" && has != null && put > 0 ? Math.min(1, has / put) : 1;
 }
 
-const ordersOf = (snap: OwnitSnap, coin: string) => snap.orders.filter((o) => sameCoin(o.coin, coin));
-const positionsOf = (snap: OwnitSnap, coin: string) => snap.positions.filter((o) => sameCoin(o.coin, coin));
-const sameName = (a: string, b: string) => !(a.includes(":") && b.includes(":")) || a.toUpperCase() === b.toUpperCase();
+type Lists = Pick<OwnitSnap, "positions" | "orders">;
+const ordersOf = (snap: Lists, coin: string) => snap.orders.filter((o) => sameCoin(o.coin, coin));
+const positionsOf = (snap: Lists, coin: string) => snap.positions.filter((o) => sameCoin(o.coin, coin));
+export const sameName = (a: string, b: string) => !(a.includes(":") && b.includes(":")) || a.toUpperCase() === b.toUpperCase();
 interface Mine {
   order?: OwnitOrder;
   pos?: OwnitPosition;
@@ -223,7 +229,7 @@ interface Mine {
  * What on Ownit is this trade's: its limit by price and size, its position by the price it got in at and by being no
  * more than was sent. Anything else on that market is the owner's own.
  */
-function mineOf(t: FollowTrade, snap: OwnitSnap): Mine {
+export function mineOf(t: FollowTrade, snap: Lists): Mine {
   const orders = ordersOf(snap, t.coin);
   const positions = positionsOf(snap, t.coin);
   const isOrder = (o: OwnitOrder) => t.state !== "new" && !isEntered(t) && o.kind === "limit" && o.long === t.long && sameName(o.coin, t.coin) && shows(o.price, t.entry) && o.size <= t.size * 1.001;
@@ -474,7 +480,7 @@ export function followNext(doc: OwnitLive, live: ProprLive, snap: OwnitSnap, now
     doc.note = "Ownit shows another account";
     return null;
   }
-  Object.assign(doc, { readAt: now, equity: snap.equity, room: snap.room, note: undefined });
+  Object.assign(doc, { readAt: now, equity: snap.equity, room: snap.room, page: pageOf(snap, now), note: undefined });
   if (doc.step) {
     if (now - doc.step.at < FOLLOW.unanswered) return null;
     followResult(doc, doc.step.id, { ok: false, text: "No answer from the add-on." }, now);

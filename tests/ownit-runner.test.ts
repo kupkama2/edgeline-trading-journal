@@ -16,7 +16,7 @@ const page = Object.assign(new EventTarget(), { postMessage: (_: unknown) => {} 
 const origin = "http://page.test";
 vi.stubGlobal("window", page);
 vi.stubGlobal("location", { origin });
-const { followOnce, passOn } = await import("../client/src/lib/ownit-runner");
+const { followOnce, passOn, runFollow, runSeen, SEEN } = await import("../client/src/lib/ownit-runner");
 
 const snap = { account: "me", size: 100_000, equity: 100_000, room: 3_000, positions: [], orders: [] };
 const step = (over: Partial<OwnitStep>): OwnitStep => ({ id: "s1", key: "demo-1@1", do: "place", symbol: "ABC", isLong: true, entry: "100", size: "10", sl: "90", tp: "130", ...over }) as OwnitStep;
@@ -75,5 +75,88 @@ describe("passing a step to the add-on", () => {
     asked.answer = () => ({ step: null });
     expect(await followOnce("browser-1")).toEqual({ problem: null, did: false });
     expect(sent.map((m) => m.type)).toEqual(["ownit-read"]);
+  });
+});
+
+describe("showing Ownit while nothing is followed", () => {
+  const doc = { visibilityState: "hidden" };
+  let read: (() => unknown) | null = null;
+  const locks = { held: false, request: async (_: string, how: LockOptions, work: (got: object | null) => Promise<unknown>) => {
+    if (how.ifAvailable && locks.held) return work(null);
+    while (locks.held) await new Promise((r) => setTimeout(r, 100));
+    locks.held = true;
+    try { return await work({}); } finally { locks.held = false; }
+  } };
+  let stop: AbortController;
+  const go = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+  const reads = () => sent.filter((m) => m.type === "ownit-read").length;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal("document", doc);
+    vi.stubGlobal("navigator", { locks });
+    doc.visibilityState = "visible";
+    locks.held = false;
+    read = null;
+    stop = new AbortController();
+    page.postMessage = (m) => queueMicrotask(() => {
+      const said = read?.();
+      if (!said) return addOn(m as Record<string, any>);
+      sent.push(m as Record<string, any>);
+      page.dispatchEvent(Object.assign(new Event("message"), { source: page, origin, data: { source: "trade-ticket", type: "ownit-read-result", id: (m as { id: string }).id, result: said } }));
+    });
+  });
+  afterEach(async () => {
+    stop.abort();
+    await go(10_000);
+  });
+  it("reads only while Edgeline is looked at, now and then, and not where another browser just did", async () => {
+    doc.visibilityState = "hidden";
+    let last = 0;
+    const done = vi.fn();
+    void runSeen(stop.signal, () => last, done);
+    await go(60_000);
+    expect(reads()).toBe(0);
+    doc.visibilityState = "visible";
+    await go(5_000);
+    expect(asked.posts).toEqual([{ do: "seen", snap }]);
+    expect(done).toHaveBeenCalledTimes(1);
+    await go(SEEN.every - 10_000);
+    expect(reads()).toBe(1);
+    last = Date.now();
+    await go(60_000);
+    expect(reads()).toBe(1);
+    await go(SEEN.every);
+    expect(reads()).toBe(2);
+  });
+  it("tries again soon after he used Ownit, and later after any other failure", async () => {
+    read = () => ({ ok: false, text: "You are using Ownit: waiting." });
+    void runSeen(stop.signal, () => 0, () => {});
+    await go(SEEN.busy + 5_000);
+    expect(reads()).toBe(2);
+    read = () => ({ ok: false, text: "The Ownit tab was reloaded." });
+    await go(SEEN.busy + 5_000);
+    const n = reads();
+    await go(SEEN.failed - 30_000);
+    expect(reads()).toBe(n);
+    await go(40_000);
+    expect(reads()).toBe(n + 1);
+    expect(asked.posts).toEqual([]);
+  });
+  it("holds the follower back from no other tab, and reads nothing while that one runs", async () => {
+    void runSeen(stop.signal, () => 0, () => {});
+    await go(1_000);
+    expect(reads()).toBe(1);
+    doc.visibilityState = "hidden";
+    const follow = new AbortController();
+    asked.answer = () => ({ step: null });
+    void runFollow("browser-1", follow.signal, () => {});
+    await go(1_000);
+    expect(asked.posts.at(-1)).toMatchObject({ do: "next", runner: "browser-1" });
+    doc.visibilityState = "visible";
+    asked.posts = [];
+    await go(SEEN.every * 3);
+    expect(asked.posts.length).toBeGreaterThan(5);
+    expect(asked.posts.every((p) => p.do === "next")).toBe(true);
+    follow.abort();
   });
 });

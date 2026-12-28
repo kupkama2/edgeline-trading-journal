@@ -8,7 +8,8 @@ export const COACHES_HL = "Hyperliquid Coaches";
 /** What /api/call-sheet/hl-coach says of it. `sub`: the wallet. */
 export type HlCoachLive = { enabled: boolean; on: boolean; at: number | null; sub?: string | null; trades: HlTrade[]; positions: LivePosition[] };
 
-export function coachRows(d: HlCoachLive, now = Date.now()): { open: (Row & { opened?: number })[]; waiting: Row[] } {
+/** `own`: its other positions too, where no journal lists them. */
+export function coachRows(d: HlCoachLive, now = Date.now(), own = false): { open: (Row & { opened?: number })[]; waiting: Row[] } {
   const open: (Row & { opened?: number })[] = [];
   const waiting: Row[] = [];
   const view = hlView({ ...emptyHlCoach(), on: d.on, trades: d.trades, positions: d.positions, readAt: d.at ?? undefined }, d.enabled, now);
@@ -32,6 +33,12 @@ export function coachRows(d: HlCoachLive, now = Date.now()): { open: (Row & { op
       stop: stopped ? v.stop : null, r: pos && risk > 0 ? pos.pnl / risk : null, initialRisk: risk,
       liveRisk: stopped && qty != null && v.stop != null ? (side === "short" ? -1 : 1) * (v.entry - v.stop) * qty : null,
     });
+  }
+  // What the owner put on that account himself: its stop is not known here.
+  for (const p of own ? d.positions : []) {
+    if (!p.qty || d.trades.some((t) => t.state !== "done" && t.ticket.coin === p.coin && t.ticket.side === p.side)) continue;
+    const entry = p.mark - (p.pnl / p.qty) * (p.side === "short" ? -1 : 1);
+    open.push({ key: `hl-own-${p.coin}-${p.side}`, href: "/calls/hyperliquid", market: p.coin, side: p.side, source: COACHES_HL, price: entry, entry, size: p.qty, pnl: p.pnl, mark: p.mark, stop: null, target: null, r: null, guarded: true });
   }
   return { open, waiting };
 }
