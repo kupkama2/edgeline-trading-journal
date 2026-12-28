@@ -227,7 +227,7 @@ describe.skipIf(!process.env.DATABASE_URL)("whose place each read takes in the v
         vi.advanceTimersByTime(3.8 * 60_000);
         expect(lanes()).toEqual(["beside"]);
         vi.advanceTimersByTime(0.2 * 60_000);
-        expect(lanes()).toEqual(["chart"]);
+        expect(lanes()).toEqual(["late"]);
         go();
         await refreshCallSheetPrices();
       } finally {

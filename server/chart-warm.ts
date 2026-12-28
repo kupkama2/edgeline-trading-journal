@@ -27,10 +27,19 @@
  * last: a tick used to read every open trade's whole window again, because
  * an open trade's window starts earlier each minute. So while somebody is
  * at the page the timeframes a live trade is switched to are kept warm too.
+ *
+ * And on Hyperliquid the markets with a trade on, the journal's, Propr's and
+ * the coach account's, follow the venue's stream on every timeframe the
+ * Terminal has: their charts are current whenever they are opened, and a tick
+ * asks the venue nothing (`followTraded`).
  */
-import { inArray, or, and, gt, eq, isNotNull } from "drizzle-orm";
+import { inArray, notInArray, or, and, gt, eq, isNotNull } from "drizzle-orm";
 import { trades, users } from "@shared/schema";
 import { venueOfAccount } from "@shared/hyperliquid";
+import { BAR_MS, type Interval } from "./binance";
+import { hlSocket } from "./hl-socket";
+import { readLive } from "./propr-live";
+import { readHl } from "./coach-hl";
 import { candleStore, db, storageFor } from "./storage";
 import { ensureCatalogue } from "./outcomes";
 import { hyperliquidAssets } from "./hyperliquid";
@@ -84,7 +93,7 @@ export async function warmCharts(now = Date.now(), onlyUser?: number, which: "al
           const w = chartWindow(t, tf, undefined, now);
           if (seen.has(w.interval)) continue;
           seen.add(w.interval);
-          await readCandlesAt(pair, w.interval, w.from, w.to, 1200, true, false, new Turn("ahead"));
+          await readCandlesAt(pair, w.interval, w.from, w.to, 1200, true, true, new Turn("ahead"));
         }
         out.warmed += 1;
       } catch {
@@ -93,6 +102,57 @@ export async function warmCharts(now = Date.now(), onlyUser?: number, which: "al
     }
   }
   return out;
+}
+
+/** The Terminal's own timeframes, and as many bars as it opens with (/api/terminal/candles). */
+const TRADED_TFS: Interval[] = ["1m", "5m", "15m", "1h", "4h", "1d"];
+const TERMINAL_BARS = 600;
+/** So many markets at most: six streams each, of the hundred a server follows. */
+const TRADED_MAX = 12;
+/** When each traded market and timeframe was last asked for, so that a quiet market costs one read in ten minutes. */
+const tradedAt = new Map<string, number>();
+const TRADED_EVERY_MS = 10 * 60_000;
+
+/** The Hyperliquid markets with a trade on or waiting: the owner's journal, Propr and the coach account. What is on comes first. */
+export async function tradedCoins(): Promise<string[]> {
+  const guests = db.select({ id: users.id }).from(users).where(isNotNull(users.guestWallet));
+  const rows = await db.select().from(trades).where(and(inArray(trades.status, ["open", "pending"]), notInArray(trades.userId, guests)));
+  const names = rows.length ? await hyperliquidAssets().catch(() => []) : [];
+  const on: string[] = [];
+  const waiting: string[] = [];
+  for (const t of rows) {
+    if (t.scalp || venueOfAccount(t.account) !== "hyperliquid") continue;
+    const pair = pairForTradeAt(t, [], names);
+    if (pair?.venue === "hyperliquid") (t.status === "open" ? on : waiting).push(pair.symbol);
+  }
+  for (const doc of await Promise.all([readLive().catch(() => null), readHl().catch(() => null)]))
+    for (const t of doc?.trades ?? []) if (t.state !== "done") (t.state === "open" ? on : waiting).push(t.ticket.coin);
+  return Array.from(new Set([...on, ...waiting])).slice(0, TRADED_MAX);
+}
+
+/** Every traded market on every timeframe of the Terminal, read once and then kept current by the venue's stream. Nothing without the stream. */
+export async function followTraded(now = Date.now()): Promise<void> {
+  if (!hlSocket() || following) return;
+  following = true;
+  try {
+    await followAll(now);
+  } finally {
+    following = false;
+  }
+}
+let following = false;
+async function followAll(now: number): Promise<void> {
+  const coins = await tradedCoins();
+  const keep = new Set<string>();
+  for (const coin of coins)
+    for (const tf of TRADED_TFS) {
+      const key = `${coin}:${tf}`;
+      keep.add(key);
+      if (now - (tradedAt.get(key) ?? 0) < TRADED_EVERY_MS) continue;
+      tradedAt.set(key, now);
+      await readCandlesAt({ symbol: coin, market: "futures", venue: "hyperliquid" }, tf, now - BAR_MS[tf] * TERMINAL_BARS, now, 1200, true, true, new Turn("ahead")).catch(() => tradedAt.delete(key));
+    }
+  Array.from(tradedAt.keys()).forEach((k) => keep.has(k) || tradedAt.delete(k));
 }
 
 let timer: NodeJS.Timeout | null = null;
@@ -147,6 +207,8 @@ export function startChartWarm(every = Number(process.env.CHART_WARM_MS ?? "6000
       });
       // Open and waiting trades, for everyone, every tick: the first chart of a visit is then already read.
       await warmCharts(now, undefined, "live").catch((err: any) => console.error("[charts] warm live:", String(err?.message ?? err).slice(0, 200)));
+      // Not waited for: after a deploy it has every one of them to read, behind the charts.
+      void followTraded(now).catch((err: any) => console.error("[charts] follow:", String(err?.message ?? err).slice(0, 200)));
       // The day's closed ones too, for whoever is there.
       const users = Array.from(there);
       for (let i = 0; i < users.length; i++) await warmFor(users[i], now);

@@ -38,7 +38,8 @@ import {
 } from "lightweight-charts";
 import { Card } from "@/components/ui/card";
 import { useTheme } from "@/lib/theme";
-import { fetchCandlePage, useTradeCandles } from "@/lib/data";
+import { fetchCandlePage, tradeCandlesPath, useTradeCandles } from "@/lib/data";
+import { followedMarket, useLiveBars } from "@/lib/terminal";
 import { num } from "@/components/trade-shared";
 import type { TradeWithTags } from "@shared/schema";
 import { currentStop } from "@shared/stops";
@@ -220,6 +221,8 @@ const DRAG_SLOP = 3;
 /** How much fainter a level from an earlier call is drawn than one of the call being read. */
 const OLDER = 0.5;
 
+const NO_BARS: Candle[] = [];
+
 export function TradeChart({
   trade,
   draft,
@@ -239,10 +242,13 @@ export function TradeChart({
   onLevel?: (field: LevelField, price: number, done: boolean, tradeId?: number) => void;
 }) {
   const [tf, setTf] = useState<Timeframe>("auto");
-  const { data, isLoading, isFetching, isPlaceholderData } = useTradeCandles(
+  const { data, dataUpdatedAt, isLoading, isFetching, isPlaceholderData } = useTradeCandles(
     trade.id,
     tf === "auto" ? undefined : tf,
   );
+  // A trade still on is drawn live, as the Terminal draws its market.
+  const market = isPlaceholderData ? null : followedMarket(trade.status, data, dataUpdatedAt);
+  const live = useLiveBars(market?.symbol ?? null, data?.interval ?? "15m", data?.candles ?? NO_BARS, market?.feed ?? "binance", tradeCandlesPath(trade.id, tf === "auto" ? undefined : tf));
   const replay = useReplay(trade, data?.candles ?? []);
   const chartKeys = useMemo<ChartKeysOpts>(() => ({ timeframes: TIMEFRAMES.map((f) => f.id).filter((f) => f !== "auto"), onTimeframe: (f) => setTf(f as Timeframe) }), []);
 
@@ -355,8 +361,9 @@ export function TradeChart({
     );
   }
 
-  const candles = data.candles ?? [];
   const replaying = replay.on;
+  // A replay plays the bars that were there when it began.
+  const candles = replaying ? data.candles ?? NO_BARS : live;
 
   return (
     <Card className="border-card-border bg-card p-4" data-testid="trade-chart">

@@ -17,6 +17,8 @@ export interface Stream {
   url: string;
   /** Sent once open: what to send us. */
   hello?: string;
+  /** Open: what to send with, until it is no longer live. */
+  onOpen?: (send: (text: string) => void) => void;
   /** A question the venue always answers. */
   ask: string;
   onText: (text: string) => void;
@@ -25,7 +27,7 @@ export interface Stream {
 }
 
 /** Opens it; call what comes back to close it for good. */
-export function keepStream({ url, hello, ask, onText, onLive }: Stream): () => void {
+export function keepStream({ url, hello, onOpen, ask, onText, onLive }: Stream): () => void {
   let socket: WebSocket | null = null;
   let retry: ReturnType<typeof setTimeout> | null = null;
   /** When this socket was started or last said anything, and when it was asked since. */
@@ -49,6 +51,8 @@ export function keepStream({ url, hello, ask, onText, onLive }: Stream): () => v
       if (ws !== socket) return;
       spoke();
       if (hello) ws.send(hello);
+      // A connection on its way out drops what is said on it; the next one is told anew.
+      onOpen?.((text) => ws.readyState === WebSocket.OPEN && ws.send(text));
       onLive(true);
     };
     ws.onmessage = (ev) => {

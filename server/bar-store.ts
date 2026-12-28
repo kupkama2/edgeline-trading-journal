@@ -18,11 +18,22 @@
  * series that silently ended yesterday would be worse than none. The
  * caller then reads as it always did.
  *
+ * A Hyperliquid series a chart is drawn from also follows the venue's stream
+ * of that market's candles (server/hl-socket.ts), when the caller names it
+ * (`stream`). While that stream is unbroken since the last read, the series is
+ * current without asking: the venue answers only so many questions a minute,
+ * and topping up the charts of a few open trades used to take a good part of
+ * them. It is read again every half hour all the same, after any break, and as
+ * before when the stream has gone quiet. The settler never names a stream: it
+ * still asks the venue before it judges.
+ *
  * Bounded: at most SERIES_MAX series and BARS_MAX bars in all, the least
  * recently used let go first, and no series longer than PER_SERIES bars.
  */
 import type { Candle } from "@shared/binance";
 import { BAR_MS, type CandleRead, type Interval } from "./binance";
+import { parseCandleSnapshot } from "@shared/hyperliquid";
+import { hlSocket, type HlSub } from "./hl-socket";
 import { registerCache } from "./meter";
 import { Turn } from "./read-turn";
 
@@ -36,6 +47,14 @@ const BESIDE_STALE_MS = 60 * 60_000;
 
 /** How long a series is current before the next ask tops it up. */
 const FRESH_MS: Record<string, number> = { "1m": 15_000, "5m": 30_000, "15m": 60_000, "1h": 2 * 60_000, "4h": 5 * 60_000, "1d": 10 * 60_000 };
+/** How long a series kept current by the stream goes without being read again. */
+export const FOLLOWED_MS = 30 * 60_000;
+/** A stream silent this long is not trusted to be a quiet market. */
+const QUIET_MS = 5 * 60_000;
+/** A series nobody has asked for in this long lets its stream go. */
+const UNFOLLOW_MS = 15 * 60_000;
+/** How many series follow a stream at once, within what one socket may subscribe to (MAX_SUBS, server/hl-socket.ts). */
+const FOLLOW_MAX = 100;
 export const PER_SERIES = 3_000;
 /** How many bars further back than asked a read reaches: an open trade's window starts a bar earlier every few minutes, and each of those used to be a read of its own. */
 const REACH_BARS = 30;
@@ -53,12 +72,66 @@ interface Series {
   busy: Promise<boolean> | null;
   /** The read under way (`busy`): whoever else comes to wait for it joins. */
   turn: Turn | null;
+  /** The venue's stream it follows, and how to let that go. */
+  follows: { sub: HlSub; release: () => void } | null;
+  /** The last bars the stream sent, and when: put on again after a read, which may be older than they are. */
+  sent: { bar: Candle; at: number }[];
+  /** When the stream last added to it with nothing missing. */
+  toldAt: number;
 }
 
 const store = new Map<string, Series>();
 let totalBars = 0;
 registerCache("barSeries", () => store.size);
 registerCache("bars", () => totalBars);
+const followed = () => Array.from(store.values()).filter((s) => s.follows);
+registerCache("followed", () => followed().length);
+
+/** Up to when its bars are known: the last read, or what the stream added since. */
+const knownAt = (s: Series): number => Math.max(s.syncedAt, s.toldAt);
+
+/** Whether the stream has said everything since the last read, so that there is nothing to ask. */
+function streamed(s: Series, now: number): boolean {
+  const heard = s.follows && hlSocket()?.heard(s.follows.sub);
+  if (!heard || !s.bars.length) return false;
+  const bar = BAR_MS[s.interval] ?? 60_000;
+  // No bar for longer than one bar: a market nobody trades, or something missed. Read as before.
+  return s.syncedAt >= heard.since && now - s.syncedAt < FOLLOWED_MS && now - heard.lastAt < QUIET_MS && s.bars[s.bars.length - 1].t + 2 * bar > now;
+}
+
+/** Follows the venue's stream for this series, from now until nobody asks for it. */
+function follow(s: Series, sub: HlSub, now: number): void {
+  const sock = hlSocket();
+  if (!sock || s.follows) return;
+  const all = followed();
+  for (const x of all) if (now - x.usedAt > UNFOLLOW_MS) unfollow(x);
+  if (all.length >= FOLLOW_MAX && followed().length >= FOLLOW_MAX) return;
+  const release = sock.want(sub, (data) => {
+    const [bar] = parseCandleSnapshot([data]);
+    if (!bar) return;
+    const at = Date.now();
+    s.sent = [...s.sent.filter((x) => x.bar.t !== bar.t), { bar, at }].slice(-3);
+    // After a break the bars in between are still missing: held back until they have been read.
+    const heard = sock.heard(sub);
+    if (!heard || !(s.syncedAt > 0) || s.syncedAt < heard.since) return;
+    put(s, bar);
+    s.toldAt = at;
+  });
+  s.follows = { sub, release };
+}
+
+function unfollow(s: Series): void {
+  s.follows?.release();
+  s.follows = null;
+  s.sent = [];
+}
+
+/** One bar from the stream: the forming one again, or the next. */
+function put(s: Series, bar: Candle): void {
+  const last = s.bars[s.bars.length - 1];
+  if (last && bar.t === last.t) s.bars[s.bars.length - 1] = bar;
+  else setBars(s, mergeBars(s.bars, [bar]));
+}
 
 /** Later bars replace earlier ones at the same open time; the result is in order. */
 export function mergeBars(a: Candle[], b: Candle[]): Candle[] {
@@ -108,6 +181,7 @@ function evict(keep: string): void {
 function drop(key: string): void {
   const s = store.get(key);
   if (!s) return;
+  unfollow(s);
   totalBars -= s.bars.length;
   store.delete(key);
 }
@@ -120,13 +194,19 @@ function reachBack(from: number, now: number, bar: number): number {
 /** One step of bringing a series up to `from` .. now. False when the venue's answer is not one to keep. */
 async function sync(key: string, s: Series, from: number, now: number, read: BarRead, allowLateStart: boolean, chart: boolean, turn: Turn): Promise<boolean> {
   const bar = BAR_MS[s.interval] ?? 60_000;
+  const began = Date.now();
+  // The read may have been answered before the stream's last word on a bar.
+  const synced = () => {
+    s.syncedAt = now;
+    for (const x of s.sent) if (x.at >= began && x.bar.t >= s.from) put(s, x.bar);
+  };
   if (s.bars.length === 0 && s.syncedAt === 0) {
     const start = chart ? reachBack(from, now, bar) : from;
     const r = await read(start, now, allowLateStart, PER_SERIES, turn);
     if (r.source !== "api" || r.coveredTo < now - bar) return false;
     s.from = start;
     setBars(s, r.candles.slice());
-    s.syncedAt = now;
+    synced();
     return true;
   }
   if (from < s.from) {
@@ -138,12 +218,12 @@ async function sync(key: string, s: Series, from: number, now: number, read: Bar
     s.from = Math.min(s.from, start);
   }
   if (now - s.syncedAt >= (FRESH_MS[s.interval] ?? 60_000)) {
-    // From the last bar held (it may still have been forming) to now.
-    const tailFrom = s.bars.length ? s.bars[s.bars.length - 1].t : Math.max(s.from, s.syncedAt - bar);
+    // From the last bar held (it may still have been forming) to now; what the stream has put there since the last read is read too.
+    const tailFrom = s.bars.length ? Math.min(s.bars[s.bars.length - 1].t, Math.max(s.from, Math.floor(s.syncedAt / bar) * bar)) : Math.max(s.from, s.syncedAt - bar);
     const r = await read(tailFrom, now, true, PER_SERIES, turn);
     if (r.source !== "api") return false;
     setBars(s, mergeBars(s.bars, r.candles));
-    s.syncedAt = now;
+    synced();
   }
   return true;
 }
@@ -178,7 +258,7 @@ export async function liveBars(
   to: number,
   maxBars: number,
   read: BarRead,
-  opts: { staleOk?: boolean; allowLateStart?: boolean; now?: number; turn?: Turn } = {},
+  opts: { staleOk?: boolean; allowLateStart?: boolean; now?: number; turn?: Turn; stream?: HlSub } = {},
 ): Promise<CandleRead | null> {
   const now = opts.now ?? Date.now();
   const turn = opts.turn ?? new Turn();
@@ -188,17 +268,18 @@ export async function liveBars(
   if (!(to > now - bar) || (now - from) / bar > PER_SERIES) return null;
   let s = store.get(key);
   if (!s) {
-    s = { interval, bars: [], from, syncedAt: 0, usedAt: now, busy: null, turn: null };
+    s = { interval, bars: [], from, syncedAt: 0, usedAt: now, busy: null, turn: null, follows: null, sent: [], toldAt: 0 };
     store.set(key, s);
     evict(key);
   }
   s.usedAt = now;
   const covered = s.syncedAt > 0 && s.from <= from;
-  const fresh = covered && now - s.syncedAt < (FRESH_MS[interval] ?? 60_000);
+  if (opts.stream) follow(s, opts.stream, now);
+  const fresh = covered && (now - s.syncedAt < (FRESH_MS[interval] ?? 60_000) || (!!opts.stream && streamed(s, now)));
   if (fresh) return cut(s, from, to, maxBars);
   // A market's other timeframes wait longest in the venue's queue, for a read that mostly brings nothing but the forming bar.
-  const noneClosed = turn.lane === "beside" && Math.floor(now / bar) === Math.floor(s.syncedAt / bar);
-  if (covered && opts.staleOk && now - s.syncedAt < (noneClosed ? BESIDE_STALE_MS : STALE_MS)) {
+  const noneClosed = turn.lane === "beside" && Math.floor(now / bar) === Math.floor(knownAt(s) / bar);
+  if (covered && opts.staleOk && now - knownAt(s) < (noneClosed ? BESIDE_STALE_MS : STALE_MS)) {
     // Drawn now from what is held; the series catches up behind it for the next ask.
     // Whoever asked has their answer and may go; the read is still wanted.
     // Of a market's other timeframes, one somebody still waits for goes first.
@@ -258,7 +339,7 @@ export function snapshotSeries(max = 30, per = 700): SavedSeries[] {
     .map(([key, s]) => ({
       key,
       interval: s.interval,
-      syncedAt: s.syncedAt,
+      syncedAt: knownAt(s),
       bars: s.bars.slice(-per).map((k) => {
         const row = [k.t, k.o, k.h, k.l, k.c];
         if (k.v != null || k.tb != null) row.push(k.v ?? 0);
@@ -280,7 +361,7 @@ export function restoreSeries(list: SavedSeries[], now = Date.now()): number {
       .filter((r) => Array.isArray(r) && r.length >= 5 && r.every((v) => typeof v === "number" && Number.isFinite(v)))
       .map((r) => ({ t: r[0], o: r[1], h: r[2], l: r[3], c: r[4], ...(r.length > 5 ? { v: r[5] } : {}), ...(r.length > 6 ? { tb: r[6] } : {}) }));
     if (!bars.length) continue;
-    const s: Series = { interval: x.interval, bars: [], from: bars[0].t, syncedAt: Math.min(Number(x.syncedAt) || 0, now), usedAt: Math.min(Number(x.syncedAt) || 0, now), busy: null, turn: null };
+    const s: Series = { interval: x.interval, bars: [], from: bars[0].t, syncedAt: Math.min(Number(x.syncedAt) || 0, now), usedAt: Math.min(Number(x.syncedAt) || 0, now), busy: null, turn: null, follows: null, sent: [], toldAt: 0 };
     if (!s.syncedAt) continue;
     store.set(x.key, s);
     setBars(s, bars);
@@ -292,6 +373,7 @@ export function restoreSeries(list: SavedSeries[], now = Date.now()): number {
 
 /** For tests and ?refresh=1: every series let go. */
 export function forgetBars(): void {
+  store.forEach(unfollow);
   store.clear();
   totalBars = 0;
 }
