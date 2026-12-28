@@ -188,8 +188,8 @@ async function holding(doc: ProprLive, account: string, t: LiveTrade, listing: P
     const ids = idsOf(account, t);
     const its = new Set(listing.filter((o) => ids.has(o.intentId)).map((o) => o.orderId));
     const entry = idOf(account, t.at, t.id, "entry");
-    // An order that is not the trade's got it.
-    const another = fills.some((f) => f.positionId === listed!.positionId && listing.some((o) => o.orderId === f.orderId && !ids.has(o.intentId)));
+    // An order to open that is not the trade's got it. The owner may have sold some of ours.
+    const another = fills.some((f) => f.positionId === listed!.positionId && listing.some((o) => !o.reduceOnly && o.orderId === f.orderId && !ids.has(o.intentId)));
     return (
       fills.some((f) => f.positionId === listed!.positionId && !!f.orderId && its.has(f.orderId)) ||
       (t.state === "resting" && (listing.some((o) => ids.has(o.intentId) && !o.reduceOnly && num(o.cumulativeQuantity) > 0) || (!listing.some((o) => o.intentId === entry) && t.sends.some((s) => s.sent > 0 && !s.refused && s.orders[0].intentId === entry) && !another)))

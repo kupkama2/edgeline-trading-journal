@@ -490,6 +490,22 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     expect(hl.pos).toEqual({});
   });
 
+  it("goes in for a quarter of the coach's dollars with price 70% of the way to his stop, and from 90% on not at all", async () => {
+    await begin();
+    await inNow({ entry: 108, stop: 98, target: 130 });
+    expect((await trade()).ticket.risk).toBeGreaterThan(120);
+    expect((await trade()).ticket.risk).toBeLessThan(130);
+    await put(call({ id: "t2", instrument: "DEF", status: "open", entry: 59.5, stop: 49, target: 80 }));
+    await tick();
+    expect((await doc()).decisions.find((d) => d.id === "t2")).toMatchObject({ ticket: null, why: "price is too near the stop" });
+    // Back at a third of the way: put aside, and it stays so.
+    hl.marks.DEF = 56;
+    hl.bars.DEF = [{ t: Math.floor(Date.now() / 900_000) * 900_000, c: 56, l: 50 }];
+    await tick();
+    expect(hl.pos.DEF).toBeUndefined();
+    expect((await doc()).trades.find((x) => x.id === "t2")).toBeUndefined();
+  });
+
   it("moves the stop with the coach, takes his parts off once, and is out when he is", async () => {
     await begin();
     await inNow();
@@ -859,8 +875,8 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
   });
   it("says why a push was not sent and leaves the call as it was", async () => {
     await begin();
-    hl.marks.ABC = 96;
-    await inNow({ entry: 104, stop: 95 });
+    hl.marks.ABC = 99;
+    await inNow({ entry: 97, stop: 95 });
     const was = (await doc()).decisions;
     expect(was[0]).toMatchObject({ ticket: null });
     let n = 0;
