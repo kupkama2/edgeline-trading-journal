@@ -27,7 +27,7 @@ describe.skipIf(!process.env.DATABASE_URL)("the record of Propr's trades on Owni
     await sql`DELETE FROM call_sheet_docs WHERE collection = 'meta' AND id IN ('ownitLive', 'proprLive')`;
     const at = Date.now() - 60_000;
     const trade = { id: "demo-1", source: "demo", instrument: "ABC", leverage: 2, sz: 2, at, posted: at, plan: { entry: 100, stop: 90 }, state: "resting", stop: 90, took: [], sends: [], n: 0, ticket: { coin: "ABC", side: "long", entry: 100, stop: 90, target: 130, size: 10, risk: 100 } };
-    await callSheetStore.set("meta", "proprLive", JSON.stringify({ on: true, account: null, size: 0, from: 0, trades: [trade], decisions: [] }), "now");
+    await callSheetStore.set("meta", "proprLive", JSON.stringify({ on: true, account: null, size: 0, from: 0, lookedAt: Date.now(), trades: [trade], decisions: [] }), "now");
   });
 
   it("gives nothing until it is started, and then only to the browser it was started in", async () => {

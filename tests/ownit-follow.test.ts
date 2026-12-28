@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { FOLLOW, emptyFollow, followNext, followResult, ownitTicket, type OwnitLive, type OwnitOrder, type OwnitPosition, type OwnitSnap, type OwnitStep } from "@shared/ownit-follow";
+import { FOLLOW, emptyFollow, followNext, followQuiet, followResult, ownitTicket, type OwnitLive, type OwnitOrder, type OwnitPosition, type OwnitSnap, type OwnitStep } from "@shared/ownit-follow";
 import { emptyLive, type LiveTrade, type ProprLive } from "@shared/propr-live";
 
 const T0 = Date.UTC(2026, 0, 5, 12);
@@ -7,6 +7,7 @@ let now = T0;
 let doc: OwnitLive;
 let live: ProprLive;
 let snap: OwnitSnap;
+let stale = false;
 
 const propr = (over: Partial<LiveTrade> = {}, ticket: Partial<LiveTrade["ticket"]> = {}): LiveTrade => ({
   id: "2026-01-05-demo-1", source: "demo", instrument: "ABC", leverage: 2, sz: 2, at: T0 - 60_000, posted: T0 - 90_000, plan: { entry: 100, stop: 90 },
@@ -14,10 +15,14 @@ const propr = (over: Partial<LiveTrade> = {}, ticket: Partial<LiveTrade["ticket"
   ticket: { coin: "ABC", side: "long", entry: 100, stop: 90, target: 130, size: 10, risk: 100, ...ticket }, ...over,
 });
 const filled = (over: Partial<LiveTrade> = {}, q = 10, out = 0): LiveTrade => propr({ state: "open", filledAt: now, did: { a: { q, px: 100, oid: "1" }, ...(out ? { b: { q: out, px: 110, out: true as const, oid: "2" } } : {}) }, ...over });
-const order = (over: Partial<OwnitOrder> = {}): OwnitOrder => ({ coin: "ABC", long: true, kind: "limit", size: 10, price: 100, stop: 90, target: 130, ...over });
-const position = (over: Partial<OwnitPosition> = {}): OwnitPosition => ({ coin: "ABC", long: true, size: 10, entry: 100, mark: 105, stop: 90, target: 130, ...over });
+const order = (over: Partial<OwnitOrder> = {}): OwnitOrder => ({ coin: "ABC", long: true, kind: "limit", size: 10, filled: 0, price: "100", stop: "90", target: "130", ...over });
+const position = (over: Partial<OwnitPosition> = {}): OwnitPosition => ({ coin: "ABC", long: true, size: 10, entry: "100", mark: "105", stop: "90", target: "130", ...over });
 
-const look = (after = 20_000): OwnitStep | null => followNext(doc, live, snap, (now += after));
+const look = (after = 20_000): OwnitStep | null => {
+  now += after;
+  if (!stale) live.lookedAt = now;
+  return followNext(doc, live, snap, now);
+};
 /** Looks until a step comes; null after five. */
 const next = (): OwnitStep | null => {
   for (let i = 0; i < 5; i++) {
@@ -44,9 +49,10 @@ const on = () => {
 };
 
 beforeEach(() => {
+  stale = false;
   now = T0;
   doc = { ...emptyFollow(), on: true, from: T0, account: "me", size: 100_000, runner: "browser-1" };
-  live = { ...emptyLive(25_000), on: true };
+  live = { ...emptyLive(25_000), on: true, lookedAt: T0 };
   snap = { account: "me", size: 100_000, equity: 100_000, room: 3_000, positions: [], orders: [] };
 });
 
@@ -60,7 +66,7 @@ describe("taking a trade", () => {
     expect(look()).toBeNull();
     did(s, { ok: false, text: "NOT confirmed. Check Ownit." });
     expect(next()).toBeNull();
-    expect(doc.trades[0]).toMatchObject({ state: "done", why: "never seen on Ownit" });
+    expect(doc.trades[0]).toMatchObject({ state: "done", why: "NOT confirmed. Check Ownit." });
     expect(next()).toBeNull();
   });
   it("sizes the two coaches with a size of their own here to it, and nobody else", () => {
@@ -73,7 +79,7 @@ describe("taking a trade", () => {
     for (let i = 0; i < 3; i++) {
       const s = next();
       expect(s?.do).toBe("place");
-      did(s, { ok: false, text: "Ownit not ready, nothing submitted: the form didn't keep the values" });
+      did(s, { ok: false, pressed: false, text: "Ownit not ready" });
     }
     expect(next()).toBeNull();
     expect(doc.trades[0].state).toBe("done");
@@ -98,9 +104,10 @@ describe("taking a trade", () => {
     ["one Propr was in before the start", () => (live.trades = [filled({ filledAt: T0 - 1 })])],
     ["one Propr has not had answered", () => (live.trades = [propr({ sends: [{ orders: [], sent: 1, refused: "no" }] })])],
     ["one that is closing", () => (live.trades = [propr({ how: "the coach is out" })])],
-    ["on a market with an order of the owner's", () => (snap.orders = [order({ coin: "xyz:ABC", price: 50 })])],
+    ["on a market with an order of the owner's", () => (snap.orders = [order({ coin: "xyz:ABC", price: "50" })])],
     ["on a market with a position of the owner's, the other way too", () => (snap.positions = [position({ long: false })])],
     ["with too little left to the loss limit", () => (snap.room = 1_050)],
+    ["when Propr's side has not run for a while", () => ((stale = true), (live.lookedAt = T0 - FOLLOW.stale))],
     ["on another account", () => (snap.account = "other")],
     ["when switched off", () => (doc.on = false)],
   ])("does not take %s", (_, set) => {
@@ -140,7 +147,7 @@ describe("while its order waits", () => {
     look();
     expect(doc.trades[0].state).toBe("resting");
     snap.orders = [];
-    look();
+    for (let i = 0; i < FOLLOW.gone; i++) look();
     expect(doc.trades.filter((t) => t.state === "resting")).toHaveLength(0);
   });
   it("does nothing on one reading that lacks it", () => {
@@ -234,10 +241,14 @@ describe("while it is on", () => {
   });
   it("takes a stop that only the orders list shows", () => {
     snap.positions = [position({ stop: null, target: null })];
-    snap.orders = [order({ kind: "stop", price: 90, stop: null, target: null }), order({ kind: "target", price: 130, stop: null, target: null })];
+    snap.orders = [order({ kind: "stop", price: "90", stop: null, target: null }), order({ kind: "target", price: "130", stop: null, target: null })];
     expect(next()).toBeNull();
   });
   it("comes off and switches off near the loss limit", () => {
+    snap.room = 0;
+    expect(look()).toBeNull();
+    snap.room = 3_000;
+    expect(next()).toBeNull();
     snap.room = 390;
     expect(next()).toMatchObject({ do: "close" });
     expect(doc).toMatchObject({ on: false, halted: "Ownit's loss limit is near" });
@@ -263,5 +274,100 @@ describe("while it is on", () => {
     expect(next()).toBeNull();
     now += FOLLOW.rest;
     expect(next()?.do).toBe("exits");
+  });
+});
+
+describe("beside the owner's own trades on the same market", () => {
+  it.each<[string, () => void]>([
+    ["buys more there while ours waits", () => (snap.positions = [position({ size: 3, entry: "104", stop: null, target: null })])],
+    ["buys at the very same price while ours waits whole", () => (snap.positions = [position({ size: 3 })])],
+    ["has an order of his own there", () => ((snap.orders = [order(), order({ price: "80", stop: "70", size: 50 })]), (live.trades = [propr({ stop: 92 })]))],
+  ])("takes only ours back when he %s", (_, set) => {
+    placed();
+    set();
+    const s = next();
+    expect(s).toMatchObject({ do: "cancel", entry: "100", size: "10" });
+    did(s);
+    snap.orders = snap.orders.filter((o) => o.price !== "100");
+    expect(next()).toBeNull();
+    expect(next()).toBeNull();
+    expect(doc.trades).toHaveLength(0);
+  });
+  it("does not take a later position of his for ours", () => {
+    on();
+    snap.positions = [position({ size: 4, entry: "120", stop: "115", target: null })];
+    live.trades = [filled({ state: "done", closedAt: now, how: "the coach is out" })];
+    expect(next()).toBeNull();
+    expect(doc.trades[0]).toMatchObject({ state: "done", endedBy: "ownit" });
+  });
+  it("keeps two markets with one short name apart by not trading there", () => {
+    live.trades = [propr({ id: "other" }, { coin: "xyz:GOLD" })];
+    snap.orders = [];
+    snap.positions = [position({ coin: "flx:GOLD" })];
+    doc.trades = [];
+    expect(next()).toBeNull();
+  });
+});
+
+describe("the page and the loss limit", () => {
+  it("counts what waits too, and takes back what no longer fits", () => {
+    snap.room = 1_250;
+    live.trades = [1, 2, 3].map((n) => propr({ id: `t${n}`, at: T0 - 60_000 + n }, { coin: `M${n}` }));
+    did(next());
+    snap.orders = [order({ coin: "M1" })];
+    did(next());
+    snap.orders = [order({ coin: "M1" }), order({ coin: "M2" })];
+    look();
+    expect(next()).toBeNull();
+    expect(doc.skipped).toMatchObject([{ id: "t3", why: "too near the loss limit" }]);
+    snap.room = 550;
+    expect(next()).toMatchObject({ do: "cancel", symbol: "M2" });
+  });
+  it("takes a trade up again that was missing from pages not fully drawn", () => {
+    on();
+    const was = snap.positions;
+    snap.positions = [];
+    expect(next()).toBeNull();
+    expect(doc.trades[0].state).toBe("done");
+    snap.positions = was;
+    live.trades = [filled({ state: "done", closedAt: now, how: "the coach is out" })];
+    expect(next()).toMatchObject({ do: "close" });
+  });
+  it("knows its order and stop by as many decimals as are shown", () => {
+    const at = { entry: 0.12345, stop: 0.11111, target: 0.15555 };
+    live.trades = [propr({ stop: at.stop, sz: 0 }, { ...at, size: 1000, risk: 12.34 })];
+    did(next());
+    snap.orders = [order({ size: 1000, price: "0.123", stop: "0.111", target: "0.156" })];
+    expect(next()).toBeNull();
+    expect(doc.trades[0].state).toBe("resting");
+  });
+  it("does not go on with a step that changes nothing, and lets others through", () => {
+    on();
+    live.trades = [filled({ stop: 95 }), propr({ id: "other" }, { coin: "XYZ" })];
+    const seen: string[] = [];
+    for (let i = 0; i < 12; i++) {
+      const s = look();
+      if (!s) continue;
+      seen.push(s.do);
+      did(s);
+    }
+    expect(seen.filter((x) => x === "exits")).toHaveLength(FOLLOW.tries);
+    expect(seen).toContain("place");
+  });
+  it("switches off when a part or a close was only filled in", () => {
+    on();
+    live.trades = [filled({ state: "done", closedAt: now, how: "the coach is out" })];
+    did(next(), { submitted: false });
+    expect(doc).toMatchObject({ on: false, halted: expect.stringContaining("Submit automatically") });
+  });
+  it("tells the owner once when it is on here alone, and when readings stop", () => {
+    on();
+    live.trades = [filled({ filledAt: undefined, state: "done", closedAt: now, how: "not filled in time" })];
+    next();
+    next();
+    expect(doc.news).toHaveLength(1);
+    expect(followQuiet(doc, now + 60_000)).toBe(false);
+    expect(followQuiet(doc, now + 10 * 60_000)).toBe(true);
+    expect(followQuiet(doc, now + 20 * 60_000)).toBe(false);
   });
 });

@@ -16,26 +16,33 @@ export const FOLLOW = {
   unanswered: 4 * 60_000,
   /** Readings in a row without an order or position before it counts as gone. */
   gone: 3,
-  /** Refusals before a step waits `rest` between tries. */
+  /** Tries of a step still wanted after each before it waits `rest`; between those, `pause` for Ownit to show the last (ms). */
   tries: 3,
   rest: 5 * 60_000,
+  pause: 15_000,
+  /** Propr's own look at the calls may be this old and new trades are still taken (ms; it keeps the time to five minutes). */
+  stale: 12 * 60_000,
+  /** A trade that ended here is taken up again if it shows after all, this long (ms). */
+  back: 24 * 3600_000,
   /** Of the account's size, what is left to the nearer of Ownit's loss limits: below this after a new trade's risk none is taken. */
   hold: 0.01,
-  /** And below this everything of ours comes off and it switches itself off. */
+  /** And below this, three readings in a row, everything of ours comes off and it switches itself off. */
   out: 0.004,
 } as const;
 /** Dollars at risk for a coach here; anyone else's trades are Propr's size. */
 export const OWNIT_RISK: Record<string, number> = { "haven-mayne": 500, "rp-tims": 500 };
 
+/** A price as the page writes it, commas taken out: it may show fewer decimals than were sent, and how many says how near it is. */
+export type Shown = string;
 /** Ownit's page as the add-on read it. Markets by their name on Hyperliquid where the page gives it, else without the "xyz:". */
 export interface OwnitPosition {
   coin: string;
   long: boolean;
   size: number;
-  entry: number;
-  mark: number;
-  stop: number | null;
-  target: number | null;
+  entry: Shown;
+  mark: Shown;
+  stop: Shown | null;
+  target: Shown | null;
 }
 export interface OwnitOrder {
   coin: string;
@@ -43,9 +50,11 @@ export interface OwnitOrder {
   /** "limit" waits to get in, "close" is a limit that takes some off. */
   kind: "limit" | "stop" | "target" | "close" | "other";
   size: number;
-  price: number | null;
-  stop: number | null;
-  target: number | null;
+  /** Share of it filled, 0 to 1. */
+  filled: number;
+  price: Shown | null;
+  stop: Shown | null;
+  target: Shown | null;
 }
 export interface OwnitSnap {
   account: string;
@@ -94,12 +103,18 @@ export interface FollowTrade {
   gone?: number;
   /** Readings in a row its position had no stop. */
   bare?: number;
+  /** Its order was seen waiting on Ownit: what it fills at is then its own price. */
+  seen?: true;
+  /** Readings in a row in which a position lay beside its order while none of that had filled: the owner's, whatever its price. */
+  beside?: number;
   /** Its order was taken back by us: once it is off the list the trade is forgotten, and the same call may come again. */
   pulled?: true;
-  /** Refusals in a row by kind of step, and when the next may go. */
+  /** Steps in a row by kind that left it still wanted, and when the next may go. */
   no?: Partial<Record<StepKind, { n: number; next: number }>>;
   /** Propr's own trade ended for a reason that is only Propr's: this one is left to its stop and target. */
   alone?: true;
+  /** What the owner was told of it already. */
+  told?: string[];
   /** Why it was closed by a step of ours: how Propr's ended, a loss limit, or no stop. */
   out?: string;
   /** What is in the way, or how it ended, and whose doing the end was: a step of ours after Propr's, or Ownit's own stop, target or owner. */
@@ -131,15 +146,23 @@ export interface OwnitLive {
   room?: number;
   n: number;
   /** Propr's trades that are on or waiting there and not here, and why. */
+  /** Readings in a row with a loss limit near. */
+  low?: number;
+  /** Words for the owner, sent and emptied by the server. */
+  news?: string[];
+  /** The reading after which he was told that no more came. */
+  quiet?: number;
   skipped?: { id: string; at: number; source: string; coin: string; long: boolean; why: string }[];
 }
 export const emptyFollow = (): OwnitLive => ({ on: false, from: 0, account: null, size: 0, runner: null, trades: [], n: 0 });
 export const running = (d: OwnitLive) => d.trades.filter((t) => t.state !== "done");
 
 const base = (coin: string) => coin.replace(/^.*:/, "").toUpperCase();
-/** One market: by its full name where both have it, for two venues may list the same letters. */
-const sameCoin = (a: string, b: string) => (a.includes(":") && b.includes(":") ? a.toUpperCase() === b.toUpperCase() : base(a) === base(b));
-const near = (a: number | null | undefined, b: number, tol = 2e-4) => a != null && Math.abs(a - b) <= Math.abs(b) * tol;
+/** The add-on finds a market's orders by their short name, so two that share it count as one here. */
+const sameCoin = (a: string, b: string) => base(a) === base(b);
+/** The page shows this price: equal to within half of its last digit. */
+const shows = (a: Shown | null | undefined, b: number) => a != null && Math.abs(Number(a) - b) <= 0.5 * 10 ** -(a.split(".")[1]?.length ?? 0) + Math.abs(b) * 1e-9;
+const near = (a: number, b: number, tol = 1e-6) => Math.abs(a - b) <= Math.abs(b) * tol;
 /** Reasons that are of Propr's account or its rules and say nothing of the trade. */
 const PROPR_ONLY = /^(its stop was refused|the challenge ended|loss limit|switched off|the day's loss limit is reached|never reached Propr|refused)/;
 
@@ -170,42 +193,92 @@ function shareLeft(p: LiveTrade): number {
 
 const ordersOf = (snap: OwnitSnap, coin: string) => snap.orders.filter((o) => sameCoin(o.coin, coin));
 const positionsOf = (snap: OwnitSnap, coin: string) => snap.positions.filter((o) => sameCoin(o.coin, coin));
-const isOurs = (o: OwnitOrder, t: FollowTrade) => o.kind === "limit" && o.long === t.long && near(o.price, t.entry) && o.size <= t.size * 1.001;
-/** The owner has something of his own on that market. Nothing there is told apart on Ownit, so it is then left alone. */
-function mixed(t: FollowTrade, snap: OwnitSnap): boolean {
-  const pos = positionsOf(snap, t.coin);
-  const orders = ordersOf(snap, t.coin);
-  if (t.state === "new") return pos.length + orders.length > 0;
-  const mine = orders.filter((o) => isOurs(o, t));
-  const exits = (o: OwnitOrder) => (o.kind === "stop" || o.kind === "target") && o.long === t.long && pos.length > 0;
-  return pos.some((p) => p.long !== t.long || p.size > t.size * 1.001) || mine.length > 1 || orders.some((o) => !isOurs(o, t) && !exits(o));
+const sameName = (a: string, b: string) => !(a.includes(":") && b.includes(":")) || a.toUpperCase() === b.toUpperCase();
+interface Mine {
+  order?: OwnitOrder;
+  pos?: OwnitPosition;
+  /** The owner has something of his own on that market. */
+  mixed: boolean;
+  /** A position on its side that is more than ours. */
+  grown: boolean;
 }
+/**
+ * What on Ownit is this trade's: its limit by price and size, its position by the price it got in at and by being no
+ * more than was sent. Anything else on that market is the owner's own.
+ */
+function mineOf(t: FollowTrade, snap: OwnitSnap): Mine {
+  const orders = ordersOf(snap, t.coin);
+  const positions = positionsOf(snap, t.coin);
+  const isOrder = (o: OwnitOrder) => t.state !== "new" && o.kind === "limit" && o.long === t.long && sameName(o.coin, t.coin) && shows(o.price, t.entry) && o.size <= t.size * 1.001;
+  const its = orders.filter(isOrder);
+  const order = its[0];
+  const waiting = order ? order.size * (1 - order.filled) : 0;
+  const isPos = (p: OwnitPosition) => {
+    if (t.state === "new" || (t.beside ?? 0) >= 2 || p.long !== t.long || !sameName(p.coin, t.coin) || p.size + waiting > t.size * 1.001) return false;
+    const px = Number(p.entry);
+    // No more than it was: the price it got in at does not move. Before that, never worse than its limit, and at it once that had waited.
+    if (t.fill != null && t.left != null && p.size <= t.left * 1.001) return near(px, t.fill, 1e-3);
+    return t.seen ? near(px, t.entry, 1e-3) : (px - t.entry) * (t.long ? 1 : -1) <= t.entry * 5e-4;
+  };
+  const pos = positions.find(isPos);
+  const exit = (o: OwnitOrder) => (o.kind === "stop" || o.kind === "target") && o.long === t.long && !!pos && sameName(o.coin, t.coin);
+  return {
+    order,
+    pos,
+    mixed: positions.some((p) => p !== pos) || its.length > 1 || orders.some((o) => !isOrder(o) && !exit(o)),
+    grown: !pos && positions.some((p) => p.long === t.long && p.size > (t.left ?? 0) * 1.001),
+  };
+}
+const stopsOf = (t: FollowTrade, snap: OwnitSnap, kind: "stop" | "target") => ordersOf(snap, t.coin).filter((o) => o.kind === kind && o.long === t.long);
+
+/** Once for each trade and matter. */
+function tell(doc: OwnitLive, t: FollowTrade, what: string): void {
+  if (t.told?.includes(what)) return;
+  t.told = [...(t.told ?? []), what];
+  (doc.news ??= []).push(`${base(t.coin)} ${t.long ? "long" : "short"}: ${what}`);
+}
+const OWN = "your own trade is on that market";
 
 /** Bring what is kept of each trade in line with what Ownit shows. */
 function look(doc: OwnitLive, snap: OwnitSnap, now: number): void {
+  // Ended here, and there after all: a page not fully drawn was read, or it was slow to show.
+  for (const t of doc.trades) {
+    if (t.state !== "done" || now - (t.doneAt ?? 0) > FOLLOW.back || running(doc).some((x) => sameCoin(x.coin, t.coin))) continue;
+    const as: FollowTrade = { ...t, state: "open", left: t.held };
+    const { order, pos } = mineOf(as, snap);
+    const whole = (size: number) => near(size, t.size, 1e-3);
+    if (pos && (t.fill != null || whole(pos.size))) Object.assign(t, { state: "open", left: pos.size });
+    else if (order && whole(order.size)) t.state = "resting";
+    else continue;
+    Object.assign(t, { doneAt: undefined, endedBy: undefined, why: undefined, gone: 0 });
+  }
   for (const t of running(doc)) {
-    if (t.state === "new" || doc.step?.key === keyOf(t)) continue;
-    const pos = positionsOf(snap, t.coin).find((p) => p.long === t.long);
-    const order = ordersOf(snap, t.coin).find((o) => isOurs(o, t));
+    if (t.state === "new") continue;
+    const { order, pos, grown } = mineOf(t, snap);
+    // The two lists are read a moment apart, so once says nothing.
+    if (t.state === "resting" && order) t.beside = order.filled === 0 && positionsOf(snap, t.coin).some((x) => x.long === t.long) ? (t.beside ?? 0) + 1 : 0;
     if (pos) {
       if (t.state !== "open") Object.assign(t, { state: "open", openedAt: now });
-      t.left = Math.min(pos.size, t.size);
-      t.fill = pos.entry;
-      t.held = Math.max(t.held ?? 0, Math.min(pos.size, t.size));
-      const stop = pos.stop ?? ordersOf(snap, t.coin).find((o) => o.kind === "stop" && o.long === t.long)?.price ?? null;
-      t.bare = stop == null ? (t.bare ?? 0) + 1 : 0;
-      t.gone = 0;
+      Object.assign(t, { left: pos.size, fill: Number(pos.entry), held: Math.max(t.held ?? 0, pos.size), gone: 0 });
+      t.bare = pos.stop == null && !stopsOf(t, snap, "stop").length ? (t.bare ?? 0) + 1 : 0;
     } else if (order && t.state !== "open") {
-      t.state = "resting";
+      Object.assign(t, { state: "resting", seen: true, gone: 0 });
+    } else if (t.state === "open" && grown) {
+      // He added to it: not over, and not ours alone any more.
       t.gone = 0;
     } else {
       t.gone = (t.gone ?? 0) + 1;
-      if (t.pulled && !order && t.state === "resting") {
+      if (t.gone < FOLLOW.gone || order) continue;
+      if (t.pulled && t.state === "resting") {
         doc.trades = doc.trades.filter((x) => x !== t);
         continue;
       }
-      if (t.gone < FOLLOW.gone || order) continue;
-      Object.assign(t, { state: "done", doneAt: now, ...(t.state === "open" ? { left: 0, endedBy: t.out ? "propr" : "ownit" } : {}), why: t.state === "open" ? t.out ?? "stop, target or closed on Ownit" : t.state === "sent" ? "never seen on Ownit" : "gone from Ownit" });
+      if (t.state === "open") Object.assign(t, { state: "done", doneAt: now, left: 0, endedBy: t.out ? "propr" : "ownit", why: t.out ?? "stop, target or closed on Ownit" });
+      else {
+        const why = t.state === "sent" ? "never seen on Ownit" : "gone from Ownit";
+        Object.assign(t, { state: "done", doneAt: now, why: t.state === "sent" && t.why ? t.why : why });
+        tell(doc, t, `its order was ${why}`);
+      }
     }
   }
 }
@@ -225,13 +298,11 @@ function twin(t: FollowTrade, live: ProprLive): LiveTrade | null {
   return again;
 }
 
-/** What is to be done now for one trade that is running here, the most pressing first. */
-function wants(t: FollowTrade, doc: OwnitLive, live: ProprLive, snap: OwnitSnap, now: number): Omit<OwnitStep, "id">[] {
-  const at = { key: keyOf(t), symbol: t.coin, isLong: t.long };
+/** What is to be done now for one trade that is running here, the most pressing first. `tight`: the loss limit has no room for its order. */
+function wants(t: FollowTrade, doc: OwnitLive, live: ProprLive, snap: OwnitSnap, now: number, tight: boolean): Omit<OwnitStep, "id">[] {
   const p = twin(t, live);
-  at.key = keyOf(t);
-  const order = ordersOf(snap, t.coin).find((o) => isOurs(o, t));
-  const pos = positionsOf(snap, t.coin).find((x) => x.long === t.long);
+  const at = { key: keyOf(t), symbol: t.coin, isLong: t.long };
+  const { order, pos, mixed, grown } = mineOf(t, snap);
   const cancel = order ? [{ ...at, do: "cancel" as const, entry: hlWire(t.entry), size: hlWire(order.size) }] : [];
   const out = !!doc.flat;
 
@@ -241,16 +312,18 @@ function wants(t: FollowTrade, doc: OwnitLive, live: ProprLive, snap: OwnitSnap,
   const tooLate = !!p?.filledAt && now - p.filledAt > FOLLOW.late;
   const was = p && ownitTicket(p);
   const changed = p?.state === "resting" && !!was && !("t" in was && near(was.t.entry, t.entry) && near(was.t.size, t.size, 1e-3));
-  if (t.state === "resting") return out || !doc.on || over || left < 0.999 || tooLate || changed || (was && !("t" in was)) ? cancel : exits();
+  // Beside something of the owner's it would fill into his: taken back too.
+  if (t.state === "resting") return t.pulled || mixed || tight || out || !doc.on || over || left < 0.999 || tooLate || changed || (was && !("t" in was)) ? cancel : exits();
   if (t.state !== "open") return [];
-  // Closed with some of its order still waiting: that would get in again.
-  if (!pos) return cancel;
 
   t.why = undefined;
-  if (mixed(t, snap)) {
-    t.why = "your own is on that market too";
-    return [];
+  if (mixed) {
+    t.why = OWN;
+    if (pos || grown) tell(doc, t, "yours is on that market too, so this one is left to you");
+    return cancel;
   }
+  // Closed with some of its order still waiting: that would get in again.
+  if (!pos) return cancel;
   const close = (why: string) => {
     t.out = why;
     return [...cancel, { ...at, do: "close" as const, pct: 100 }];
@@ -261,11 +334,12 @@ function wants(t: FollowTrade, doc: OwnitLive, live: ProprLive, snap: OwnitSnap,
   if ((t.bare ?? 0) >= FOLLOW.gone) return close("it had no stop");
   if (p?.how && PROPR_ONLY.test(p.how)) t.alone = true;
   // Missing, its order was taken back there before it filled, and that is no word of the coach's.
-  if (t.alone || !p) return cancel;
-  if (p.state === "done") {
-    if (p.filledAt || p.how === "the coach is out") return close(p.how ?? "closed on Propr");
+  const alone = () => {
+    tell(doc, t, "on here and not on Propr, so only its own stop and target close it");
     return cancel;
-  }
+  };
+  if (t.alone || !p) return alone();
+  if (p.state === "done") return p.filledAt || p.how === "the coach is out" ? close(p.how ?? "closed on Propr") : alone();
   if (p.state === "resting") return exits();
   if (p.how) return close(p.how);
   if (left < 0.999 && cancel.length) return cancel;
@@ -282,16 +356,28 @@ function wants(t: FollowTrade, doc: OwnitLive, live: ProprLive, snap: OwnitSnap,
     const stop = hlPrice(p.stop, sz);
     const target = targetOf(p);
     const tp = target == null ? null : hlPrice(target, sz);
-    const has = pos
-      ? { stop: pos.stop ?? ordersOf(snap, t.coin).find((o) => o.kind === "stop")?.price ?? null, target: pos.target ?? ordersOf(snap, t.coin).find((o) => o.kind === "target")?.price ?? null }
-      : { stop: order?.stop ?? null, target: order?.target ?? null };
-    const sl = has.stop != null && !near(has.stop, stop) ? hlWire(stop) : undefined;
-    const to = tp != null && has.target != null && !near(has.target, tp) ? hlWire(tp) : undefined;
+    // Every one there is: the position's, those listed as orders, and that of what still waits.
+    const of = (kind: "stop" | "target") => [pos?.[kind], ...(pos ? stopsOf(t, snap, kind).map((o) => o.price) : []), order?.[kind]].filter((x): x is Shown => x != null);
+    const sl = of("stop").some((x) => !shows(x, stop)) ? hlWire(stop) : undefined;
+    const to = tp != null && of("target").some((x) => !shows(x, tp)) ? hlWire(tp) : undefined;
     // What is kept says what stands, once it does.
     if (!sl) t.stop = stop;
     if (!to && tp != null) t.target = tp;
     return sl || to ? [{ ...at, do: "exits", ...(sl ? { sl } : {}), ...(to ? { tp: to } : {}) }] : [];
   }
+}
+
+/** Dollars it may still lose. */
+export const riskNow = (t: FollowTrade) => Math.max(0, (t.entry - t.stop) * (t.long ? 1 : -1)) * (t.state === "open" ? t.left ?? t.size : t.size);
+/** Orders waiting that the room to the loss limit no longer carries beside what is on, the newest first to go. */
+function overRoom(doc: OwnitLive, snap: OwnitSnap): Set<FollowTrade> {
+  const all = running(doc);
+  let sum = all.filter((t) => t.state !== "resting").reduce((x, t) => x + riskNow(t), 0);
+  return new Set(all.filter((t) => t.state === "resting").sort((a, b) => a.at - b.at).filter((t) => {
+    if (snap.room - sum - riskNow(t) < FOLLOW.out * snap.size) return true;
+    sum += riskNow(t);
+    return false;
+  }));
 }
 
 /** Trades of Propr's not here yet, as they would be sent; of the others, why not. */
@@ -306,6 +392,10 @@ function take(doc: OwnitLive, live: ProprLive, snap: OwnitSnap, now: number): vo
     if (doc.trades.some((t) => t.id === p.id)) continue;
     const no = (why: string) => doc.skipped!.push({ id: p.id, at: p.at, source: p.source, coin: p.ticket.coin, long: p.ticket.side === "long", why });
     if (!doc.on) continue;
+    if (now - (live.lookedAt ?? 0) > FOLLOW.stale) {
+      no("Propr's side is not running");
+      continue;
+    }
     if (p.state === "open" && ((p.filledAt ?? 0) < doc.from || now - p.filledAt! >= FOLLOW.late || shareLeft(p) < 0.999)) {
       no("on before this could join");
       continue;
@@ -323,13 +413,12 @@ function take(doc: OwnitLive, live: ProprLive, snap: OwnitSnap, now: number): vo
       continue;
     }
     const t: FollowTrade = { id: p.id, at: p.at, source: p.source, coin: p.ticket.coin, long: p.ticket.side === "long", ...k.t, state: "new", ...(tried.has(keyOf(p)) ? { no: tried.get(keyOf(p)) } : {}) };
-    if (mixed(t, snap)) {
-      no("your own trade is on that market");
+    if (mineOf(t, snap).mixed) {
+      no(OWN);
       continue;
     }
-    // What is on already may still go to its stop the same day.
-    const onNow = running(doc).filter((x) => x.state === "open").reduce((s, x) => s + Math.max(0, (x.entry - x.stop) * (x.long ? 1 : -1)) * (x.left ?? x.size), 0);
-    if (snap.room - onNow - t.risk < FOLLOW.hold * snap.size) {
+    // All of them, on and waiting, may go to their stops the same day.
+    if (snap.room - running(doc).reduce((x, y) => x + riskNow(y), 0) - t.risk < FOLLOW.hold * snap.size) {
       no("too near the loss limit");
       continue;
     }
@@ -352,17 +441,22 @@ export function followNext(doc: OwnitLive, live: ProprLive, snap: OwnitSnap, now
     followResult(doc, doc.step.id, { ok: false, text: "No answer from the add-on." }, now);
   }
   look(doc, snap, now);
-  if ((doc.on || running(doc).length) && !doc.halted && snap.room < FOLLOW.out * snap.size) Object.assign(doc, { on: false, flat: true, halted: "Ownit's loss limit is near" });
+  doc.low = snap.room < FOLLOW.out * snap.size ? (doc.low ?? 0) + 1 : 0;
+  if ((doc.on || running(doc).length) && !doc.flat && doc.low >= FOLLOW.gone) Object.assign(doc, { on: false, flat: true, halted: "Ownit's loss limit is near" });
   take(doc, live, snap, now);
 
   const list: Omit<OwnitStep, "id">[] = [];
+  const tight = overRoom(doc, snap);
   const free = (t: FollowTrade, what: StepKind) => now >= (t.no?.[what]?.next ?? 0);
-  for (const t of running(doc)) {
+  for (const t of running(doc).sort((a, b) => a.at - b.at)) {
     if (t.state === "new") {
       if (free(t, "place")) list.push({ key: keyOf(t), do: "place", symbol: t.coin, isLong: t.long, entry: hlWire(t.entry), size: hlWire(t.size), sl: hlWire(t.stop), tp: hlWire(t.target) });
     } else {
       // One at a time for each trade: the next is worked out from the reading after it.
-      const first = wants(t, doc, live, snap, now).find((s) => free(t, s.do));
+      const its = wants(t, doc, live, snap, now, tight.has(t));
+      // Done, and seen to be: its next one starts over.
+      for (const k of Object.keys(t.no ?? {}) as StepKind[]) if (!its.some((s) => s.do === k)) delete t.no![k];
+      const first = its.find((s) => free(t, s.do));
       if (first) list.push(first);
     }
   }
@@ -382,38 +476,53 @@ export function followNext(doc: OwnitLive, live: ProprLive, snap: OwnitSnap, now
   return step;
 }
 
-/** Said by the add-on only where Ownit's button was not pressed. */
-const NOT_PRESSED = /^(Ownit not ready, nothing submitted|Open app\.ownit\.xyz|Couldn't reach the Ownit tab|The ticket is not complete|No Ownit tab|You are using Ownit)/;
 export interface StepAnswer {
   ok: boolean;
   text: string;
+  /** Said by the add-on itself: false where Ownit's button was surely not pressed. */
+  pressed?: boolean;
   submitted?: boolean;
   none?: boolean;
 }
+const SUBMIT_OFF = "the add-on's \"Submit automatically\" is off";
 /** What the add-on said of a step. Only the next reading of Ownit says what is there; this says whether it may go again. */
 export function followResult(doc: OwnitLive, id: string, r: StepAnswer, now: number): void {
   const step = doc.step;
   if (!step || step.id !== id) return;
   doc.step = undefined;
-  doc.wanted = {};
+  doc.wanted = Object.fromEntries(Object.entries(doc.wanted ?? {}).filter(([k]) => JSON.parse(k)[0] !== step.key));
   const t = doc.trades.find((x) => keyOf(x) === step.key);
   if (!t) return;
-  if (r.ok && !r.none && !(step.do === "place" && r.submitted === false)) {
-    if (t.no) delete t.no[step.do];
+  // Also after an ok: only a reading in which it is no longer wanted ends the count.
+  const n = (t.no?.[step.do]?.n ?? 0) + 1;
+  t.no = { ...t.no, [step.do]: { n, next: now + (n >= FOLLOW.tries ? FOLLOW.rest : r.pressed === false ? 0 : FOLLOW.pause) } };
+  if (r.ok && r.submitted === false) {
+    // Filled in and not pressed: the add-on does not submit by itself.
+    Object.assign(doc, { on: false, halted: SUBMIT_OFF });
+    if (step.do === "place") Object.assign(t, { state: "done", doneAt: now, why: SUBMIT_OFF });
+    return;
+  }
+  if (r.ok && !r.none) {
     if (step.do === "cancel" && t.state === "resting") t.pulled = true;
     return;
   }
-  const n = (t.no?.[step.do]?.n ?? 0) + 1;
-  t.no = { ...t.no, [step.do]: { n, next: n >= FOLLOW.tries ? now + FOLLOW.rest : now } };
   t.why = r.text.slice(0, 200);
-  if (step.do !== "place") return;
-  if (r.ok) {
-    // Filled in and not pressed: the add-on does not submit by itself.
-    Object.assign(t, { state: "done", doneAt: now });
-    Object.assign(doc, { on: false, halted: "the add-on's \"Submit automatically\" is off" });
-  } else if (NOT_PRESSED.test(r.text)) {
+  if (step.do !== "place") {
+    if (n === FOLLOW.tries) tell(doc, t, `${{ cancel: "its order could not be cancelled", exits: "its stop could not be moved", reduce: "no part could be taken off", close: "it could not be closed", place: "" }[step.do]}. Look at Ownit. ${t.why}`);
+    return;
+  }
+  if (r.pressed === false) {
     if (/not listed/.test(r.text) || n >= FOLLOW.tries) Object.assign(t, { state: "done", doneAt: now });
     else t.state = "new";
   }
   // Pressed, or not known: it stays "sent" until Ownit shows it, and is never sent a second time.
+}
+
+/** Told once when readings stop while something is on or waiting: nothing here follows the coach then. */
+export function followQuiet(doc: OwnitLive, now: number, after = 6 * 60_000): boolean {
+  const on = running(doc).filter((t) => t.state !== "new").length;
+  if (!on || !doc.readAt || now - doc.readAt < after || doc.quiet === doc.readAt) return false;
+  doc.quiet = doc.readAt;
+  (doc.news ??= []).push(`not read since ${new Date(doc.readAt).toISOString().slice(11, 16)} UTC, ${on} on or waiting there. Open Edgeline and Ownit in the browser it was started in.`);
+  return true;
 }

@@ -5,7 +5,7 @@
  */
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
-import { emptyFollow, followNext, followResult, running, type OwnitLive } from "@shared/ownit-follow";
+import { emptyFollow, followNext, followResult, followQuiet, running, type OwnitLive } from "@shared/ownit-follow";
 import { sql } from "./db";
 import { readLive } from "./propr-live";
 import { callSheetStore } from "./storage";
@@ -24,36 +24,49 @@ async function readFollow(): Promise<OwnitLive> {
   return d;
 }
 /** Read, change and save it as the only one doing so. Null when another is at it. */
-async function change<T>(fn: (d: OwnitLive) => Promise<T> | T): Promise<T | null> {
+async function change<T>(fn: (d: OwnitLive) => Promise<T> | T, needed: (got: T) => boolean = () => true): Promise<T | null> {
   const got = (await sql.begin(async (tx) => {
     const [row] = await tx<{ got: boolean }[]>`SELECT pg_try_advisory_xact_lock(${LOCK}) AS got`;
     if (!row?.got) return null;
     const d = await readFollow();
     const halted = d.halted;
     const out = await fn(d);
+    if (!needed(out)) return { out };
+    const news = [...(d.halted && d.halted !== halted ? [`switched off, ${d.halted}`] : []), ...(d.news ?? [])];
+    d.news = undefined;
     await callSheetStore.set("meta", "ownitLive", JSON.stringify(d), new Date().toISOString());
-    if (d.halted && d.halted !== halted) void sendTelegram(`Ownit: switched off, ${d.halted}`).catch(() => false);
+    for (const x of news) void sendTelegram(`Ownit: ${x}`).catch(() => false);
     return { out };
   })) as { out: T } | null;
   return got && got.out;
 }
 
+/** The browser it runs in may be closed, and then nothing asks: looked at here every minute. */
+export function startOwnitWatch(everyMs = 60_000): void {
+  setInterval(() => {
+    void readFollow()
+      .then((d) => (followQuiet(d, Date.now()) ? change((x) => followQuiet(x, Date.now()), (said) => said) : null))
+      .catch((err) => console.error(`[ownit] ${said(err)}`));
+  }, everyMs).unref();
+}
+
 const px = z.number().finite().nonnegative();
+const shown = z.string().max(30).regex(/^\d+(\.\d+)?$/);
 const market = { coin: z.string().min(1).max(40), long: z.boolean(), size: px };
 const snapshot = z.object({
   account: z.string().min(4).max(60),
   size: z.number().positive(),
   equity: z.number().positive(),
   room: px,
-  positions: z.array(z.object({ ...market, entry: px, mark: px, stop: px.nullable(), target: px.nullable() })).max(200),
-  orders: z.array(z.object({ ...market, kind: z.enum(["limit", "stop", "target", "close", "other"]), price: px.nullable(), stop: px.nullable(), target: px.nullable() })).max(500),
+  positions: z.array(z.object({ ...market, entry: shown, mark: shown, stop: shown.nullable(), target: shown.nullable() })).max(200),
+  orders: z.array(z.object({ ...market, kind: z.enum(["limit", "stop", "target", "close", "other"]), filled: z.number().min(0).max(1), price: shown.nullable(), stop: shown.nullable(), target: shown.nullable() })).max(500),
 });
 const runner = z.string().min(8).max(64);
 const press = z.discriminatedUnion("do", [
   z.object({ do: z.literal("start"), runner, snap: snapshot }),
   z.object({ do: z.literal("stop") }),
   z.object({ do: z.literal("next"), runner, snap: snapshot }),
-  z.object({ do: z.literal("result"), runner, id: z.string().max(60), result: z.object({ ok: z.boolean(), text: z.string().max(2000), submitted: z.boolean().optional(), none: z.boolean().optional() }) }),
+  z.object({ do: z.literal("result"), runner, id: z.string().max(60), result: z.object({ ok: z.boolean(), text: z.string().max(2000), pressed: z.boolean().optional(), submitted: z.boolean().optional(), none: z.boolean().optional() }) }),
 ]);
 
 export function registerOwnitFollowRoutes(app: Express): void {
@@ -78,9 +91,13 @@ export function registerOwnitFollowRoutes(app: Express): void {
           return {};
         }
         if (w.do === "start") {
-          if (d.account && d.account !== w.snap.account && running(d).length) return { message: "It still has trades on another Ownit account." };
+          if (d.account && d.account !== w.snap.account) {
+            if (d.on) return { message: "Ownit shows another account than it was started on. Stop first." };
+            // Those stay with their own stops and targets where they are.
+            for (const t of running(d)) Object.assign(t, { state: "done", doneAt: 0, why: "on another Ownit account" });
+          }
           if (!d.on) d.from = now;
-          Object.assign(d, { on: true, runner: w.runner, account: w.snap.account, size: w.snap.size, halted: undefined, flat: undefined, note: undefined, wanted: {} });
+          Object.assign(d, { on: true, runner: w.runner, account: w.snap.account, size: w.snap.size, halted: undefined, flat: undefined, low: 0, note: undefined, wanted: {} });
           return {};
         }
         if (d.runner !== w.runner) return { message: "Ownit is followed from another browser." };
