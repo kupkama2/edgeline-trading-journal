@@ -45,6 +45,9 @@ export function closedText(t: ToldTrade): string {
   return head + (r != null ? ` · ${r > 0 ? "+" : r < 0 ? "−" : ""}${Math.abs(r).toFixed(1)}R` : "") + (t.account ? `\n${t.account}` : "");
 }
 
+/** Whose price an alert watches: the source the chart it was set on is drawn from. 'sheet' is the index futures, a quarter hour late. */
+export type AlertFeed = "hyperliquid" | "binance" | "sheet";
+
 export interface PriceAlert {
   id: number;
   coin: string;
@@ -54,6 +57,7 @@ export interface PriceAlert {
   text: string;
   /** Waits for a candle of this timeframe to close past the price. */
   closeTf?: string | null;
+  feed?: string | null;
 }
 
 /** The timeframes a close can be waited for on, as Hyperliquid names them. */
@@ -72,4 +76,15 @@ export function closeHit(a: Pick<PriceAlert, "price" | "side">, tf: AlertCloseTf
   const k = done[done.length - 1];
   return k && alertHit(a, k.c) ? k.c : null;
 }
-export const alertText = (a: PriceAlert, mid: number): string => `${a.coin} ${a.closeTf ? `${a.closeTf} close ${a.side}` : a.side === "above" ? "up to" : "down to"} ${px(a.price)}${a.text.trim() ? `\n${a.text.trim()}` : ""}\nnow ${px(mid)}`;
+/**
+ * A delayed market, read every so often: did any candle later than the last one `seen` trade at the price? The
+ * wick counts, or a touch between two reads would be missed. Earlier candles do not count: the alert may be set
+ * back to where the price just was. The one still forming then counts once it goes further than it had (`seen.ex`). Returns the last price.
+ */
+export function wickHit(a: Pick<PriceAlert, "price" | "side">, bars: { t: number; h: number; l: number; c: number }[], seen: { t: number; ex?: number | null }): number | null {
+  const up = a.side === "above";
+  const further = (k: { h: number; l: number }) => seen.ex != null && (up ? k.h > seen.ex : k.l < seen.ex);
+  const later = bars.filter((k) => k.t > seen.t || (k.t === seen.t && further(k)));
+  return later.some((k) => alertHit(a, up ? k.h : k.l)) ? later[later.length - 1].c : null;
+}
+export const alertText = (a: PriceAlert, mid: number): string => `${a.coin} ${a.closeTf ? `${a.closeTf} close ${a.side}` : a.side === "above" ? "up to" : "down to"} ${px(a.price)}${a.text.trim() ? `\n${a.text.trim()}` : ""}\nnow ${px(mid)}${a.feed === "sheet" ? " (15 min late)" : ""}`;

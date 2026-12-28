@@ -1,5 +1,6 @@
 /** The Terminal on Hyperliquid: what the page asks the server (server/terminal-hl.ts). */
 import type { EntryContext } from "@shared/entry-context";
+import type { AlertFeed } from "@shared/telegram-text";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "./queryClient";
 import { toast } from "@/hooks/use-toast";
@@ -130,6 +131,8 @@ export const useHlAct = () =>
 export interface PriceAlertRow {
   id: number;
   coin: string;
+  /** Where the market is charted from, and so whose price is watched. */
+  feed: AlertFeed;
   price: number;
   side: "above" | "below";
   text: string;
@@ -141,5 +144,5 @@ const ALERTS = ["/api/terminal/alerts"];
 export const usePriceAlerts = () => useQuery<{ telegram: boolean; alerts: PriceAlertRow[] }>({ queryKey: ALERTS, refetchInterval: 60_000 });
 const alertsChanged = () => void queryClient.invalidateQueries({ queryKey: ALERTS });
 export const useAddAlert = () =>
-  useMutation({ mutationFn: async (v: { coin: string; price: number; last: number; text: string }) => (await apiRequest("POST", "/api/terminal/alerts", v)).json(), onSuccess: alertsChanged });
+  useMutation({ mutationFn: async (v: { coin: string; feed?: AlertFeed; price: number; last: number; text: string }) => (await apiRequest("POST", "/api/terminal/alerts", v)).json(), onSuccess: alertsChanged });
 export const useRemoveAlert = () => useMutation({ mutationFn: async (id: number) => (await apiRequest("DELETE", `/api/terminal/alerts/${id}`)).json(), onSuccess: alertsChanged });

@@ -101,7 +101,12 @@ async function yahooBars(ticker: string, tf: Tf): Promise<Bar[]> {
       const o = q.open?.[i];
       const c = q.close?.[i];
       if (o == null || c == null) return;
-      out.push({ t: t * 1000, o, h: q.high?.[i] ?? Math.max(o, c), l: q.low?.[i] ?? Math.min(o, c), c });
+      const bar = { t: t * 1000, o, h: q.high?.[i] ?? Math.max(o, c), l: q.low?.[i] ?? Math.min(o, c), c };
+      // The last trade can come as a point of its own inside the candle still forming: on its own it would wipe that candle's high and low.
+      const prev = out[out.length - 1];
+      const slot = TF_S[tf] * 1000;
+      if (prev && Math.floor(prev.t / slot) === Math.floor(bar.t / slot)) Object.assign(prev, { h: Math.max(prev.h, bar.h), l: Math.min(prev.l, bar.l), c: bar.c });
+      else out.push(bar);
     });
     return out;
   } finally {

@@ -29,6 +29,16 @@ export function lineNear(toY: (p: number) => number | null, prices: number[], y:
 export const horizontalPrices = (list: { kind?: string; points?: { price: number }[] }[]): number[] =>
   list.flatMap((d) => (d.kind === "horizontal-line" && d.points?.length ? [Number(d.points[0].price)] : []));
 
+/** A price as typed. "2,345" can be either: it is read as the one nearer the market's price. NaN when it is no price. */
+export function typedPrice(text: string, near: number | null | undefined): number {
+  const s = text.trim();
+  const thousands = /^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(s) ? Number(s.replace(/,/g, "")) : NaN;
+  const decimal = Number(s.replace(",", "."));
+  const off = (n: number) => (n > 0 && Number.isFinite(n) ? Math.abs(Math.log(n / (near || n))) : Infinity);
+  const n = off(thousands) <= off(decimal) ? thousands : decimal;
+  return off(n) < Infinity ? n : NaN;
+}
+
 export function AlertBells({ api, host, prices }: { api: Api; host: MutableRefObject<HTMLDivElement | null>; prices: number[] }) {
   const [ys, setYs] = useState<{ x: number; y: number }[]>([]);
   const sig = prices.join(",");

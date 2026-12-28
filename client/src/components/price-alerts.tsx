@@ -4,6 +4,7 @@
  * the chart's right-click menu (on a drawn line or a level, at that line's price).
  */
 import { useEffect, useMemo } from "react";
+import type { AlertFeed } from "@shared/telegram-text";
 import type { ContextLevel } from "@shared/terminal-levels";
 import { useAddAlert, usePriceAlerts, useRemoveAlert } from "@/lib/terminal-hl";
 import { useToast } from "@/hooks/use-toast";
@@ -17,12 +18,12 @@ export interface ChartAlerts {
   remove: (price: number) => void;
 }
 
-export function usePriceAlertsOnChart(coin: string | null, last: number | null, onLines: (l: ContextLevel[]) => void): ChartAlerts | undefined {
+export function usePriceAlertsOnChart(coin: string | null, feed: AlertFeed, last: number | null, onLines: (l: ContextLevel[]) => void): ChartAlerts | undefined {
   const { toast } = useToast();
   const q = usePriceAlerts();
   const add = useAddAlert();
   const remove = useRemoveAlert();
-  const mine = useMemo(() => (coin ? (q.data?.alerts ?? []).filter((a) => a.coin === coin) : []), [q.data, coin]);
+  const mine = useMemo(() => (coin ? (q.data?.alerts ?? []).filter((a) => a.coin === coin && a.feed === feed) : []), [q.data, coin, feed]);
   const sig = mine.map((a) => `${a.id}|${a.price}|${a.text}|${a.closeTf ?? ""}`).join(",");
   useEffect(
     () => onLines(mine.map((a) => ({ price: a.price, priceHigh: null, title: [a.closeTf ? `${a.closeTf} close` : "", a.text.slice(0, 24)].filter(Boolean).join(" · "), color: "#B2B5BE", fade: 1, dashed: false, dotted: true, zone: false, box: false, src: ALERT_SRC }))),
@@ -37,7 +38,7 @@ export function usePriceAlertsOnChart(coin: string | null, last: number | null, 
         throw new Error("no price");
       }
       try {
-        await add.mutateAsync({ coin, price, last, text });
+        await add.mutateAsync({ coin, feed, price, last, text });
         if (q.data && !q.data.telegram) toast({ title: "Alert saved", description: "Telegram is not set up on the server, so it will not reach you." });
       } catch (err) {
         toast({ title: "Alert not saved", description: String((err as Error)?.message ?? err).slice(0, 200), variant: "destructive" });

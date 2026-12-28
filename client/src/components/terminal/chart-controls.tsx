@@ -5,6 +5,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { shortcutList } from "@/lib/chart-keys";
 import { useRules } from "@/lib/terminal-rules";
+import type { AlertFeed } from "@shared/telegram-text";
 import { usePriceAlerts } from "@/lib/terminal-hl";
 import { num } from "@/components/trade-shared";
 
@@ -37,33 +38,33 @@ export function StudyButton({ label, description, on, toggle, icon: Icon, testId
   </Popover>;
 }
 
-function AlertList({ choose, current }: { choose: (coin: string) => void; current: string | null }) {
+function AlertList({ choose, current }: { choose: (coin: string, feed: AlertFeed) => void; current: string | null }) {
   const prices = usePriceAlerts(), rules = useRules();
   const rows = [
-    ...(prices.data?.alerts ?? []).map(a => ({ key:"p"+a.id, coin:a.coin,
+    ...(prices.data?.alerts ?? []).map(a => ({ key:"p"+a.id, coin:a.coin, feed:a.feed,
       label: a.coin+" "+(a.side === "above" ? "↑ " : "↓ ")+num(a.price)+(a.closeTf ? " · "+a.closeTf+" close" : ""), text:a.text })),
     ...(rules.data?.rules ?? []).filter(r => r.status === "live" && r.kind === "fib_alert")
-      .map(r => ({key:"f"+r.id, coin:r.coin, label:r.line, text:"Fib"})),
+      .map(r => ({key:"f"+r.id, coin:r.coin, feed:"hyperliquid" as const, label:r.line, text:"Fib"})),
   ].sort((a,b) => Number(b.coin === current)-Number(a.coin === current));
   return <div className="space-y-1">
     <strong className="block p-1 font-medium">Price &amp; Fib alerts</strong>
     {(prices.isError || rules.isError) ? <p role="status">Some alerts unavailable</p> :
       prices.isPending || rules.isPending ? <p role="status">Loading…</p> : !rows.length && <p className="p-1 text-muted-foreground">No active alerts</p>}
     {(prices.data?.telegram === false || rules.data?.telegram === false) && <p className="p-1 text-amber-500">Telegram disconnected</p>}
-    {rows.map(r => <button type="button" key={r.key} onClick={() => choose(r.coin)} title={r.text || r.label}
+    {rows.map(r => <button type="button" key={r.key} onClick={() => choose(r.coin, r.feed)} title={r.text || r.label}
       className="flex w-full items-center gap-3 rounded px-1 py-1.5 text-left hover:bg-secondary">
       <span className="tabular-nums">{r.label}</span><span className="ml-auto max-w-[42%] truncate text-muted-foreground">{r.text}</span>
     </button>)}
   </div>;
 }
 
-export function TerminalUtilities({ choose, current }: {choose: (coin: string) => void; current: string | null}) {
+export function TerminalUtilities({ choose, current }: {choose: (coin: string, feed: AlertFeed) => void; current: string | null}) {
   const [open, setOpen] = useState(false);
   return <>
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild><button type="button" className={tool} title="Price & Fib alerts" aria-label="Price and Fib alerts"><Bell size={15}/></button></PopoverTrigger>
       <PopoverContent align="end" className="max-h-[55vh] w-80 max-w-[95vw] overflow-auto p-2 text-xs">
-        <AlertList current={current} choose={coin => { setOpen(false); choose(coin); }}/>
+        <AlertList current={current} choose={(coin, feed) => { setOpen(false); choose(coin, feed); }}/>
       </PopoverContent>
     </Popover>
     <Popover>

@@ -915,7 +915,7 @@ export type TerminalLogRow = typeof terminalLog.$inferSelect;
  */
 /**
  * A price the reader asked to be told about, with their own words. Told once (Telegram), then kept as fired.
- * `coin` is the venue's name of a Hyperliquid market; `side` is which way the price has to come from.
+ * `coin` is the market's name at its `feed`; `side` is which way the price has to come from.
  */
 export const priceAlerts = pgTable("price_alerts", {
   id: serial("id").primaryKey(),
@@ -932,6 +932,12 @@ export const priceAlerts = pgTable("price_alerts", {
   closeTf: text("close_tf"),
   /** 'ai' when the chat set it. */
   madeBy: text("made_by").notNull().default(""),
+  /** Whose price it watches: 'hyperliquid', 'binance' (a perpetual) or 'sheet' (the delayed index futures). */
+  feed: text("feed").notNull().default("hyperliquid"),
+  /** A delayed market's last candle when the alert was made: later ones count, though they began before it. */
+  seenTo: text("seen_to"),
+  /** How far that candle had gone towards the price by then: its high for 'above', its low for 'below'. */
+  seenEx: doublePrecision("seen_ex"),
 });
 
 /**

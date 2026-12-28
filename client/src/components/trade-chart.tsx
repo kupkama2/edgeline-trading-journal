@@ -75,7 +75,7 @@ import { useStudies } from "@/components/chart/studies";
 import type { StudiesOn } from "@/lib/chart-setup";
 import { Measure } from "@/components/chart/measure";
 import { ZoomBox } from "@/components/chart/zoom-box";
-import { AlertBells, horizontalPrices, lineNear } from "@/components/chart/alert-bells";
+import { AlertBells, horizontalPrices, lineNear, typedPrice } from "@/components/chart/alert-bells";
 import { Sessions } from "@/components/chart/sessions";
 import { ScaleModes } from "@/components/chart/scale-modes";
 import { Compare } from "@/components/chart/compare";
@@ -2868,7 +2868,17 @@ export function Candles({
   }
   const fibActs = useFibActions(drawings, rulesCoin);
   /* A new alert being written: where, at what price, and the words. */
-  const [alertDraft, setAlertDraft] = useState<{ x: number; y: number; price: number; text: string; busy: boolean } | null>(null);
+  const [alertDraft, setAlertDraft] = useState<{ x: number; y: number; /** The price it opened with, "" when none. */ from: string; price: string; text: string; busy: boolean } | null>(null);
+  /** The price a new alert starts from; null where the menu was opened at none, or on an alert at that very price. */
+  const alertAt = (m: { price: number | null; alert: number | null }): string | null => {
+    const at = m.price?.toFixed(digitsFor(m.price)) ?? null;
+    return at != null && at === m.alert?.toFixed(digitsFor(m.alert)) ? null : at;
+  };
+  // Another market: what was open belongs to the last one's prices.
+  useEffect(() => {
+    setMenu(null);
+    setAlertDraft(null);
+  }, [drawingsKey]);
   useEffect(() => {
     if (!menu) return;
     const close = () => setMenu(null);
@@ -3084,8 +3094,48 @@ export function Candles({
     [],
   );
 
+  /**
+   * The right-click menu, from anywhere on the chart: a line, a drawing, the price or time scale, an indicator's own
+   * pane, or a tag or button lying over the candles. Only a text field keeps the browser's menu.
+   */
+  const openMenu = (e: React.MouseEvent<HTMLElement>) => {
+    const a = api.current;
+    const host = hostRef.current;
+    const on = e.target as Element;
+    // A popover opened from the chart is drawn elsewhere on the page, yet its events come through here.
+    if (!a || !host || !e.currentTarget.contains(on) || on.closest("input, textarea")) return;
+    e.preventDefault();
+    if (on.closest('[data-testid="chart-menu"]')) return;
+    const r = host.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    // Under the candles (an indicator's pane, the time scale) the pointer is at no price.
+    const onPrices = y >= 0 && y < (a.chart.panes()[0]?.getHeight() ?? 0);
+    const at = onPrices ? Number(a.series.coordinateToPrice(y) ?? NaN) : NaN;
+    // A Fib under the mouse: picked, so its panel opens, and its server options lead the menu.
+    const hov = drawings?.hoveredId?.() ?? null;
+    const fib = hov && fibActs && (drawings!.drawings().find((d) => d.id === hov) as any)?.kind === "fib-retracement" ? hov : null;
+    if (fib) drawings!.select([fib]);
+    const toY = (p: number) => a.series.priceToCoordinate(p);
+    const lines = onPrices ? contextRef.current ?? [] : [];
+    // Right-clicked on an alert's line: the menu offers to remove it.
+    const alert = lineNear(toY, lines.filter((l) => l.src === "alert").map((l) => l.price), y);
+    // On a line (a horizontal line he drew, a level): its own price, not the pointer's.
+    const onLine = onPrices
+      ? lineNear(toY, [...(drawings && drawingsShown ? horizontalPrices(drawings.drawings() as any) : []), ...lines.filter((l) => l.src !== "alert").flatMap((l) => (l.priceHigh != null ? [l.price, l.priceHigh] : [l.price]))], y)
+      : null;
+    setAlertDraft(null);
+    setMenu({ x, y, price: onLine ?? (at > 0 && isFinite(at) ? at : null), alert, fib, ind: onHideIndicator && onPrices ? indicatorAt(x, y) : null });
+  };
+
+  /* A click elsewhere closes an alert nothing was typed into. */
+  const leaveDraft = (e: React.FocusEvent<HTMLInputElement>) => {
+    if (!alertDraft || e.currentTarget.form?.contains(e.relatedTarget as Node | null)) return;
+    if (!alertDraft.text.trim() && alertDraft.price === alertDraft.from && !alertDraft.busy) setAlertDraft(null);
+  };
+
   const body = (
-    <div className="relative min-w-0 flex-1">
+    <div className="relative min-w-0 flex-1" onContextMenu={openMenu}>
       {fillHint && <div className="pointer-events-none absolute left-2 top-7 z-20 max-w-[80%] rounded border bg-card/95 px-2 py-1 text-xs [overflow-wrap:anywhere]">{fillHint}</div>}
       {eventHint && <div role="tooltip" className="pointer-events-none absolute left-2 top-7 z-20 max-w-[75%] rounded border border-border bg-card/95 px-2 py-1 text-xs [overflow-wrap:anywhere]">{eventHint}</div>}
       {position?.frame && outside.length > 0 && onFitPosition && <button type="button"
@@ -3271,14 +3321,6 @@ export function Candles({
           boxShade.current?.hover(null);
           if (!dragRef.current && !e.buttons) armFor(null);
         }}
-        /*
-         * Right-click copies the price under the cursor.
-         *
-         * Reading a level off a chart and typing it somewhere else is most of
-         * what filling in MAE, MFE and a corrected stop actually is, and doing
-         * it by eye off the axis loses a digit about as often as not. The
-         * browser menu is no loss here — there is nothing in it for a canvas.
-         */
         onDoubleClick={(e) => {
           // On the pane only: a double click on the price scale resets it, as it always has.
           const a = api.current;
@@ -3357,42 +3399,15 @@ export function Candles({
           const ly = best ? a.series.priceToCoordinate(best.price) : null;
           setHoverLvl(best && host ? { l: best, x: e.clientX - host.getBoundingClientRect().left, y: ly ?? y, cx: e.clientX, cy: e.clientY } : null);
         }}
-        onContextMenu={(e) => {
-          const a = api.current;
-          const host = hostRef.current;
-          if (!a || !host) return;
-          const r = host.getBoundingClientRect();
-          const price = a.series.coordinateToPrice(e.clientY - r.top);
-          e.preventDefault();
-          // A Fib under the mouse: picked, so its panel opens, and its server options lead the menu.
-          const hov = drawings?.hoveredId?.() ?? null;
-          const fib = hov && fibActs && (drawings!.drawings().find((d) => d.id === hov) as any)?.kind === "fib-retracement" ? hov : null;
-          if (fib) drawings!.select([fib]);
-                    // Right-clicked on an alert's line: the menu offers to remove it.
-          let alert: number | null = null;
-          let ad = 7;
-          for (const l of contextRef.current ?? []) {
-            if (l.src !== "alert") continue;
-            const c = a.series.priceToCoordinate(l.price);
-            if (c != null && Math.abs(c - (e.clientY - r.top)) < ad) {
-              ad = Math.abs(c - (e.clientY - r.top));
-              alert = l.price;
-            }
-          }
-          // On a line (a horizontal line he drew, a level): its own price, not the pointer's.
-          const onLine = lineNear(
-            (p) => a.series.priceToCoordinate(p),
-            [...(drawings && drawingsShown ? horizontalPrices(drawings.drawings() as any) : []), ...(contextRef.current ?? []).filter((l) => l.src !== "alert").flatMap((l) => (l.priceHigh != null ? [l.price, l.priceHigh] : [l.price]))],
-            e.clientY - r.top,
-          );
-          setAlertDraft(null);
-          setMenu({ x: e.clientX - r.left, y: e.clientY - r.top, price: onLine ?? (price != null && isFinite(price as number) ? Number(price) : null), alert, fib, ind: onHideIndicator ? indicatorAt(e.clientX - r.left, e.clientY - r.top) : null });
-        }}
       />
       {menu && (
         <div
           className="absolute z-30 min-w-[170px] rounded-md border border-border bg-popover py-1 text-[12px] shadow-lg"
-          style={{ left: Math.min(menu.x, (hostRef.current?.clientWidth ?? 9999) - 180), top: Math.min(menu.y, (hostRef.current?.clientHeight ?? 9999) - 130) }}
+          style={{ left: Math.min(menu.x, (hostRef.current?.clientWidth ?? 9999) - 180) }}
+          // Whole inside the chart however many rows it has: near the bottom its last ones were cut off.
+          ref={(el) => {
+            if (el) el.style.top = `${Math.max(0, Math.min(menu.y, (hostRef.current?.clientHeight ?? 9999) - el.offsetHeight))}px`;
+          }}
           onPointerDown={(e) => e.stopPropagation()}
           data-testid="chart-menu"
         >
@@ -3401,7 +3416,8 @@ export function Candles({
               menu.ind && onHideIndicator && ["hide-ind", `Hide ${CHART_INDICATOR_NAMES[menu.ind]}`, () => onHideIndicator(menu.ind!)],
               menu.price != null && ["copy", `Copy price ${menu.price.toFixed(digitsFor(menu.price))}`, () => copyPrice(menu.price!)],
               menu.alert != null && alerts && ["alert-remove", `Remove alert ${menu.alert}`, () => alerts.remove(menu.alert!)],
-              menu.price != null && alerts && (menu.alert == null || menu.alert.toFixed(digitsFor(menu.alert)) !== menu.price.toFixed(digitsFor(menu.price))) && ["alert", `Add alert at ${menu.price.toFixed(digitsFor(menu.price))}`, () => setAlertDraft({ x: menu.x, y: menu.y, price: Number(menu.price!.toFixed(digitsFor(menu.price!))), text: "", busy: false })],
+              // Always offered. Where the pointer is at no price, or on an alert already there, the price is typed.
+              alerts && ["alert", alertAt(menu) != null ? `Add alert at ${alertAt(menu)}` : "Add alert…", () => setAlertDraft({ x: menu.x, y: menu.y, from: alertAt(menu) ?? "", price: alertAt(menu) ?? "", text: "", busy: false })],
               ...(menu.fib && fibActs
                 ? (() => {
                     const id = menu.fib;
@@ -3457,30 +3473,39 @@ export function Candles({
           onPointerDown={(e) => e.stopPropagation()}
           onSubmit={(e) => {
             e.preventDefault();
-            if (alertDraft.busy) return;
+            if (alertDraft.busy || !(typedPrice(alertDraft.price, lastClose) > 0)) return;
             setAlertDraft({ ...alertDraft, busy: true });
-            alerts.add(alertDraft.price, alertDraft.text.trim()).then(
+            alerts.add(typedPrice(alertDraft.price, lastClose), alertDraft.text.trim()).then(
               () => setAlertDraft(null),
               () => setAlertDraft((d) => (d ? { ...d, busy: false } : d)),
             );
           }}
           data-testid="chart-alert-draft"
         >
-          <span className="shrink-0 font-mono text-[12px]">{alertDraft.price}</span>
           <input
-            autoFocus
+            autoFocus={!alertDraft.from}
+            value={alertDraft.price}
+            onChange={(e) => setAlertDraft({ ...alertDraft, price: e.target.value.replace(/[^\d.,]/g, "") })}
+            onKeyDown={(e) => e.key === "Escape" && setAlertDraft(null)}
+            onBlur={leaveDraft}
+            inputMode="decimal"
+            placeholder="price"
+            aria-label="Alert price"
+            className="w-[76px] shrink-0 rounded border border-transparent bg-transparent px-1 py-1 font-mono text-[12px] outline-none focus:border-primary"
+            data-testid="chart-alert-price"
+          />
+          <input
+            autoFocus={!!alertDraft.from}
             value={alertDraft.text}
             onChange={(e) => setAlertDraft({ ...alertDraft, text: e.target.value })}
             onKeyDown={(e) => e.key === "Escape" && setAlertDraft(null)}
-            onBlur={(e) => {
-              if (!e.currentTarget.form?.contains(e.relatedTarget as Node | null) && !alertDraft.text.trim() && !alertDraft.busy) setAlertDraft(null);
-            }}
+            onBlur={leaveDraft}
             placeholder="what is it for"
             maxLength={300}
             className="min-w-0 flex-1 rounded border border-border/60 bg-background px-2 py-1 text-[12px] outline-none focus:border-primary"
             data-testid="chart-alert-text"
           />
-          <button type="submit" disabled={alertDraft.busy} className="shrink-0 rounded bg-primary px-2 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-40" data-testid="chart-alert-save">
+          <button type="submit" disabled={alertDraft.busy || !(typedPrice(alertDraft.price, lastClose) > 0)} className="shrink-0 rounded bg-primary px-2 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-40" data-testid="chart-alert-save">
             Set
           </button>
         </form>

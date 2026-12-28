@@ -524,6 +524,12 @@ export async function fetchPerpPrices(symbols: string[]): Promise<Record<string,
   return out;
 }
 
+/** One perpetual's last price, asked for by name: a few bytes rather than the whole book. */
+export async function fetchPerpPrice(symbol: string): Promise<number | null> {
+  const p = Number((await getAny(FUTURES_HOSTS, `/fapi/v1/ticker/price?symbol=${encodeURIComponent(symbol)}`))?.price);
+  return Number.isFinite(p) && p > 0 ? p : null;
+}
+
 export async function fetchSpotPrices(symbols: string[]): Promise<Record<string, number>> {
   const out: Record<string, number> = {};
   if (symbols.length === 0) return out;
