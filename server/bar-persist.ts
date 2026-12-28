@@ -20,8 +20,8 @@ async function save(): Promise<void> {
   try {
     const list = snapshotSeries();
     if (!list.length) return;
-    // Nothing read since the last save: nothing to write.
-    const stamp = list.map((s) => `${s.key}@${s.syncedAt}`).join("|");
+    // Nothing read or streamed since the last save: nothing to write.
+    const stamp = list.map((s) => `${s.key}@${s.toldAt ?? s.syncedAt}`).join("|");
     if (stamp === lastSaved) return;
     await callSheetStore.set("bars", ID, JSON.stringify({ savedAt: Date.now(), series: list }), new Date().toISOString());
     lastSaved = stamp;

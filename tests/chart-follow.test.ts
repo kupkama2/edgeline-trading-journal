@@ -94,6 +94,30 @@ describe.skipIf(!process.env.DATABASE_URL)("the markets with a trade on", () => 
     expect(reads.slice(24)).toEqual(["SOL 1m"]);
   });
 
+  it("are not asked for every minute when the stream keeps breaking or the venue refuses", async () => {
+    const { followTraded } = await import("../server/chart-warm");
+    const store = await import("../server/bar-store");
+    const tick = () => (vi.setSystemTime(Date.now() + 60_000), followTraded());
+    vi.setSystemTime(Date.now() + 11 * 60_000);
+    await followTraded();
+    reads.length = 0;
+    // A new connection every minute: always a read behind it.
+    const broken = vi.spyOn(store, "readBeforeStream").mockReturnValue(true);
+    for (let i = 0; i < 9; i++) await tick();
+    expect(reads.filter((r) => r === "SOL 1m")).toHaveLength(3);
+    broken.mockRestore();
+    store.forgetBars();
+    slow = () => {
+      throw new Error("refused");
+    };
+    vi.setSystemTime(Date.now() + 11 * 60_000);
+    reads.length = 0;
+    for (let i = 0; i < 6; i++) await tick();
+    slow = () => {};
+    // Twice in six minutes, not six times.
+    expect(reads.filter((r) => r === "SOL 1m")).toHaveLength(2);
+  });
+
   it("are followed from the clock that warms the charts", async () => {
     const { startChartWarm, stopChartWarm } = await import("../server/chart-warm");
     vi.setSystemTime(Date.now() + 11 * 60_000);

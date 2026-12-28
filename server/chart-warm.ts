@@ -113,6 +113,8 @@ const TRADED_MAX = 12;
 /** When each traded market and timeframe was last asked for, so that a quiet market costs one read in ten minutes. */
 const tradedAt = new Map<string, number>();
 const TRADED_EVERY_MS = 10 * 60_000;
+/** The soonest one is asked for again, when its stream has begun anew or its read failed: a stream that keeps breaking, or a market the venue refuses, must not take the venue's minute from the charts on screen. */
+const TRADED_AGAIN_MS = 3 * 60_000;
 
 /** The Hyperliquid markets with a trade on or waiting: the owner's journal, Propr and the coach account. What is on comes first. */
 export async function tradedCoins(): Promise<string[]> {
@@ -154,9 +156,9 @@ async function followAll(): Promise<void> {
       // The time of each read, not of the tick: after a deploy they wait for one another, and a window that ended a minute ago is not followed.
       const now = Date.now();
       // The read that starts a stream comes before its first word, so it takes a second one before the stream is enough.
-      if (now - (tradedAt.get(key) ?? 0) < TRADED_EVERY_MS && !readBeforeStream(key)) continue;
+      if (now - (tradedAt.get(key) ?? 0) < (readBeforeStream(key) ? TRADED_AGAIN_MS : TRADED_EVERY_MS)) continue;
       tradedAt.set(key, now);
-      await readCandlesAt(pair, tf, now - BAR_MS[tf] * TERMINAL_BARS, now, 1200, true, true, new Turn("ahead")).catch(() => tradedAt.delete(key));
+      await readCandlesAt(pair, tf, now - BAR_MS[tf] * TERMINAL_BARS, now, 1200, true, true, new Turn("ahead")).catch(() => tradedAt.set(key, now - TRADED_EVERY_MS + TRADED_AGAIN_MS));
     }
   Array.from(tradedAt.keys()).forEach((k) => keep.has(k) || tradedAt.delete(k));
 }
