@@ -9,10 +9,18 @@ const logic = js.slice(0, js.indexOf("function draw()"));
 describe("anonymous trading tour", () => {
   it("uses standalone assets with no session, order, model or messaging client", () => {
     const html = read("tour.html");
-    expect(html).toContain('src="tour/demo.js"');
-    expect(html).toContain('href="tour/demo.css"');
+    expect(html).toContain('src="/tour/demo.js"');
+    expect(html).toContain('href="/tour/demo.css"');
     expect(html + js + read("tour/demo.css")).not.toMatch(/<iframe|\/api\/|\/demo\?|fetch\(|WebSocket|XMLHttpRequest|sendBeacon|localStorage|postMessage|document\.cookie/);
     expect(html).toContain("/chart?s=BTC");
+  });
+
+  it("only requests the fixed public replay on the native tour and omits credentials", () => {
+    const replay = read("tour/replay.js");
+    expect(read("tour.html")).toContain('src="/tour/replay.js"');
+    expect(replay.match(/fetch\(/g)).toHaveLength(1);
+    expect(replay).toContain('fetch("/tour/replays.json",{credentials:"omit",redirect:"error"');
+    expect(replay).not.toMatch(/\/api\/|WebSocket|XMLHttpRequest|sendBeacon|localStorage|postMessage|document\.cookie/);
   });
 
   it("replays the same pullback, limit and exit on all chart frames", () => {

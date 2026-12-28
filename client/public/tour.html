@@ -5,18 +5,23 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#090c12">
   <title>Edgeline | The interactive trading desk</title>
-  <meta name="description" content="Follow a Bitcoin setup from a Discord call to a chart, two venues and a journal review. Try Edgeline with simulated data and no account.">
+  <meta name="description" content="Replay anonymized paper trades, explore live charts and try a simulated multi-venue order without an account.">
   <meta property="og:title" content="Edgeline · One trade from chart to journal">
   <meta property="og:description" content="Explore Market Read, preview a Telegram alert and move a stop on the chart. An interactive simulation, open to everyone.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%234675ff' d='M8 3h24l-5 7H3zM5 13h20l-5 6H0zM5 22h21l-5 7H0z'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="tour/demo.css">
-  <script defer src="tour/demo.js"></script>
+  <link rel="stylesheet" href="/tour/demo.css">
+  <script defer src="/tour/demo.js"></script>
+  <script defer src="/tour/replay.js"></script>
 </head>
 <body>
   <header>
     <div class="wrap flex">
       <strong class="brand flex"><svg viewBox="0 0 32 32" width="27" aria-hidden="true"><path fill="currentColor" d="M8 3h24l-5 7H3zM5 13h20l-5 6H0zM5 22h21l-5 7H0z"/></svg>Edgeline</strong>
       <span class="tag">Interactive tour</span>
+      <div id="modes" role="group" aria-label="Demo mode" class="seg flex" hidden>
+        <button id="real">Call replays</button><button id="guided">Guided tour</button>
+        <a href="/chart?s=BTC&amp;tf=15m" target="_blank" rel="noopener noreferrer">Live chart</a>
+      </div>
       <span class="grow"></span>
       <span class="sim">Simulation</span>
       <button id="restart" title="Restart the tour" aria-label="Restart the tour" data-icon="reset"></button>
@@ -24,6 +29,36 @@
     </div>
   </header>
   <main class="wrap">
+    <section id="replays" aria-label="Anonymized paper trade history" hidden>
+      <div class="intro">
+        <h1>Real calls. <span>Paper trades.</span></h1>
+        <p>Follow a setup through the market, one candle at a time. Each R is the distance from entry to the initial stop.</p>
+      </div>
+      <div class="desk">
+        <div id="history">
+          <div class="toolbar flex"><strong id="instrument"></strong><span class="grow"></span><small id="frame"></small></div>
+          <div id="screen">
+            <svg id="archiveChart" role="img"></svg>
+            <p id="missing" hidden>Candle history unavailable. Only the recorded outcome is shown.</p>
+          </div>
+          <div class="strip flex" id="playback">
+            <button id="play" class="outlined">Play</button>
+            <input id="seek" class="track" aria-label="Candle replay" type="range" min="0" step="1">
+            <button id="finish">Show exit</button>
+          </div>
+        </div>
+        <aside>
+          <div><div class="eyebrow">Call sheet · Pilot</div><h2 id="story"></h2><p id="reading"></p></div>
+          <div id="atEntry"></div>
+          <div id="result" aria-live="polite"></div>
+          <div class="actions flex"><button class="primary" id="try">Try the trading workflow</button></div>
+        </aside>
+      </div>
+      <div id="sample" class="flex"></div>
+      <div id="examples" role="group" aria-label="Select a recorded trade"></div>
+      <footer>Closed at least 72 hours ago · Prices rounded in R · Paper results include modeled costs. No live account data.</footer>
+    </section>
+    <div id="walkthrough">
     <div class="intro">
       <h1>One trade. <span>From chart to journal.</span></h1>
       <p>Explore a Bitcoin setup, trade it across venues and see what your decisions cost.</p>
@@ -52,6 +87,7 @@
       <aside id="panel" aria-label="Tour controls"></aside>
     </section>
     <footer class="flex"><span>Fictional data · No orders or messages leave this demo.</span><span class="grow"></span><span class="keys"><kbd>←</kbd> <kbd>→</kbd> Switch chapter</span></footer>
+    </div>
     <div role="status" id="notice"></div>
     <noscript>Allow JavaScript to run this interactive demo.</noscript>
   </main>

@@ -424,7 +424,7 @@ studies.forEach(([key,title,desc])=>{
 $("expand").onclick=()=>toggleBig(!document.body.classList.contains("big"));
 $("restart").onclick=reset;
 $("share").onclick=async()=>{
-  const url=location.origin+location.pathname;
+  const url=location.origin+location.pathname+(!$("modes").hidden && !$("walkthrough").hidden ? "?view=guide" : "");
   try {
     if(location.protocol==="file:")return notify("Share the hosted tour or send this HTML file.");
     await navigator.clipboard.writeText(url);
@@ -446,6 +446,7 @@ C ${price(b.c)}  L ${price(b.l)}</span>`;
 };
 $("plot").onpointerleave=()=>$("cursor").hidden=true;
 document.onkeydown=e=>{
+  if($("walkthrough").hidden)return;
   if(e.key==="Escape")toggleBig(false);
   if(e.altKey||e.ctrlKey||e.metaKey||e.target.matches("input")||document.body.classList.contains("big"))return;
   if(e.key==="ArrowRight"||e.key==="ArrowLeft"){e.preventDefault();go(state.step+(e.key==="ArrowRight"?1:-1))}
