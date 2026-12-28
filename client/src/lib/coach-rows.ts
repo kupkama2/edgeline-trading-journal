@@ -1,14 +1,16 @@
 /** The coaches' trades on their Hyperliquid sub-account, as Home and the Terminal list them. */
 import { hlView } from "@shared/accounts";
 import { emptyHlCoach, type HlTrade } from "@shared/coach-hl";
+import type { HlOwn } from "@shared/hl-own";
+import { opener } from "@shared/opened-by";
 import { livePart, type LivePosition } from "@shared/propr-live";
 import type { Row } from "./home-trade";
 
 export const COACHES_HL = "Hyperliquid Coaches";
 /** What /api/call-sheet/hl-coach says of it. `sub`: the wallet. */
-export type HlCoachLive = { enabled: boolean; on: boolean; at: number | null; sub?: string | null; trades: HlTrade[]; positions: LivePosition[] };
+export type HlCoachLive = { enabled: boolean; on: boolean; at: number | null; sub?: string | null; trades: HlTrade[]; positions: LivePosition[]; own?: HlOwn[] };
 
-/** `own`: its other positions too, where no journal lists them. */
+/** `own`: what the owner opened there too, where no journal lists it. */
 export function coachRows(d: HlCoachLive, now = Date.now(), own = false): { open: (Row & { opened?: number })[]; waiting: Row[] } {
   const open: (Row & { opened?: number })[] = [];
   const waiting: Row[] = [];
@@ -17,7 +19,7 @@ export function coachRows(d: HlCoachLive, now = Date.now(), own = false): { open
     const v = view.rows.find((r) => r.id === t.id);
     if (t.state === "done" || !v) continue;
     const { side, coin, risk } = t.ticket;
-    const its = { refs: [t.id], href: `/calls/hyperliquid/trade:${encodeURIComponent(t.id)}`, side, source: COACHES_HL, target: v.target };
+    const its = { refs: [t.id], by: [opener(t.source, !!t.forced)], href: `/calls/hyperliquid/trade:${encodeURIComponent(t.id)}`, side, source: COACHES_HL, target: v.target };
     // Its orders are named by the market they wait on, as Propr's are: one trade on both is then in one market's prices.
     const order = (key: string, price: number, size: number): Row => ({ ...its, key, market: coin, coin, tradeId: JSON.stringify(["hl", t.id]), pending: true, kind: "entry", price, entry: price, size, stop: v.stop });
     // Until it was first looked at, all it was sent with.
@@ -34,11 +36,16 @@ export function coachRows(d: HlCoachLive, now = Date.now(), own = false): { open
       liveRisk: stopped && qty != null && v.stop != null ? (side === "short" ? -1 : 1) * (v.entry - v.stop) * qty : null,
     });
   }
-  // What the owner put on that account himself: its stop is not known here.
-  for (const p of own ? d.positions : []) {
-    if (!p.qty || d.trades.some((t) => t.state !== "done" && t.ticket.coin === p.coin && t.ticket.side === p.side)) continue;
-    const entry = p.mark - (p.pnl / p.qty) * (p.side === "short" ? -1 : 1);
-    open.push({ key: `hl-own-${p.coin}-${p.side}`, href: "/calls/hyperliquid", market: p.coin, side: p.side, source: COACHES_HL, price: entry, entry, size: p.qty, pnl: p.pnl, mark: p.mark, stop: null, target: null, r: null, guarded: true });
+  // What the owner opened on that account himself.
+  for (const t of own ? d.own ?? [] : []) {
+    const p = d.positions.find((x) => x.coin === t.coin && x.side === t.side);
+    const dir = t.side === "short" ? -1 : 1;
+    const each = t.first == null ? 0 : (t.entry - t.first) * dir;
+    const risk = each > 0 ? each * t.whole : undefined;
+    open.push({
+      key: `hl-own-${t.coin}-${t.side}`, refs: [t.ref], by: [{ me: true }], href: "/calls/hyperliquid", market: t.coin, side: t.side, source: COACHES_HL, opened: t.before ? undefined : t.since,
+      price: t.entry, entry: t.entry, size: t.qty, pnl: p?.pnl, mark: p?.mark, stop: t.stop, target: t.target, initialRisk: risk, r: p && risk ? p.pnl / risk : null, guarded: t.part,
+    });
   }
   return { open, waiting };
 }

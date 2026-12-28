@@ -1,4 +1,6 @@
 /** The trades of every account as the Terminal lists them, and what picking one does. */
+import type { Board } from "@shared/accounts";
+import { openedText, opener, type Opener } from "@shared/opened-by";
 import type { Feed } from "./terminal";
 import type { DeskPick } from "./terminal-trade";
 import { placeName } from "./one-trade";
@@ -10,6 +12,18 @@ const placesOf = (r: Row) => r.places ?? [r];
 const accountOf = (source: string) => placeName(source) + (source.endsWith(" · Testnet") ? " Testnet" : "");
 /** The accounts one trade is on. */
 export const accountsOf = (r: Row): string[] => Array.from(new Set(placesOf(r).map((p) => accountOf(p.source))));
+/** Who opened it and where, in the board's words: what the owner opened himself may be a coach's call there. */
+export function openedOf(r: Row, board?: Pick<Board, "rows" | "names">): { who: string; where: string } {
+  return openedText(placesOf(r).map((p) => ({ where: accountOf(p.source), who: openersOf(p, board) })), (id) => board?.names?.[id] ?? "a coach");
+}
+function openersOf(p: Row, board?: Pick<Board, "rows">): Opener[] {
+  const known = (p.refs ?? []).map((id) => {
+    for (const row of board?.rows ?? []) for (const c of Object.values(row.cells)) for (const ref of c.refs ?? []) if (ref.id === id) return opener(row.source, ref.mine);
+    return null;
+  });
+  const all = known.filter((x): x is Opener => x != null);
+  return all.length && all.length === known.length ? all : p.by ?? [{ me: true }];
+}
 /** The accounts that have a trade on or waiting, in the order they come. */
 export const accountsIn = (rows: Row[]): string[] => Array.from(new Set(rows.flatMap(accountsOf)));
 

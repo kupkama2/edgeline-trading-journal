@@ -78,9 +78,9 @@ describe.skipIf(!process.env.DATABASE_URL)("the accounts' board, as the page ask
     expect((await put({ ref, to: null })).status).toBe(200);
     expect((await board()).accounts.map((a) => a.id)).toEqual(["propr"]);
     expect((await put({ ref, to: "c1" })).status).toBe(200);
-    expect((await board()).rows[0].cells.hl!.refs).toEqual([{ id: ref, hand: "said" }]);
+    expect((await board()).rows[0].cells.hl!.refs).toEqual([{ id: ref, hand: "said", mine: true }]);
     await put({ ref });
-    expect((await board()).rows[0].cells.hl!.refs).toEqual([{ id: ref, hand: "guess" }]);
+    expect((await board()).rows[0].cells.hl!.refs).toEqual([{ id: ref, hand: "guess", mine: true }]);
     for (const bad of [{}, { ref: "c1", to: null }, { ref, to: ref }, { ref, to: 5 }]) expect((await put(bad)).status).toBe(400);
   });
 });

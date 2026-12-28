@@ -1,6 +1,8 @@
 /** Everything on Ownit's page as the add-on last read it, as Home and the Terminal list it: the coaches' and the owner's own. */
 import { mineOf, running, sameCoin, sameName, type FollowTrade, type OwnitOrder, type OwnitPage, type OwnitPosition } from "@shared/ownit-follow";
+import { opener, type Opener } from "@shared/opened-by";
 import type { OwnTrades } from "@shared/ownit-own";
+import { isHand } from "@shared/propr-desk";
 import type { LiveTrade } from "@shared/propr-live";
 import type { Row } from "./home-trade";
 
@@ -45,6 +47,7 @@ export function ownitRows(d: OwnitShown, propr: Pick<LiveTrade, "id" | "instrume
   // The owner's own by the name the Accounts board has for it: there the same trade elsewhere is found.
   const own = (at: { coin: string; long: boolean }, open: boolean, entry: number | null) => (d.own?.list ?? []).find((t) => t.open === open && t.coin === at.coin && t.long === at.long && t.entry === entry);
   const its = (at: { long: boolean }) => ({ source: OWNIT, href: "/calls/propr", side: at.long ? "long" : "short" });
+  const by = (t?: FollowTrade): Opener[] => [t ? opener(t.source, isHand(t.id)) : { me: true }];
   const used = new Map<string, number>();
   /** The same name in every reading; a second one just like it is counted. */
   const named = (o: OwnitOrder) => {
@@ -74,7 +77,7 @@ export function ownitRows(d: OwnitShown, propr: Pick<LiveTrade, "id" | "instrume
     // Stops for more than is on: one is of an order still waiting, and the position's own is the one the page gives it.
     const more = p.stop != null && exits.filter((o) => o.kind === "stop").reduce((n, o) => n + o.size, 0) > p.size * 1.001;
     open.push(ownitMarked({
-      ...its(p), key, refs: [t?.id ?? mine?.ref ?? key], market: call?.instrument ?? p.coin, coin: p.coin, gap: call?.gap, opened: t?.openedAt, price: entry, entry, size: p.size,
+      ...its(p), key, by: by(t), refs: [t?.id ?? mine?.ref ?? key], market: call?.instrument ?? p.coin, coin: p.coin, gap: call?.gap, opened: t?.openedAt, price: entry, entry, size: p.size,
       stop, target: px(p.target) ?? nearest("target"), mark: Number(p.mark), initialRisk: t?.risk ?? (each > 0 ? each * mine!.whole : undefined),
       ...(more ? { liveRisk: (entry - stop!) * p.size * (p.long ? 1 : -1) } : {}),
       // Of a kind the page does not name: it may be a stop.
@@ -88,7 +91,7 @@ export function ownitRows(d: OwnitShown, propr: Pick<LiveTrade, "id" | "instrume
       const t = theirs.get(o);
       const key = named(o);
       // The page does not say whether a part filled is still in its size.
-      waiting.push({ ...its(o), key, refs: [t?.id ?? own(o, false, price)?.ref ?? key], pending: true, kind: "entry", market: o.coin, coin: t?.coin ?? o.coin, price, entry: price, size: o.filled > 0 ? null : o.size, stop: px(o.stop), target: px(o.target) });
+      waiting.push({ ...its(o), key, by: by(t), refs: [t?.id ?? own(o, false, price)?.ref ?? key], pending: true, kind: "entry", market: o.coin, coin: t?.coin ?? o.coin, price, entry: price, size: o.filled > 0 ? null : o.size, stop: px(o.stop), target: px(o.target) });
     } else if (o.kind === "other" || !positions.some((p) => p.long === o.long && sameCoin(o.coin, p.coin) && sameName(o.coin, p.coin)))
       waiting.push({ ...its(o), key: named(o), market: o.coin, kind: o.kind === "close" ? "limit" : o.kind === "other" ? "order" : o.kind, price, size: o.size || null });
   }
