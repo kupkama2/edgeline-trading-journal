@@ -75,6 +75,8 @@ export interface LiveSend {
   was?: number;
   /** For a stop: the position had none when it was sent. */
   bare?: boolean;
+  /** The part that comes off at the coach's first target. */
+  first?: true;
 }
 export type LiveOrder = Omit<ProprOrder, "type" | "timeInForce"> & { type: ProprOrder["type"] | "market"; timeInForce: "GTC" | "IOC"; positionId?: string; closePosition?: boolean };
 
@@ -123,6 +125,8 @@ export interface LiveTrade {
   took: string[];
   /** What it got in at, once some came off at the coach's first target: its stop is no farther than this. */
   even?: number;
+  /** How many times Propr refused that sale: after `FIRST_TRIES` the coach's own word is waited for. */
+  firstNo?: number;
   /** When the last of those parts went out (ms). */
   tookAt?: number;
   sends: LiveSend[];
@@ -661,6 +665,7 @@ function hisStop(t: LiveTrade, c: CoachTrade | null, nowSec: number, szDecimals:
 
 /** In `took`: what came off at the coach's first target, before he said so. */
 export const AT_FIRST = "first target";
+export const FIRST_TRIES = 3;
 /** Nothing is added to a zone once the coach takes profit, the stop is moved by him or by the owner, or the owner takes some off. */
 const worked = (t: LiveTrade, c: CoachTrade | null, stop: number, szDecimals: number): boolean =>
   !!(c && tradeEvents(c).some((e) => e.kind === "tp")) || !!t.cuts?.length || t.took.includes(AT_FIRST) || !!t.soft?.from || Math.abs(stop - (t.soft ? hlPrice(t.soft.hard, szDecimals) : t.ticket.stop)) > t.ticket.stop * EPS;
@@ -719,6 +724,8 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
     // Once some of a zone is on, the price written for his entry may be his fill: only the side says it is another trade.
     else if (!plan || plan.side !== t.ticket.side || (entry && isLive(entry) && (plan.entry !== t.plan.entry || (filled === 0 && plan.stop !== t.plan.stop && c?.status === "planned")))) drop = "the coach changed it";
     else if (tooOld(c, t.posted, nowMs, inAt) || expired(c, nowMs)) drop = TIMED_OUT;
+    // Some came off at his first target: what has not filled by now would fill at the stop.
+    else if (t.took.includes(AT_FIRST)) drop = "past his first target";
     // A zone still waiting whole while the coach, in, takes some off or moves his stop: no longer the trade he entered.
     else if (t.ticket.rungs && filled === 0 && c?.status === "open" && touched(c, nowMs)) drop = "he has changed it since";
   }
@@ -840,7 +847,7 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
     // in. Not once he has taken some off, nor where the owner set the target or took it away.
     const part = t.ticket.part;
     const early = t.took.includes(AT_FIRST);
-    if (part != null && !early && !his.length && t.mine?.target == null && !t.noTarget && mark > 0 && (long ? mark >= part : mark <= part)) {
+    if (part != null && !early && (t.firstNo ?? 0) < FIRST_TRIES && !his.length && t.mine?.target == null && !t.noTarget && mark > 0 && (long ? mark >= part : mark <= part)) {
       const even = num(pos!.entryPrice) || t.fill;
       const cut = Math.min(left, (whole * FIRST_SHARE) / 100);
       out.push({ do: "reduce", at: AT_FIRST, positionId, qty: cut, ...(even ? { even } : {}) });
@@ -849,12 +856,13 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
     // What came off early counts toward what he then says he took.
     let ahead = early ? FIRST_SHARE : 0;
     for (const e of his) {
-      // "Some off", without a share: what he usually takes.
-      const said = e.pct ?? (inSteps(t.source) ? FIRST_SHARE : 0);
-      const pct = said - Math.min(ahead, said);
-      ahead -= said - pct;
+      // "Some off", without a share: half of what is left, or what came off early.
+      const some = e.pct == null && inSteps(t.source, t.at);
+      const said = e.pct ?? 0;
+      const pct = some ? (ahead > 0 ? 0 : FIRST_SHARE) : said - Math.min(ahead, said);
+      ahead = some ? 0 : ahead - (said - pct);
       if (!(pct > 0) || t.took.includes(e.at)) continue;
-      const cut = Math.min(left, (whole * pct) / 100);
+      const cut = Math.min(left, ((some ? left : whole) * pct) / 100);
       if (cut > 0) out.push({ do: "reduce", at: e.at, positionId, qty: cut });
       left -= cut;
     }

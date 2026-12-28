@@ -197,10 +197,26 @@ describe("propr live: what a trade needs", () => {
     expect(steps(short, his, filled, [filled, stop], pos({ positionSide: "short", markPrice: "90" }))).toMatchObject([{ do: "reduce", qty: 1, even: 100 }]);
     expect(wantedStop({ ...short, even: 100 }, his, NOW / 1000, 2)).toBe(100);
   });
+  it("takes back what has not filled of its entry once some came off at the first target, and gives a refused sale up after three", () => {
+    const t = (x: Partial<LiveTrade> = {}) => live({ source: "haven-loma", ticket: { ...live().ticket, part: 110, target: 130 }, qty: 0.8, ...x });
+    const partly = order({ status: "partially_filled", cumulativeQuantity: "0.8" });
+    const p = pos({ quantity: "0.4", markPrice: "111" });
+    expect(steps(t({ took: ["first target"], even: 100, stop: 100 }), call(), partly, [partly, stopAt(100)], p)).toEqual([{ do: "cancel", orders: ["o1"] }]);
+    expect(steps(t({ firstNo: 2 }), call(), filled, [filled, stopAt(95)], p).map((s) => s.do)).toEqual(["reduce"]);
+    expect(steps(t({ firstNo: 3 }), call(), filled, [filled, stopAt(95)], p)).toEqual([]);
+  });
   it("reads 'some off' without a share as half, for the coach who takes profit in steps only", () => {
     const c = call({ status: "open", events: [{ at: iso(NOW + 1000), kind: "tp", price: 108 }] as never });
-    expect(steps(live({ source: "haven-loma" }), c, filled, [filled, stopAt(95)], pos())).toMatchObject([{ do: "reduce", qty: 1 }]);
-    expect(steps(live(), c, filled, [filled, stopAt(95)], pos())).toEqual([]);
+    const at = Date.parse("2026-12-29T00:00:00Z");
+    const loma = (x: Partial<LiveTrade> = {}) => live({ source: "haven-loma", at, ...x });
+    expect(steps(loma(), c, filled, [filled, stopAt(95)], pos())).toMatchObject([{ do: "reduce", qty: 1 }]);
+    // Said twice: half of what is left, never all of it. The first counts as what came off early.
+    const twice = call({ status: "open", events: [1000, 2000].map((x) => ({ at: iso(NOW + x), kind: "tp", price: 108 })) as never });
+    expect(steps(loma(), twice, filled, [filled, stopAt(95)], pos())).toMatchObject([{ qty: 1 }, { qty: 0.5 }]);
+    expect(steps(loma({ took: ["first target"], qty: 2, even: 95 }), twice, filled, [filled, stopAt(95)], pos({ quantity: "1" }))).toMatchObject([{ do: "reduce", at: iso(NOW + 2000), qty: 0.5 }]);
+    // One on before this was built goes whole at its target: the ZEC short of 25 December.
+    expect(steps(loma({ at: Date.parse("2026-12-25T23:30:00Z") }), c, filled, [filled, stopAt(95)], pos())).toEqual([]);
+    expect(steps(live({ at }), c, filled, [filled, stopAt(95)], pos())).toEqual([]);
   });
   it("counts the day as Propr does, fees and open trades included", () => {
     const fill = (at: string, pnl: string) => ({ tradeId: at, positionId: "p", base: "ABC", realizedPnl: pnl, fee: "1", executedAt: at });
@@ -3694,6 +3710,45 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(t.even).toBeCloseTo(100, 0);
     // The parts of the zone still waiting are taken back.
     expect(fake.entries.filter((o) => o.status === "open")).toEqual([]);
+  });
+  it("tries the half at the first target again when Propr refuses it", async () => {
+    await begin();
+    await put(fresh({ id: "tr", source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115, targets: [115, 140] } as never));
+    for (let i = 0; i < 3; i++) await tick();
+    fake.fill(fake.entries[0]);
+    await m.proprLiveTick(now() + 130_000);
+    await m.proprLiveTick(now() + 150_000);
+    const had = Number(fake.positions[0].quantity);
+    let tries = 0;
+    fake.refuse = (o) => o.type === "market" && ++tries <= 1;
+    fake.positions[0].markPrice = "115.5";
+    for (let i = 0; i < 12; i++) await m.proprLiveTick(now() + 170_000 + i * 60_000);
+    expect(tries).toBe(2);
+    expect(Number(fake.positions[0].quantity)).toBeCloseTo(had / 2, 1);
+    expect((await doc()).trades[0]).toMatchObject({ took: ["first target"], firstNo: 1 });
+  });
+  it("leaves all of it on, for the coach's own word, when Propr refuses the half three times", async () => {
+    await begin();
+    const his = (x: object = {}) => fresh({ id: "tn", source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115, targets: [115, 140], ...x } as never);
+    await put(his());
+    for (let i = 0; i < 3; i++) await tick();
+    fake.fill(fake.entries[0]);
+    await m.proprLiveTick(now() + 130_000);
+    await m.proprLiveTick(now() + 150_000);
+    const had = Number(fake.positions[0].quantity);
+    let tries = 0;
+    fake.refuse = (o) => o.type === "market" && ++tries > 0;
+    fake.positions[0].markPrice = "115.5";
+    for (let i = 0; i < 12; i++) await m.proprLiveTick(now() + 170_000 + i * 60_000);
+    expect(tries).toBe(3);
+    const t = (await doc()).trades[0];
+    expect(t).toMatchObject({ state: "open", took: [], firstNo: 3 });
+    expect(t).not.toHaveProperty("even");
+    // He says he took half: that is then sold.
+    fake.refuse = null;
+    await put(his({ status: "open", events: [{ at: iso(now() + 900_000), kind: "tp", pct: 50, price: 115 }] }));
+    for (let i = 0; i < 4; i++) await m.proprLiveTick(now() + 910_000 + i * 60_000);
+    expect(Number(fake.positions[0].quantity)).toBeCloseTo(had / 2, 1);
   });
   it("does not work a zone a second time for the plan told twice, but takes one posted after, or the owner's word", async () => {
     await begin();

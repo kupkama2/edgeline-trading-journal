@@ -22,7 +22,7 @@ import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
 import { BAND_BARS, CLOSE_FROM, CLOSE_MS, COACH_MAX, COACH_MIN, NO_PLAN, RAN, clearCall, coachShare, closesTf, endedSince, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, ladderZone, movedClose, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, tooOld, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprBook, type ProprMarket, type ProprTicket } from "@shared/propr";
-import { LIVE_LIMITS, ROOM_TRIES, TIMED_OUT, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, noRoom, num, orderSide, outOrder, partRisk, partsAgain, results, stopOrder, targetOrder, wantedStop, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder, zoneWorked } from "@shared/propr-live";
+import { AT_FIRST, FIRST_TRIES, LIVE_LIMITS, ROOM_TRIES, TIMED_OUT, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, noRoom, num, orderSide, outOrder, partRisk, partsAgain, results, stopOrder, targetOrder, wantedStop, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder, zoneWorked } from "@shared/propr-live";
 import { deskNonce, handCall, isHand } from "@shared/propr-desk";
 import { callConfidence, firstOf, pilotPlan, wasFilled, type PilotDoc } from "@shared/pilot";
 import { callSheetStore } from "./storage";
@@ -243,6 +243,12 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
     // A refused stop is not one to wait for when the position has none; with one on the book, the next try keeps its brake.
     if (!isStop || s.bare) delete t.stopSent;
     t.bad = (t.bad ?? 0) + 1;
+    // The half at his first target did not come off: tried again, and what he then says he took is not counted as done.
+    if (s.first) {
+      t.took = t.took.filter((x) => x !== AT_FIRST);
+      delete t.even;
+      if ((t.firstNo = (t.firstNo ?? 0) + 1) === FIRST_TRIES) tell(`${name}: Propr refuses to sell half at the first target (${s.refused}). All of it stays on.`);
+    }
     if (t.shared && t.bad === 3 && s.orders[0].type === "market") tell(`${name}: Propr refuses to sell it (${s.refused}). Close it by hand in the Propr app.`);
     if (s.orders[0].intentId === first) {
       Object.assign(t, { state: "done", how: `refused: ${s.refused}`, closedAt: now, pnl: 0 });
@@ -444,7 +450,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
         if (s.even != null) t.even = s.even;
         t.tookAt = now;
         const qty = hlSize(Math.min(s.qty, most), szDecimals);
-        if (qty > 0) queue(t, { orders: [outOrder(account, k.coin, k.side, s.positionId, qty, false, id())] });
+        if (qty > 0) queue(t, { orders: [outOrder(account, k.coin, k.side, s.positionId, qty, false, id())], ...(s.at === AT_FIRST ? { first: true as const } : {}) });
       } else if (s.do === "close") {
         t.how = s.why;
         if (t.shared) await closeOwn(s.positionId);
@@ -1542,7 +1548,8 @@ export async function targetWithout(t: LiveTrade): Promise<number | null> {
   const row = isHand(t.id) || t.id.startsWith("lv:") ? null : await callSheetStore.get("trades", t.id);
   const c = row && coachTrade(row.body, t.id);
   const plan = c && pilotPlan(shiftCall({ ...c, own: undefined }, t.gap ?? 0));
-  if (!plan) return t.ticket.target;
+  // Some came off at his first target already: the rest is for the second.
+  if (!plan || t.took.includes(AT_FIRST)) return t.ticket.target;
   return plan.target == null ? null : hlPrice(plan.target, t.sz ?? (await hlMarket(t.ticket.coin)).szDecimals);
 }
 

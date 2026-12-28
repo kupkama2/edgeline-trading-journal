@@ -334,8 +334,10 @@ const hisWay = (t: CoachTrade): boolean => LADDER.source.test(String(t.source ??
 export const FIRST_SHARE = 50;
 /** From here on, times the way to the first, a further target is one of its own. Nearer, the two are the ends of one area (735 to 720). */
 const SEPARATE = 1.5;
-/** Whether a trade is that coach's, who takes his profit in steps. */
-export const inSteps = (source: string): boolean => LADDER.source.test(source);
+/** From when (ms) his trades are sent so. The ones on before go whole at the target they were sent with, as the owner wants. */
+const STEPS_FROM = Date.UTC(2026, 11, 28, 12);
+/** Whether a trade, sent at `at` (ms), is that coach's, who takes his profit in steps. */
+export const inSteps = (source: string, at: number): boolean => LADDER.source.test(source) && at >= STEPS_FROM;
 /**
  * That coach's two targets, where he gave two and not the ends of one area: some comes off at `first`, the rest at
  * `last`. Null where all of it goes at the one target, as for any other coach, or where the owner set the target.
