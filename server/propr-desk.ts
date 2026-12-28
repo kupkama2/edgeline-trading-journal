@@ -229,6 +229,7 @@ async function check(n: Now, a: DeskAct): Promise<DeskCheck> {
     if (!name) no("No coach has that id. Look it up with coach_sizes.");
     return { line: `${name}: ${usd(a.risk)} a trade on Propr, now ${usd(usual * coachShare(n.doc.coach, a.id, n.doc.size))}`, button: "Set size", live: { do: "coach", id: a.id, risk: a.risk } };
   }
+  if (a.do === "hl") return no("That is not on Propr.");
   if (a.do === "open") {
     const { ticket: k } = await ticketOf(n, a, handId("check"), true);
     return { line: `${shortCoin(k.coin)} ${k.side} ${hlWire(k.size)} ${a.entry == null ? "at the market" : `@ ${hlWire(k.entry)}`} · stop ${hlWire(k.stop)}${k.target == null ? "" : ` · target ${hlWire(k.target)}`} · risk ${usd(k.risk)}`, button: "Open trade", ...(a.entry == null ? { at: k.entry } : {}) };
@@ -254,7 +255,12 @@ async function check(n: Now, a: DeskAct): Promise<DeskCheck> {
   return { line: `${posSays(p)}: ${[a.stop != null ? `stop ${hlWire(a.stop)}` : "", a.target != null ? `target ${hlWire(a.target)}` : ""].filter(Boolean).join(", ")}`, button: "Set" };
 }
 /** What an act would do. Nothing is sent. Refused (DeskNo) with the reason when it cannot be done. */
-export const deskCheck = async (a: DeskAct): Promise<DeskCheck> => check(await look(), a);
+export const deskCheck = async (a: DeskAct): Promise<DeskCheck> => {
+  if (a.do !== "hl") return check(await look(), a);
+  // Another account, with a record and a sender of its own.
+  const c = await (await import("./coach-hl")).hlCheck(a);
+  return typeof c === "string" ? no(c) : c;
+};
 
 /** Send orders of a press that may have been made before: one already on Propr has arrived, whatever the answer to it is now. */
 async function sendOnce(account: string, orders: LiveOrder[]): Promise<void> {
@@ -357,6 +363,7 @@ async function carry(a: DeskAct, nonce: string, at?: number): Promise<string> {
     return cancelOrder(n, orderAt(n, a.order), ms, nonce);
   }
   if (a.do === "trade") return no("That trade is changed on its own page.");
+  if (a.do === "hl") return no("That is not on Propr.");
   if (a.do === "coach") return no("A coach's size is set on his own page.");
   let p = positionAt(n, a.position);
   const side = sideOf(p);

@@ -416,7 +416,7 @@ export const callSheetGen = { docs: Date.now(), candles: Date.now(), posts: Date
  * position is on (its price moves), three times a minute. It is read by name, never through the number, so it
  * leaves the number alone: everything built once per change stays built.
  */
-const OFF_SHEET = new Set(["meta/proprLive"]);
+const OFF_SHEET = new Set(["meta/proprLive", "meta/hlCoach"]);
 const bumpGen = (collection: string, id?: string) => {
   // The server's own saved bars are not the Call Sheet's: no page holds them.
   if (collection.startsWith("playbook") || collection === "bars" || OFF_SHEET.has(`${collection}/${id}`)) return;

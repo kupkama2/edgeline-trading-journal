@@ -15,14 +15,17 @@ export interface HlSignature {
   v: number;
 }
 
-export function hlActionHash(action: unknown, nonce: number, vault: string | null = null): string {
+/** `expiresAfter` (ms): past it the venue refuses the action. It is hashed only when it is sent. */
+export function hlActionHash(action: unknown, nonce: number, vault: string | null = null, expiresAfter: number | null = null): string {
   const packed = encode(action);
-  const tail = new Uint8Array(8 + 1 + (vault ? 20 : 0));
+  const end = 8 + 1 + (vault ? 20 : 0);
+  const tail = new Uint8Array(end + (expiresAfter == null ? 0 : 9));
   new DataView(tail.buffer).setBigUint64(0, BigInt(nonce));
   if (vault) {
     tail[8] = 1;
     tail.set(getBytes(vault), 9);
   }
+  if (expiresAfter != null) new DataView(tail.buffer).setBigUint64(end + 1, BigInt(expiresAfter));
   const data = new Uint8Array(packed.length + tail.length);
   data.set(packed, 0);
   data.set(tail, packed.length);
@@ -32,9 +35,9 @@ export function hlActionHash(action: unknown, nonce: number, vault: string | nul
 const DOMAIN = { name: "Exchange", version: "1", chainId: 1337, verifyingContract: "0x0000000000000000000000000000000000000000" };
 const TYPES = { Agent: [{ name: "source", type: "string" }, { name: "connectionId", type: "bytes32" }] };
 
-export async function signHlAction(privateKey: string, action: unknown, nonce: number, mainnet: boolean, vault: string | null = null): Promise<HlSignature> {
+export async function signHlAction(privateKey: string, action: unknown, nonce: number, mainnet: boolean, vault: string | null = null, expiresAfter: number | null = null): Promise<HlSignature> {
   const wallet = new Wallet(privateKey);
-  const sig = Signature.from(await wallet.signTypedData(DOMAIN, TYPES, { source: mainnet ? "a" : "b", connectionId: hlActionHash(action, nonce, vault) }));
+  const sig = Signature.from(await wallet.signTypedData(DOMAIN, TYPES, { source: mainnet ? "a" : "b", connectionId: hlActionHash(action, nonce, vault, expiresAfter) }));
   return { r: sig.r, s: sig.s, v: sig.v };
 }
 

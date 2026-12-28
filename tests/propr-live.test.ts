@@ -613,6 +613,26 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     fake.positions = [];
   };
 
+  it("places a call the same whether or not it is told that the account is Propr's", async () => {
+    // server/coach-hl.ts asks the same question for another account: Propr's own answer must not depend on it.
+    await begin();
+    const { otherReader } = await import("../server/propr-other");
+    const { marketOf } = await import("../server/propr-live");
+    const mid = async (coin: string) => Number(mids[coin]);
+    for (const testOther of [undefined, { at: "", state: "passed" as const, steps: [], fee: 0.0004 }]) {
+      const d = { ...(await doc()), testOther };
+      for (const c of [fresh(), fresh({ entry: 50, stop: 45 }), fresh({ instrument: "NOPE" }), fresh({ instrument: "SPX", entry: 6990, stop: 6950, target: 7100 }), fresh({ instrument: "GOLD", entry: 2990, stop: 2950, target: 3100 })]) {
+        const own = { ...structuredClone(d) };
+        const said = { ...structuredClone(d) };
+        const usual = await m.placed(own, c, mid, otherReader(now()), now());
+        expect(await m.placed(said, c, mid, otherReader(now()), now(), { market: (coin, p, fee) => marketOf(d.account!, coin, p, fee), other: m.otherOn(d) })).toEqual(usual);
+        expect(said).toEqual(own);
+        // Another account's answer is its own, and is not kept for Propr's.
+        await m.placed(structuredClone(d), c, mid, otherReader(now()), now(), { market: async () => null, other: !testOther });
+        expect(await m.placed(structuredClone(d), c, mid, otherReader(now()), now())).toEqual(usual);
+      }
+    }
+  });
   it("will not start before its test passed, and the test leaves nothing behind", async () => {
     expect((await press("start")).body.message).toMatch(/test has to pass/);
     expect((await press("test")).status).toBe(200);
