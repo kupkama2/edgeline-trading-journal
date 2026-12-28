@@ -1,0 +1,151 @@
+/**
+ * Every account that trades the coaches' calls, side by side: which calls are on or waiting where, and what each
+ * loses at its stop. Read from the accounts' own records; nothing here decides or sends anything.
+ */
+import { callLinks, type LinkState } from "./call-audit";
+import { livePart, ownEntry, ownQty, type LivePosition, type LiveTrade, type ProprLive } from "./propr-live";
+
+/** In the order they are shown. One is shown once it has a record of its own. */
+export const ACCOUNTS = { propr: "Propr", hl: "Hyperliquid", ownit: "Ownit" } as const;
+export type AccountId = keyof typeof ACCOUNTS;
+
+/** What a running trade's own part loses at the stop in force, before costs. Below nothing: that much is kept at the stop. */
+export function ownRisk(t: LiveTrade, part: LivePosition | undefined): number | null {
+  const qty = part?.qty ?? t.qty;
+  // Over all it got in at: `fill` is only the first of them.
+  const entry = ownQty(t) != null ? ownEntry(t) : t.fill ?? t.ticket.entry;
+  return qty && qty > 0 && t.stop > 0 && entry > 0 ? (t.ticket.side === "short" ? -1 : 1) * (entry - t.stop) * qty : null;
+}
+export const partHeld = (t: LiveTrade, positions: LivePosition[]): LivePosition | undefined =>
+  livePart(t, positions.find((p) => p.id === t.positionId) ?? positions.find((p) => p.coin === t.ticket.coin && p.side === t.ticket.side)) ?? undefined;
+
+/** One call on one account. */
+export interface AccountCell {
+  state: LinkState;
+  /** Dollars lost at the stop by what is on; below nothing when the stop keeps some of it. Null: on, and not known. */
+  open?: number | null;
+  /** Dollars the orders still resting would lose at the stop. */
+  rest?: number;
+  /** Dollars the trade was sent to risk, all of it filled: its 1R here. */
+  unit?: number;
+  pnl?: number;
+  /** What it waits for, why it is not there, or how it ended. */
+  why?: string;
+}
+/** A call that is on, has an order out, or waits, on one account at least. */
+export interface AccountRow {
+  id: string;
+  source: string;
+  instrument: string;
+  side: string;
+  /** The market its prices are of, once an order has gone out. */
+  coin?: string;
+  entry: number;
+  stop?: number | null;
+  target?: number | null;
+  /** What the coach's prices are above these. */
+  gap?: number;
+  /** When it was filled, or sent (ms). */
+  from?: number;
+  cells: Partial<Record<AccountId, AccountCell>>;
+}
+export interface AccountView {
+  id: AccountId;
+  on: boolean;
+  halted?: string;
+  /** When the account was last read (ms). */
+  at: number | null;
+  /** Positions on it that no trade here follows: their risk is in no figure. */
+  extra?: number;
+  rows: Omit<AccountRow, "cells">[];
+  cells: Record<string, AccountCell>;
+}
+
+/** The record of an account that Edgeline sends to itself, as one of the board's. */
+export function liveView(id: AccountId, doc: ProprLive, enabled: boolean, at: number | null, now: number): AccountView {
+  const running = doc.trades.filter((t) => t.state !== "done");
+  const positions = doc.positions ?? [];
+  const works = enabled && doc.on;
+  const cells: AccountView["cells"] = { ...callLinks(null, doc, { pilot: false, propr: enabled }, now).propr };
+  const rows: AccountView["rows"] = [];
+  const mine = new Set<string>();
+  for (const t of running) {
+    const k = t.ticket;
+    const open = t.state === "open";
+    const pos = open ? partHeld(t, positions) : undefined;
+    if (pos) mine.add(pos.id);
+    rows.push({ id: t.id, source: t.source, instrument: t.instrument, side: k.side, coin: k.coin, entry: t.fill ?? k.entry, stop: t.mine?.stop ?? t.stop, target: t.mine?.target ?? (t.noTarget ? null : k.target), ...(t.gap ? { gap: t.gap } : {}), from: t.filledAt ?? t.at });
+    cells[t.id] = {
+      ...cells[t.id],
+      unit: k.risk,
+      // The stop in the record is not on the account's book: what it can lose is not known.
+      ...(open ? { open: t.noStopTold ? null : ownRisk(t, pos), ...(t.noStopTold ? { why: "no stop" } : {}) } : {}),
+      ...(open ? (t.rest ? { rest: t.rest } : {}) : { rest: k.risk }),
+      ...(pos ? { pnl: pos.pnl } : {}),
+    };
+  }
+  // Switched off, nothing is waited for: the list is as it was when it stopped.
+  for (const w of works ? doc.waiting ?? [] : []) if (!rows.some((r) => r.id === w.id)) rows.push({ id: w.id, source: w.source, instrument: w.instrument, side: w.side, entry: w.entry });
+  const extra = positions.filter((p) => !mine.has(p.id)).length;
+  return { id, on: works, ...(doc.halted ? { halted: doc.halted } : {}), at, ...(extra ? { extra } : {}), rows, cells };
+}
+
+/** Dollars, and the same as a count of whole trades: a trade sized at $500 and one at $100 are 1R each. */
+export interface Risk {
+  usd: number;
+  r: number;
+}
+export interface AccountSum extends Omit<AccountView, "rows" | "cells"> {
+  open: number;
+  waiting: number;
+  /** Trades that are on, and that this account's open risk leaves out as it is not known. */
+  unknown: number;
+}
+export interface BoardRow extends AccountRow {
+  state: "open" | "order" | "waiting";
+  open: Risk;
+  waiting: Risk;
+}
+export interface Board {
+  open: Risk;
+  waiting: Risk;
+  accounts: AccountSum[];
+  rows: BoardRow[];
+}
+const cents = (n: number) => Math.round(n * 100) / 100;
+/** What is kept at the stop is no risk, and is not set against another trade's. */
+const loses = (c: AccountCell) => Math.max(0, c.open ?? 0);
+const LIVE: LinkState[] = ["open", "order"];
+
+export function boardOf(views: AccountView[]): Board {
+  const byId = new Map<string, BoardRow>();
+  for (const v of views)
+    for (const r of v.rows) {
+      const was = byId.get(r.id);
+      const state = v.cells[r.id]?.state === "open" ? "open" : r.coin ? "order" : "waiting";
+      const further = was && ["waiting", "order", "open"].indexOf(state) <= ["waiting", "order", "open"].indexOf(was.state);
+      // Where accounts stand differently, the row is drawn from the one that is furthest along.
+      if (!further) byId.set(r.id, { ...r, cells: {}, state, open: { usd: 0, r: 0 }, waiting: { usd: 0, r: 0 } });
+    }
+  const rows = Array.from(byId.values());
+  for (const row of rows) {
+    for (const v of views) row.cells[v.id] = v.cells[row.id] ?? { state: "none" };
+    const live = Object.values(row.cells).filter((c) => LIVE.includes(c.state));
+    const unit = live.reduce((x, c) => x + (c.unit ?? 0), 0);
+    const risk = (usd: number): Risk => ({ usd: cents(usd), r: unit > 0 ? usd / unit : 0 });
+    row.open = risk(live.reduce((x, c) => x + loses(c), 0));
+    row.waiting = risk(live.reduce((x, c) => x + (c.rest ?? 0), 0));
+  }
+  const rank = { open: 0, order: 1, waiting: 2 };
+  rows.sort((a, b) => rank[a.state] - rank[b.state] || b.open.usd - a.open.usd || b.waiting.usd - a.waiting.usd || a.instrument.localeCompare(b.instrument));
+  const sum = (of: "open" | "waiting"): Risk => ({ usd: cents(rows.reduce((x, r) => x + r[of].usd, 0)), r: rows.reduce((x, r) => x + r[of].r, 0) });
+  return {
+    open: sum("open"),
+    waiting: sum("waiting"),
+    accounts: views.map(({ rows: _, cells, ...v }) => {
+      const here = rows.map((r) => cells[r.id]).filter((c): c is AccountCell => !!c && LIVE.includes(c.state));
+      return { ...v, open: cents(here.reduce((x, c) => x + loses(c), 0)), waiting: cents(here.reduce((x, c) => x + (c.rest ?? 0), 0)), unknown: here.filter((c) => c.open === null).length };
+    }),
+    rows,
+  };
+}

@@ -1,5 +1,5 @@
 import { isHand, type Desk, type DeskPosition, type DeskCheck } from "@shared/propr-desk";
-import { cutWaits, ownEntry, ownQty, type LivePosition, type LiveTrade } from "@shared/propr-live";
+import { cutWaits, type LiveTrade } from "@shared/propr-live";
 import { fmtAmount } from "@shared/metrics";
 import { stopRisk } from "./waiting-plans";
 
@@ -12,12 +12,7 @@ export function deskRisk(p: DeskPosition, desk: Desk) {
 }
 
 /** The same for a trade's own part, from the record: one that shares its position, or with the account's own list out of reach. */
-export function ownRisk(t: LiveTrade, part: LivePosition | undefined) {
-  const qty = part?.qty ?? t.qty;
-  // Over all it got in at: `fill` is only the first of them.
-  const entry = ownQty(t) != null ? ownEntry(t) : t.fill ?? t.ticket.entry;
-  return qty && qty > 0 && t.stop > 0 && entry > 0 ? (t.ticket.side === "short" ? -1 : 1) * (entry - t.stop) * qty : null;
-}
+export { ownRisk } from "@shared/accounts";
 
 /** What the owner's own change puts out of force on a followed trade, said before it is sent. */
 export function replaces(t: LiveTrade, kind: Adjustment): string {
