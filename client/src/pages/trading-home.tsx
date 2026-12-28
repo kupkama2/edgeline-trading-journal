@@ -4,6 +4,7 @@ import type { Board } from "@shared/accounts";
 import { usePositionBars, warmRow } from "@/lib/position-bars";
 import { TradeExpansion } from "@/components/trade-expansion";
 import { groupExits } from "@/lib/group-exits";
+import { useFold } from "@/components/fold";
 import { tradeGrid } from "@/components/trade-line";
 import { CoachLinks } from "@/components/call-sheet/coach-links";
 import { coachRefs, isStop, onChart, orderName, tradeView, viewOf, type Row } from "@/lib/home-trade";
@@ -12,7 +13,7 @@ import { positionLedger } from "@shared/fills";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
-import { ArrowUpRight, BookOpen, ChartCandlestick, Plus } from "lucide-react";
+import { ArrowUpRight, BookOpen, ChartCandlestick, ChevronDown, ChevronRight, Plus } from "lucide-react";
 import { HEALTH_LABELS, journalHealth } from "@shared/health";
 import { useAccountSettings, useAllTrades, useMarks, useTrades } from "@/lib/data";
 import { useOrderMids } from "@/lib/order-mids";
@@ -55,21 +56,29 @@ function Risk({ row: r, partial }: { row: Row; partial: boolean }) {
   return <>{riskText(risk)}</>;
 }
 
-function BookRows({ rows, orders, loading, partial, open }: { rows: Row[]; orders?: boolean; loading: boolean; partial: boolean; /** The Terminal, for who has it. */ open?: { account?: string } }) {
+/** One of the two lists. With a chart open it takes the full width; `first` puts it before the other one. */
+function BookRows({ rows, orders, picked, setPicked, first, loading, partial, open }: { rows: Row[]; orders?: boolean; /** The row whose chart is open. */ picked?: string; setPicked: (key?: string) => void; first?: boolean; loading: boolean; partial: boolean; /** The Terminal, for who has it. */ open?: { account?: string } }) {
   const [, navigate] = useLocation();
   const name = orders ? "Waiting to fill" : "Open trades";
-  const [picked, setPicked] = useState<string>();
+  const [unfolded, toggle] = useFold(orders ? "home-waiting" : "home-open");
+  const wide = unfolded && rows.some((r) => r.key === picked);
+  const Chevron = unfolded ? ChevronDown : ChevronRight;
   const [leg, setLeg] = useState<string>();
   // What the account the Terminal opens on can chart of Binance.
   const pairs = useTerminalSymbols(picked && open?.account || null).data;
   const layout = tradeGrid;
   return (
-    <section className={panel} aria-label={name}>
+    <section className={`${panel} ${wide ? "lg:col-span-full" : ""} ${first ? "lg:order-first" : ""}`} aria-label={name}>
       <div className="flex items-center justify-between">
-        <h2 className={title}>{name} <span className="ml-1 font-normal text-muted-foreground">{loading ? "…" : rows.length}</span></h2>
-        {!!rows.length && <span className="mr-5 hidden text-[11px] text-muted-foreground sm:inline">● Now　│ Entry</span>}
+        <h2 className="min-w-0 flex-1 text-sm font-semibold">
+          <button type="button" data-fold aria-expanded={unfolded} onClick={() => { setPicked(undefined); toggle(); }} className="flex w-full items-center gap-1.5 px-4 py-3 text-left">
+            <Chevron size={14} className="shrink-0 text-muted-foreground"/>
+            {name} <span className="font-normal text-muted-foreground">{loading ? "…" : rows.length}</span>
+          </button>
+        </h2>
+        {unfolded && !!rows.length && <span className="mr-5 hidden text-[11px] text-muted-foreground sm:inline">● Now　│ Entry</span>}
       </div>
-      {!rows.length ? (
+      {!unfolded ? null : !rows.length ? (
         <p className="border-t border-border px-4 py-4 text-sm text-muted-foreground">
           {loading ? "Checking accounts…" : partial ? "No entries from available accounts." : orders ? "No trades waiting to fill." : "No open positions."}
         </p>
@@ -90,7 +99,7 @@ function BookRows({ rows, orders, loading, partial, open }: { rows: Row[]; order
               const chart = selected ?? r;
               const view = active ? tradeView(chart, !!orders) : null;
               const box = view?.position;
-              const size = r.entries ? r.entries.every(e => e.size != null) ? r.entries.reduce((n, e) => n + e.size!, 0) : null : r.size;
+              const size = chart.entries ? chart.entries.every(e => e.size != null) ? chart.entries.reduce((n, e) => n + e.size!, 0) : null : chart.size;
               return (
                 <div key={r.key}>
                   <button type="button" onPointerEnter={() => warmRow(c, !!orders)} onFocus={() => warmRow(c, !!orders)} aria-expanded={active} onClick={() => { setLeg(undefined); setPicked(active ? undefined : r.key); }}
@@ -101,7 +110,7 @@ function BookRows({ rows, orders, loading, partial, open }: { rows: Row[]; order
                         <span className="flex flex-wrap items-center gap-x-2">
                           <b className="truncate">{r.market}</b>
                           <span className={`text-xs capitalize ${r.side === "long" || r.side === "buy" ? "text-gain" : "text-loss"}`}>{r.side}</span>
-                          <ChartCandlestick size={14} className="hidden text-muted-foreground sm:block"/>
+                          <ChartCandlestick size={14} className="hidden text-muted-foreground sm:max-lg:block xl:block"/>
                         </span>
                         <span className="text-[11px] text-muted-foreground">
                           {!r.places && r.source.startsWith("Propr") ? <><span className="sm:hidden">Propr</span><span className="max-sm:hidden">{r.source}</span></> : r.places ? r.source : r.source === COACHES_HL || r.source === OWNIT ? r.source : r.source.endsWith("Testnet") ? "Testnet" : "Personal"}
@@ -145,12 +154,12 @@ function BookRows({ rows, orders, loading, partial, open }: { rows: Row[]; order
                       </div>}
                       <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
                         <CoachLinks {...coachRefs(chart)}/>
-                        {orders && r.entries?.map((e,i) => <span key={e.key}>Entry{r.entries!.length > 1 && " " + (i+1)} <EntryGap entry={e.price} mark={r.mark}/></span>)}
-                        {r.average != null && <span title="Average entry if all of them fill">Avg {number(r.average)}</span>}
-                        {!r.management && r.exits?.map(e => <span key={e.key}>{isStop(e.kind) ? "Stop" : "Target"} {distance(e.price, r.mark) ?? "—"}{!orders && e.size != null && r.size != null && e.size < r.size * (1 - 1e-9) ? ` · ${number(e.size)} of ${number(r.size)}` : ""}</span>)}
-                        {r.initialRisk != null && <span title="Basis for R">Initial risk {fmtAmount(r.initialRisk)}</span>}
-                        {!r.places && !r.management && !orders && r.source.startsWith("Propr") && <span>Read-only chart · manage in Propr</span>}
-                        {size != null && !r.initialRisk && <span>Size {number(size)}</span>}
+                        {orders && chart.entries?.map((e,i) => <span key={e.key}>Entry{chart.entries!.length > 1 && " " + (i+1)} <EntryGap entry={e.price} mark={chart.mark}/></span>)}
+                        {chart.average != null && <span title="Average entry if all of them fill">Avg {number(chart.average)}</span>}
+                        {!chart.management && chart.exits?.map(e => <span key={e.key}>{isStop(e.kind) ? "Stop" : "Target"} {distance(e.price, chart.mark) ?? "—"}{!orders && e.size != null && chart.size != null && e.size < chart.size * (1 - 1e-9) ? ` · ${number(e.size)} of ${number(chart.size)}` : ""}</span>)}
+                        {chart.initialRisk != null && <span title="Basis for R">Initial risk {fmtAmount(chart.initialRisk)}</span>}
+                        {!chart.places && !chart.management && !orders && chart.source.startsWith("Propr") && <span>Read-only chart · manage in Propr</span>}
+                        {size != null && !chart.initialRisk && <span>Size {number(size)}</span>}
                         <Link className={`${link} ml-auto text-foreground`} href={r.places ? "/calls/accounts" : r.href}>
                           {r.places ? "Open Accounts" : r.href.startsWith("/terminal") ? "Open Terminal" : r.href === "/calls/propr" && r.source !== OWNIT ? "Open Propr" : r.source === COACHES_HL ? "Open Hyperliquid" : r.source === OWNIT ? "Open Ownit" : "View trade"} <ArrowUpRight size={14}/>
                         </Link>
@@ -355,6 +364,10 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
   const { board, isPublic, accounts, journal, live, coaches, ownit, positions, orders, personalOpen, personalOrders, issues, loading } = useHomeRows(terminal);
   const filters = ["All", "Personal", "Propr", ...(coaches ? ["Hyperliquid"] : []), ...(ownit ? [OWNIT] : [])];
   const [chosen, setFilter] = useState("All");
+  const [openPicked, setOpenPicked] = useState<string>();
+  const [waitingPicked, setWaitingPicked] = useState<string>();
+  // The list whose chart opened first stays on top until no chart is open: closing one of two never swaps the lists.
+  const [waitingLeads, setWaitingLeads] = useState(false);
   // An account that is not listed any more is not left chosen.
   const filter = filters.includes(chosen) ? chosen : "All";
   const personal = (journal.data ?? []).filter((t) => !t.paper && t.status === "closed");
@@ -367,6 +380,8 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
   const shown = visible(positions, personalOpen);
   const pendingOrders = visible(orders, personalOrders);
   const { open, plans, waiting, unmatched } = bookOf(shown, pendingOrders, board);
+  const openHas = open.some((r) => r.key === openPicked);
+  const waitingHas = waiting.some((r) => r.key === waitingPicked);
   usePositionBars(terminal && !isPublic, shown.map(onChart), plans.map(onChart));
   const partial = otherIssues(issues, !!ownit);
   const props = { loading, partial, open: terminal ? { account: accounts[0]?.name } : undefined };
@@ -384,8 +399,10 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
         {filters.map((f) => <button key={f} type="button" aria-pressed={f === filter} onClick={() => setFilter(f)} className={`rounded-md px-3 py-1.5 text-xs font-medium ${f === filter ? "bg-secondary" : "text-muted-foreground hover:text-foreground"}`}>{f}</button>)}
       </div>
       {issues.length > 0 && <p role="status" className="text-xs text-amber-500">Data may be incomplete or out of date for {issues.join(", ")}.</p>}
-      <BookRows rows={open} {...props}/>
-      <BookRows rows={waiting} orders {...props}/>
+      <div className="grid items-start gap-4 lg:grid-cols-2">
+        <BookRows rows={open} picked={openPicked} setPicked={(key) => { if (!openHas && !waitingHas) setWaitingLeads(false); setOpenPicked(key); }} {...props}/>
+        <BookRows rows={waiting} orders picked={waitingPicked} setPicked={(key) => { if (!openHas && !waitingHas) setWaitingLeads(true); setWaitingPicked(key); }} first={waitingLeads && (openHas || waitingHas)} {...props}/>
+      </div>
       {!!unmatched.length && <details className={panel}>
         <summary className="cursor-pointer px-4 py-3 text-sm hover:bg-secondary">Unlinked orders ({unmatched.length})</summary>
         {unmatched.map(o => <Link key={o.key} className="flex flex-wrap gap-3 px-4 py-2 text-xs hover:bg-secondary" href={o.href}>

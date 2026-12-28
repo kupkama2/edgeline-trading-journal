@@ -568,9 +568,11 @@ server, three buttons there do it for real:
   order once price is within 10% of its entry (and once its own condition price,
   if it has one, was reached); one the coach is in is taken at the price now,
   only near his entry and if he has not moved his stop or taken profit since.
-  The cap on risk counts what is filled: orders still resting are pulled when
-  fills take it there, and everything resting and filled together may never
-  lose more than the day allows.
+  An order goes out while its own stop, on top of what the day has lost, stays
+  within 2.2% of the account, and while the stops of all that is filled, with
+  it, stay within 5.5% in all; resting orders that no longer fit are pulled.
+  Filled trades may together lose more than a day allows: closing everything in
+  time (below) is what keeps the day.
 - **Test other markets** does the same with about $50 of gold. Once passed,
   calls on stocks, metals, oil, forex and indices are sent too, at an eighth
   of a crypto trade's risk (0.05% of the account), and so are the levels of the
@@ -580,9 +582,13 @@ server, three buttons there do it for real:
 - **Stop** cancels what is waiting. Open positions keep their stops and are
   followed to their end.
 
-It switches itself off, closing everything, at 2.6% lost in a day or 5.5% in
-all (a Classic 1-Step ends at 3% and 6%; Turbo and Pro end sooner in all, so
-do not run it on those). Every limit is a share of the account's own size. What it does is told on Telegram, with each day's result after midnight UTC.
+It switches itself off, closing everything on the account (positions and
+orders the owner put there himself too), at 2.2% lost in a day or 5.5% in all.
+Prices are held against that every two seconds. **Start** works again once the
+loss is within the limits: after a day's loss, from midnight UTC.
+A Classic 1-Step ends at 3% and 6%; Turbo and Pro end sooner in all, so do not
+run it on those. Every limit is a share of the account's own size. What it does
+is told on Telegram, with each day's result after midnight UTC.
 
 | Variable | Default | |
 |---|---|---|

@@ -3,6 +3,7 @@ import { tradeInterval } from "@shared/coach-interval";
 import type { Outcome } from "@shared/call-audit";
 import { usePublicMode } from "@/lib/public-mode";
 import { AuditButton, useCallAudit } from "./audit";
+import { TakeNow } from "./take-now";
 import { CallLinks, LINK_WORD, hasRow, linkWhy, recordHref, useCallLink } from "./call-links";
 import { tradeReading } from "@shared/trade-reading";
 import { coachSetup, cleanCommentary } from "@/lib/call-progress";
@@ -998,6 +999,7 @@ function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?:
         {focus && record === "Coach" && !ours && navigation}
         {focus && chartEdit && <span className="text-xs text-muted-foreground">Dragging saves a Call Sheet correction. Followed calls can affect automation.</span>}
         {record === home && belowChart}
+        <TakeNow t={sheet} />
         {focus && record === "Coach" ? <SetupReading t={t} mark={p?.px} touches={ex} /> : <AuditButton id={t.id} instrument={k} />}
         {focus && sheetControls && (
           <div className="flex flex-wrap items-center justify-between gap-2">
