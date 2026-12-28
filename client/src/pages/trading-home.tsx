@@ -356,7 +356,8 @@ export function useHomeRows(terminal: boolean) {
   });
   if (hl.isError && !hl.data) silent.push({ name: COACHES_HL, venue: "hl" });
   if ((propr.isError && !propr.data) || (live && desk.isError && !desk.data)) silent.push({ name: "Propr", venue: "propr" });
-  if ((follow.isError && !follow.data) || (ownit && !ownit.page)) silent.push({ name: OWNIT, venue: "ownit" });
+  // A page of half a day ago is no longer listed: positions that were on it may still be on.
+  if ((follow.isError && !follow.data) || (ownit ? !ownit.page : follow.data?.page?.positions.length)) silent.push({ name: OWNIT, venue: "ownit" });
   return { silent, board: board.data, isPublic, accounts, journal, live, coaches, ownit, positions, orders, issues, loading, /** Nothing to add up yet: no prices, or not told whose money each account is. */ unsummed: marks.isLoading || !settings };
 }
 
