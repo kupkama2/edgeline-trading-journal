@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CoachTrade } from "../shared/call-sheet-view";
 import { boardOf, hlView } from "../shared/accounts";
-import { hlLeverage, hlMissing, hlTarget, type HlTrade } from "../shared/coach-hl";
+import { hlFits, hlLeverage, hlMissing, hlTarget, type HlTrade } from "../shared/coach-hl";
 import { hlAddressOf, signHlAction } from "../server/hl-sign";
 
 // The venue's own SDK test key, made-up addresses, coins and prices.
@@ -36,6 +36,15 @@ describe("coach trades on Hyperliquid: the sums", () => {
     // On a margin of its own, all of that is locked away beside what the others may lose.
     expect(hlMissing(4_000, [{ ...t, own: true }], { ...t, notional: 10_000, risk: 500 })).toBe(445);
   });
+  it("says how much of a trade the money covers, down to half of it", () => {
+    // Three times at the most, as a small coin gives: 18,000 takes 6,667 to open.
+    const t = { coin: "ABC", notional: 18_000, risk: 500, leverage: 3, max: 3 };
+    expect(hlFits(7_000, [], t)).toBe(1);
+    expect(hlFits(5_000, [], t)).toBe(0.75);
+    expect(hlFits(3_334, [], t)).toBe(0.5);
+    expect(hlFits(3_333, [], t)).toBe(0);
+    expect(hlFits(5_000, [t], t)).toBe(0);
+  });
   it("follows the coach's target, the owner's own over it, never one behind the entry", () => {
     const t = { ticket: { side: "long", entry: 100, target: 115 } } as HlTrade;
     expect([hlTarget(t, 120), hlTarget(t, 90), hlTarget(t, null), hlTarget({ ...t, mine: { target: 105 } }, 120)]).toEqual([120, 115, 115, 105]);
@@ -57,13 +66,13 @@ interface Row {
   /** Held until its parent has filled whole. */
   parent?: number;
 }
-const COINS = ["BTC", "ABC", "DEF"];
+const COINS = ["BTC", "ABC", "DEF", "BIG"];
 const OTHER = ["xyz:GOLD", "xyz:SP500"];
 class FakeHl {
   rows: Row[] = [];
   pos: Record<string, { q: number; px: number }> = {};
   fills: any[] = [];
-  marks: Record<string, number> = { BTC: 100_000, ABC: 101, DEF: 50, "xyz:GOLD": 3000, "xyz:SP500": 7000 };
+  marks: Record<string, number> = { BTC: 100_000, ABC: 101, DEF: 50, BIG: 50, "xyz:GOLD": 3000, "xyz:SP500": 7000 };
   money = { main: 20_000, xyz: 5_000, spot: 0 };
   mode = "default";
   sub: string | null = SUB;
@@ -167,7 +176,7 @@ class FakeHl {
     if (b.type === "allMids") return Object.fromEntries((b.dex ? OTHER : COINS).map((c) => [c, String(this.marks[c])]));
     if (b.type === "perpDexs") return [null, { name: "xyz" }];
     if (b.type === "meta" || b.type === "metaAndAssetCtxs") {
-      const universe = (b.dex ? OTHER : COINS).map((name) => ({ name, szDecimals: name === "BTC" ? 5 : 3, maxLeverage: 20 }));
+      const universe = (b.dex ? OTHER : COINS).map((name) => ({ name, szDecimals: name === "BTC" ? 5 : name === "BIG" ? 0 : 3, maxLeverage: 20 }));
       return b.type === "meta" ? { universe } : [{ universe }, universe.map((u) => ({ markPx: String(this.marks[u.name]) }))];
     }
     if (b.type === "candleSnapshot") return (this.bars[b.req.coin] ?? []).map((k) => ({ t: k.t, T: k.t + 899_999, s: b.req.coin, i: b.req.interval, o: String(k.c), h: String(k.h ?? k.c), l: String(k.l ?? k.c), c: String(k.c), v: "1", n: 1 }));
@@ -560,9 +569,143 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     await put(call({ id: "t3", source: "rp-tims", instrument: "DEF", entry: 49.8, stop: 49, target: 60 }));
     await tick();
     await tick();
-    expect((await doc()).waiting!.find((w) => w.id === "t3")!.cond).toMatch(/^needs \$\d+ more in Coaches$/);
+    expect((await doc()).waiting!.find((w) => w.id === "t3")!.cond).toMatch(/^needs \$\d+ more in Coaches, \$\d+ for half$/);
     expect(hl.told.filter((x) => /needs/.test(x))).toHaveLength(1);
     expect(hl.sent.filter((a) => a.type === "order")).toHaveLength(1);
+  });
+  it("goes in at the size the money covers, says so once, and waits under half of it", async () => {
+    await begin();
+    // About 8,900 of it at the market's 20 times and a stop some 5% away: the losses decide, about 720 for all of it.
+    hl.money.main = 550;
+    await put(call({ status: "open", entry: 101, stop: 96, target: 115 }));
+    await tick();
+    const t = await trade();
+    expect(t.ticket.risk).toBeGreaterThan(300);
+    expect(t.ticket.risk).toBeLessThan(450);
+    expect(hl.pos.ABC.q).toBe(t.ticket.size);
+    expect(hl.stops).toEqual([96]);
+    expect(hlMissing(550, [], { coin: "ABC", notional: t.ticket.size * t.ticket.entry, risk: t.ticket.risk, leverage: 20, max: 20 })).toBe(0);
+    await tick();
+    expect(hl.told.filter((x) => /covers no more/.test(x))).toHaveLength(1);
+    // What is on holds its money: nothing is left for another.
+    await put(call({ id: "t2", instrument: "DEF", entry: 49, stop: 47, target: 60 }));
+    await tick();
+    await tick();
+    expect((await doc()).waiting).toMatchObject([{ id: "t2" }]);
+    expect((await doc()).waiting![0].cond).toMatch(/^needs \$\d+ more in Coaches, \$\d+ for half$/);
+    expect(hl.on.some((r) => r.coin === "DEF")).toBe(false);
+  });
+  it("takes a lot less where rounding puts the size that fits over the money", async () => {
+    await begin();
+    // Whole coins alone: at the share that fits, 43 of them, which 382 does not carry.
+    hl.money.main = 382;
+    await put(call({ instrument: "BIG", entry: 49, stop: 42, target: 90 }));
+    await tick();
+    expect((await trade()).ticket.size).toBe(42);
+    expect(hl.on.map((r) => r.sz)).toEqual([42]);
+  });
+  it("tells of the wait, and then of the smaller trade, each once and only when it is so", async () => {
+    await begin();
+    const told = (what: RegExp) => hl.told.filter((x) => what.test(x));
+    hl.money.main = 200;
+    await put(call({ status: "open", entry: 101, stop: 96, target: 115 }));
+    await tick();
+    await tick();
+    expect(told(/ABC long waits: it needs \$\d+ more in the sub-account Coaches, or \$\d+ for half of it\.$/)).toHaveLength(1);
+    // Enough now, but nobody is there to sell: nothing went out, and nothing is said.
+    hl.money.main = 550;
+    hl.part = 0;
+    await tick();
+    expect(told(/covers no more/)).toEqual([]);
+    hl.part = null;
+    await tick();
+    await tick();
+    await tick();
+    expect(hl.pos.ABC.q).toBeGreaterThan(0);
+    expect(told(/covers no more/)).toHaveLength(1);
+    expect(told(/ABC long waits/)).toHaveLength(1);
+  });
+  it("tells of the wait after a smaller order found nobody and the money went", async () => {
+    await begin();
+    hl.money.main = 550;
+    hl.part = 0;
+    await put(call({ status: "open", entry: 101, stop: 96, target: 115 }));
+    await tick();
+    hl.money.main = 200;
+    await tick();
+    await tick();
+    expect(hl.told.filter((x) => /ABC long waits/.test(x))).toHaveLength(1);
+    expect(hl.told.filter((x) => /covers no more/.test(x))).toEqual([]);
+  });
+  it("tells of the smaller trade though the answer to its order was lost", async () => {
+    await begin();
+    hl.money.main = 550;
+    hl.lose = (a) => (a.type === "order" ? "after" : null);
+    await put(call({ status: "open", entry: 101, stop: 96, target: 115 }));
+    await tick();
+    expect(hl.told.filter((x) => /covers no more/.test(x))).toEqual([]);
+    await tick();
+    await tick();
+    const t = await trade();
+    expect(hl.told.filter((x) => /covers no more/.test(x))).toEqual([expect.stringContaining(`goes out at $${t.ticket.risk.toFixed(2)} risk, not $${t.hl.full!.toFixed(2)}:`)]);
+    expect(t.hl.full).toBeGreaterThan(490);
+  });
+  it.each([42, 41.5, 41, 40.3, 39])("says how much is missing for all of it and for half, and that much is enough (stop %s)", async (stop) => {
+    await begin();
+    hl.money.main = 100;
+    await put(call({ instrument: "BIG", entry: 49, stop, target: 90 }));
+    await tick();
+    const [, all, half] = /^needs \$(\d+) more in Coaches, \$(\d+) for half$/.exec((await doc()).waiting![0].cond!)!.map(Number);
+    // 70 coins at 49, 495.15 to lose, and 1.5 times 3,430 / 40 to hold them: 623.78 for all.
+    if (stop === 42) expect([all, half]).toEqual([524, 231]);
+    expect(half).toBeLessThan(0.6 * all);
+    expect(hl.told.some((x) => x.includes(`needs $${all} more in the sub-account Coaches, or $${half} for half of it.`))).toBe(true);
+    hl.money.main += half;
+    await tick();
+    const t = await trade();
+    expect(t.ticket.risk).toBeGreaterThanOrEqual(t.hl.full! / 2 - 0.01);
+  });
+  it("waits where whole lots alone would leave less than half", async () => {
+    await begin();
+    await press("size", { id: "haven-mayne", risk: 50 });
+    // Seven coins for the 50, and 34 carries three of them.
+    hl.money.main = 34;
+    await put(call({ instrument: "BIG", entry: 49, stop: 42, target: 90 }));
+    await tick();
+    expect(hl.on).toEqual([]);
+    expect((await doc()).waiting).toMatchObject([{ id: "t1" }]);
+  });
+  it("keeps the wider stop of a candle's close on a smaller trade", async () => {
+    await begin();
+    await put(loma({ invalidation: "H4 close below 90" } as never));
+    await tick();
+    const full = await trade();
+    hl.exchange({ type: "cancel", cancels: hl.on.map((r) => ({ a: 1, o: r.oid })) });
+    await store.set("meta", "hlCoach", JSON.stringify({ ...(await doc()), trades: [], decisions: [] }), iso(Date.now()));
+    hl.money.main = 300;
+    await tick();
+    const t = await trade();
+    expect(t.ticket.size).toBeLessThan(full.ticket.size);
+    expect(t.ticket.size).toBeGreaterThan(full.ticket.size / 2 - 0.01);
+    expect(t.stop).toBe(full.stop);
+    expect(t.stop).toBeLessThan(90);
+    expect(t.soft).toEqual(full.soft);
+    expect(t.ticket.risk / t.ticket.size).toBeCloseTo(full.ticket.risk / full.ticket.size, 1);
+    expect(hl.rows.filter((r) => r.trig != null && !r.tp).every((r) => r.trig === full.stop)).toBe(true);
+  });
+  it("makes every part of a zone smaller alike when the money covers no more", async () => {
+    await begin();
+    // All of it asks for some 284. At the full 200 it is 7.563, then three times 5.042, with the hard stop at 90.
+    hl.money.main = 220;
+    await put(loma());
+    await tick();
+    const t = await trade();
+    expect(t.ticket.risk).toBeGreaterThan(140);
+    expect(t.ticket.risk).toBeLessThan(160);
+    const share = t.ticket.size / 7.563;
+    expect(t.ticket.rungs!.map((r) => r.entry)).toEqual([99, 98, 97]);
+    for (const r of t.ticket.rungs!) expect(r.size / 5.042).toBeCloseTo(share, 2);
+    expect(t.stop).toBe(90);
   });
   it("sends nothing new after five full losses in a day", async () => {
     await begin();
@@ -784,7 +927,9 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     Object.assign(hl.money, { main: 1_100 });
     await put(call({ id: "t2", instrument: "DEF", entry: 49, stop: 46.55, target: 60 }));
     await tick();
-    expect((await doc()).waiting?.[0]?.cond ?? "sent").toBe("needs $47 more in Coaches");
+    // Short by 47 at the full 500: a little less goes out.
+    expect((await trade("t2")).ticket.risk).toBeGreaterThan(440);
+    expect((await trade("t2")).ticket.risk).toBeLessThan(480);
     hl.move("ABC", 115);
     await tick();
     expect(hl.on.filter((r) => r.trig == null && r.coin === "ABC")).toEqual([]);
