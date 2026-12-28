@@ -36,8 +36,18 @@ const price = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v :
 const KINDS = new Set(["support", "resistance", "target", "pivot", "zone"]);
 
 const BIAS: Record<string, string> = { bullish: "bullish", long: "bullish", bearish: "bearish", short: "bearish", "two-sided": "two-sided", range: "two-sided", neutral: "none", none: "none" };
-/** The hourly task writes a bias in words ("bullish, very selective"): its first word says which way. One that starts otherwise is left as it is, and then the reading is not kept. */
-const biasOf = (v: unknown) => (v == null ? "none" : BIAS[/^[a-z-]+/i.exec(String(v).trim())?.[0].toLowerCase() ?? ""] ?? v);
+/**
+ * The hourly task sometimes writes a bias in words ("bullish, very selective"). It is taken when it opens with one way
+ * and what follows names no other and takes nothing back; "long" and "short" only by themselves ("short term bullish").
+ * Any other is left as it is, and then no reading is kept: a wrong one would never be put right.
+ */
+function biasOf(v: unknown): unknown {
+  if (v == null) return "none";
+  const said = typeof v === "string" ? /^(bullish|bearish)\b(?![-/])(.*)$|^(long|short|two-sided|range|neutral|none)(?:$|\s*[,;:(](.*)$)/is.exec(v.trim()) : null;
+  const rest = said?.[2] ?? said?.[4] ?? "";
+  if (!said || /bull|bear|long|short|neutral|two.?sided|rang|invalid|\b(?:not?|now|was|until|unless|if)\b/i.test(rest)) return v;
+  return BIAS[(said[1] ?? said[3]).toLowerCase()];
+}
 
 /** A call document's items from this message. The day's own link stands for them only when none names its own: beside one that does, an item without a link could be from any post. */
 function ownItems(c: CallDoc, id: string) {

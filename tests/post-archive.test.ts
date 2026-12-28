@@ -50,8 +50,11 @@ describe("what was saved from one message", () => {
   it("takes the way from a bias written in words, and guesses none", () => {
     const said = (bias: unknown) => readingOf(A, [{ ...call, items: [{ instrument: "BTC", link: link(A), bias }] } as any], [])!.items[0]?.bias;
     expect(["bullish, very selective", "Bearish below 100", "range, odds of a break up", "neutral", null].map(said)).toEqual(["bullish", "bearish", "two-sided", "none", "none"]);
-    // Not one of the ways, or two at once: no reading rather than a wrong one.
-    expect(["neutral-bullish", "constructive while it holds", "constructor"].map(said)).toEqual([undefined, undefined, undefined]);
+    expect(["bullish", "bearish", "two-sided", "none", "Long", "short (scalp)"].map(said)).toEqual(["bullish", "bearish", "two-sided", "none", "bullish", "bearish"]);
+    // Another way in it, or one taken back: no reading rather than a wrong one.
+    for (const bias of ["short term bullish", "long term bearish, short term bullish", "short squeeze likely", "long liquidation, bearish", "bullish/bearish", "bullish to bearish",
+      "bullish HTF, bearish LTF", "bullish invalidated", "bullish, no longer", "bearish until 100", "neutral to bullish", "neutral, leaning bearish", "none yet, bullish above 100", "neutral-bullish",
+      "bullish-ish", "not bullish", "constructive while it holds", "constructor", "", ["bullish"], { toString: 1 }]) expect([bias, said(bias)]).toEqual([bias, undefined]);
   });
   it("leaves out a price worked out for him, and is not stopped by a broken document", () => {
     const read = readingOf(A, [{ id: "bad", items: {}, link: link(A) } as any, { id: "worse", items: [null], link: link(A) } as any], [{ ...trade, target: 130, inferred: ["stop"] }])!;
