@@ -240,7 +240,8 @@ function mineOf(t: FollowTrade, snap: OwnitSnap): Mine {
     }
     if (entryIs(p.entry, t.entry)) return true;
     const better = (Number(p.entry) - t.entry) * (t.long ? 1 : -1) < 0;
-    return better && (!t.seen || (!order && near(p.size, t.size, 1e-3)));
+    // At a better price, which its limit gets only at once: the whole of it, or as much as its order says has filled.
+    return better && (order ? !t.seen && order.filled > 0 && near(p.size, t.size * order.filled, 0.01) : near(p.size, t.size, 1e-3));
   };
   const pos = positions.find(isPos);
   const exit = (o: OwnitOrder) => (o.kind === "stop" || o.kind === "target") && o.long === t.long && !!pos && sameName(o.coin, t.coin);

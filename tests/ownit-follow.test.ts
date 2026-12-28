@@ -92,6 +92,25 @@ describe("taking a trade", () => {
     look();
     expect(doc.trades[0].state).toBe("open");
   });
+  it("does not take a smaller position of the owner's, opened while ours has not shown, for ours", () => {
+    live.trades = [propr()];
+    did(next(), { ok: false, text: "NOT confirmed. No matching order appeared" });
+    snap.positions = [position({ size: 4, entry: "98", stop: null, target: null })];
+    look();
+    expect(doc.trades[0].state).not.toBe("open");
+    live.trades = [];
+    expect(next()).toBeNull();
+    expect(doc.trades[0]?.state ?? "done").toBe("done");
+  });
+  it("knows a part filled at once at a better price by what its order says has filled", () => {
+    live.trades = [propr()];
+    const s = next();
+    snap.orders = [order({ filled: 0.3 })];
+    snap.positions = [position({ size: 3, entry: "99" })];
+    did(s);
+    look();
+    expect(doc.trades[0]).toMatchObject({ state: "open", left: 3 });
+  });
   it("counts a step nobody answered as not known, and does not repeat it", () => {
     live.trades = [propr()];
     expect(next()?.do).toBe("place");
