@@ -19,6 +19,7 @@ import HlCoachSection from "@/components/call-sheet/hl-coach";
 import { silentChannels, type ChannelMap, type IntakeMeta } from "@shared/call-sheet-intake";
 import { CoachPicker, EventsStrip, JumpBar, WalkBar, useCallPage } from "@/components/call-sheet/chrome";
 import { fmtDay } from "@/components/call-sheet/bits";
+import { AddPost } from "@/components/call-sheet/add-post";
 
 const TABS = [
   { id: "pilot", label: "Pilot" },
@@ -251,6 +252,7 @@ export default function CallSheetPage() {
           Prices {prices ? `${ago(prices.at)}${prices.failed.length ? ` (no feed: ${prices.failed.join(", ")})` : ""}` : prices === null ? "not read yet" : "…"}
         </p>
         {sheet.data?.copy && <RefreshNow copy={sheet.data.copy} />}
+        <AddPost sources={sheet.ctx.sources} />
         {!tracking && <CopyIndicator />}
         {intake?.counts && (intake.counts.new || intake.counts.failed || intake.counts.unassigned) ? (
           <p className="w-full text-[11px] text-muted-foreground sm:w-auto" data-testid="text-call-intake" title="Posts the intake holds: waiting to be read, failed after its tries, or from a channel with no coach mapped">

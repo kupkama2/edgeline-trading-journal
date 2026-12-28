@@ -7,9 +7,10 @@ import { aliasOf, resolveHlName } from "@shared/symbol-aliases";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { replaceEqualDeep, useMutation, useMutationState, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "./queryClient";
-import { invalidateTrades } from "./data";
+import { invalidateTrades, type CandlesAnswer } from "./data";
 import { foldBars, foldWithLive, withLiveBars } from "./timeframes";
 import { chartMoving } from "./after-move";
+import { hlCandles } from "./hl-stream";
 import { keepStream } from "./live-stream";
 import type { SymbolRules, TerminalPlan, TerminalRef } from "@shared/terminal";
 import type { TradeWithTags } from "@shared/schema";
@@ -383,8 +384,6 @@ export function useTerminalLog(enabled: boolean) {
  */
 const KLINE_WS = (import.meta as any).env?.VITE_BINANCE_FUTURES_WS ?? "wss://fstream.binance.com";
 
-const HL_WS = (import.meta as any).env?.VITE_HYPERLIQUID_WS ?? "wss://api.hyperliquid.xyz/ws";
-
 /** Live bars reach the chart this often at most, and wait at most this long for a chart being moved. */
 const LIVE_HOLD_MS = 1500;
 /** The shorter the bars, the more a tick matters: a 1m chart moves five times a second, a 4h one once. */
@@ -414,16 +413,14 @@ export function barsMissing(history: Candle[], live: Map<number, Candle>, barMs:
 const NO_TAIL: Map<number, Candle> = new Map();
 
 /**
- * `held`: the history is still the market shown before, so the new market's live bars are kept off it.
- * `foldMs`: the bars are wanted folded into a longer timeframe (lib/timeframes.ts); `interval` is the feed's.
+ * The bars a market's stream has sent since the last ones of the history: the forming one and the few before it.
+ * `foldMs`: the length they are drawn at when it is not the feed's, which is how often a tick is worth showing.
  */
-export function useLiveKlines(symbol: string | null, interval: string, history: Candle[], feed: Feed = "binance", held = false, foldMs: number | null = null): { candles: Candle[]; live: boolean; tick:number } {
-  useOnScreen(symbol, interval, feed);
+function useTail(symbol: string | null, interval: string, feed: Feed, foldMs: number | null = null) {
   // The live bars with the stream they came from: another market's are not this one's price, not even for the one
   // drawing between a switch and the new stream.
   const stream = `${feed}:${symbol}:${interval}`;
   const [kept, setKept] = useState({ of: stream, bars: NO_TAIL, tick:0 });
-  const tail = kept.of === stream ? kept.bars : NO_TAIL;
   const [live, setLive] = useState(false);
   const every = useRef(200);
   every.current = liveEveryMs(foldMs ?? feedBarMs(interval));
@@ -454,56 +451,90 @@ export function useLiveKlines(symbol: string | null, interval: string, history: 
       shown = next;
       setKept({ of: stream, bars: next, tick:received });
     };
-    const close = keepStream({
-      url: feed === "hyperliquid" ? HL_WS : `${KLINE_WS}/ws/${symbol.toLowerCase()}@kline_${interval}`,
-      // Hyperliquid's one socket is told what to send; Binance's address already says it.
-      hello: feed === "hyperliquid" ? JSON.stringify({ method: "subscribe", subscription: { type: "candle", coin: symbol, interval } }) : undefined,
-      ask: feed === "hyperliquid" ? '{"method":"ping"}' : '{"method":"LIST_SUBSCRIPTIONS","id":1}',
-      onLive: (on) => {
-        setLive(on);
-        // The bar that was forming when the stream was lost stopped there: from now on it is the history's.
-        if (on) return;
-        shown = new Map();
-        pending.clear();
-        since = 0;
-      },
-      onText: (text) => {
-        try {
-          const msg = JSON.parse(text);
-          // Hyperliquid: { channel: "candle", data: { t, o, h, l, c, s, i } }, for this coin and interval only.
-          const k = feed === "hyperliquid" ? (msg.channel === "candle" && msg.data?.s === symbol && msg.data?.i === interval ? msg.data : null) : msg.k;
-          if (!k) return;
-          const bar: Candle = { t: Number(k.t), o: Number(k.o), h: Number(k.h), l: Number(k.l), c: Number(k.c), v: Number(k.v), ...(k.V != null ? { tb: Number(k.V) } : {}) };
-          const was = pending.get(bar.t) ?? shown.get(bar.t);
-          if (was && was.o === bar.o && was.h === bar.h && was.l === bar.l && was.c === bar.c && was.v === bar.v) return;
-          if (bar.t >= Math.max(...shown.keys(),...pending.keys())) received = Date.now();
-          pending.set(bar.t, bar);
-          if (!since) since = performance.now();
-          if (!timer) timer = setTimeout(flush, every.current);
-        } catch {
-          /* not a kline */
-        }
-      },
-    });
+    const onLive = (on: boolean) => {
+      setLive(on);
+      // The bar that was forming when the stream was lost stopped there: from now on it is the history's.
+      if (on) return;
+      shown = new Map();
+      pending.clear();
+      since = 0;
+    };
+    const onBar = (k: any) => {
+      const bar: Candle = { t: Number(k.t), o: Number(k.o), h: Number(k.h), l: Number(k.l), c: Number(k.c), v: Number(k.v), ...(k.V != null ? { tb: Number(k.V) } : {}) };
+      const was = pending.get(bar.t) ?? shown.get(bar.t);
+      if (was && was.o === bar.o && was.h === bar.h && was.l === bar.l && was.c === bar.c && was.v === bar.v) return;
+      if (bar.t >= Math.max(...shown.keys(),...pending.keys())) received = Date.now();
+      pending.set(bar.t, bar);
+      if (!since) since = performance.now();
+      if (!timer) timer = setTimeout(flush, every.current);
+    };
+    const close =
+      feed === "hyperliquid"
+        ? hlCandles(symbol, interval, { onBar, onLive })
+        : keepStream({
+            url: `${KLINE_WS}/ws/${symbol.toLowerCase()}@kline_${interval}`,
+            ask: '{"method":"LIST_SUBSCRIPTIONS","id":1}',
+            onLive,
+            onText: (text) => {
+              try {
+                const { k } = JSON.parse(text);
+                if (k) onBar(k);
+              } catch {
+                /* not a kline */
+              }
+            },
+          });
     return () => {
       close();
       if (timer) clearTimeout(timer);
     };
   }, [symbol, interval, feed]);
 
-  /*
-   * Bars missing between the history and the live ones (a chart come back to within five minutes, a connection that was
-   * down): the history is read again now, and once more if that did not fill them, as the server may answer the first from
-   * memory. In a market with no trades in those bars they are missing for good, and that is the end of it.
-   */
-  const missing = held ? null : barsMissing(history, tail, feedBarMs(interval));
+  return { tail: kept.of === stream ? kept.bars : NO_TAIL, tick: kept.of === stream ? kept.tick : 0, live };
+}
+
+/**
+ * Bars missing between the history and the live ones (a chart come back to within five minutes, a connection that was
+ * down): the history is read again now, and once more if that did not fill them, as the server may answer the first from
+ * memory. In a market with no trades in those bars they are missing for good, and that is the end of it.
+ */
+function useNoGap(missing: string | null, historyKey: string): void {
   useEffect(() => {
     if (!missing) return;
-    const again = () => void queryClient.refetchQueries({ queryKey: candlesKey(symbol, interval, feed), exact: true });
+    const again = () => void queryClient.refetchQueries({ queryKey: [historyKey], exact: true });
     again();
     const t = setTimeout(again, 2_500);
     return () => clearTimeout(t);
-  }, [missing, symbol, interval, feed]);
+  }, [missing, historyKey]);
+}
+
+/**
+ * What a trade's own chart (/api/trades/:id/candles) follows: the market its bars are from while the trade is on and they
+ * run to now. A trade held for longer than its bars can show has a window that ends before that, and stays as it is.
+ */
+export function followedMarket(status: string, data: CandlesAnswer | undefined, readAt: number): { symbol: string; feed: Feed } | null {
+  if ((status !== "open" && status !== "pending") || !data?.pair || !data.interval || data.tail || data.source === "archive") return null;
+  if (!data.candles.length || !(data.coveredTo != null && data.coveredTo > readAt - Math.max(5 * 60_000, 2 * feedBarMs(data.interval)))) return null;
+  if (data.venue === "hyperliquid") return { symbol: data.pair, feed: "hyperliquid" };
+  return data.market === "futures" ? { symbol: data.pair, feed: "binance" } : null;
+}
+
+/** A trade chart's bars with the last ones from the venue's stream. `historyKey`: the query they came from. No symbol: as they are. */
+export function useLiveBars(symbol: string | null, interval: string, history: Candle[], feed: Feed, historyKey: string): Candle[] {
+  const { tail } = useTail(symbol, interval, feed);
+  const on = !!symbol && history.length > 0;
+  useNoGap(on ? barsMissing(history, tail, feedBarMs(interval)) : null, historyKey);
+  return useMemo(() => (on && tail.size ? withLiveBars(history, Array.from(tail.values()).sort((a, b) => a.t - b.t)) : history), [on, history, tail]);
+}
+
+/**
+ * `held`: the history is still the market shown before, so the new market's live bars are kept off it.
+ * `foldMs`: the bars are wanted folded into a longer timeframe (lib/timeframes.ts); `interval` is the feed's.
+ */
+export function useLiveKlines(symbol: string | null, interval: string, history: Candle[], feed: Feed = "binance", held = false, foldMs: number | null = null): { candles: Candle[]; live: boolean; tick:number } {
+  useOnScreen(symbol, interval, feed);
+  const { tail, tick, live } = useTail(symbol, interval, feed, foldMs);
+  useNoGap(held ? null : barsMissing(history, tail, feedBarMs(interval)), candlesKey(symbol, interval, feed)[0]);
 
   // The history folded once, however often the stream ticks; a tick folds only the bars under the last one again.
   const settled = useMemo(() => (foldMs ? foldBars(history, foldMs) : history), [history, foldMs]);
@@ -513,7 +544,7 @@ export function useLiveKlines(symbol: string | null, interval: string, history: 
     const fresh = Array.from(tail.values()).sort((a, b) => a.t - b.t);
     return foldMs ? foldWithLive(history, settled, fresh, foldMs) : withLiveBars(history, fresh);
   }, [history, settled, tail, held, foldMs]);
-  return { candles, live, tick:live && kept.of===stream && !held && Math.max(...tail.keys()) >= (history.at(-1)?.t ?? Infinity) ? kept.tick : 0 };
+  return { candles, live, tick:live && !held && Math.max(...tail.keys()) >= (history.at(-1)?.t ?? Infinity) ? tick : 0 };
 }
 
 export function useReviewTrade() {

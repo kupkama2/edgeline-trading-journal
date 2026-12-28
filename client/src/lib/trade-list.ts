@@ -1,0 +1,59 @@
+/** The trades of every account as the Terminal lists them, and what picking one does. */
+import type { Feed } from "./terminal";
+import type { DeskPick } from "./terminal-trade";
+import { placeName } from "./one-trade";
+import { positionFeed } from "./position-bars";
+import type { Row } from "./home-trade";
+
+const placesOf = (r: Row) => r.places ?? [r];
+/** The account's name; play money says so. */
+const accountOf = (source: string) => placeName(source) + (source.endsWith(" · Testnet") ? " Testnet" : "");
+/** The accounts one trade is on. */
+export const accountsOf = (r: Row): string[] => Array.from(new Set(placesOf(r).map((p) => accountOf(p.source))));
+/** The accounts that have a trade on or waiting, in the order they come. */
+export const accountsIn = (rows: Row[]): string[] => Array.from(new Set(rows.flatMap(accountsOf)));
+
+/** Those of one account, or of all. A trade on several accounts is on each of them. */
+export const onAccount = (rows: Row[], account: string | null): Row[] => (account == null ? rows : rows.filter((r) => accountsOf(r).includes(account)));
+
+/**
+ * Without what the card already shows: this market's trades in the journal of the account it trades (`owner`), and
+ * the legs of a pair, by their names.
+ */
+export function notShown(rows: Row[], here: string[], owner: string | null, legs: ReadonlySet<string>): Row[] {
+  const names = new Set(here.map((n) => n.toUpperCase()));
+  return rows.filter((r) => {
+    const refs = placesOf(r).flatMap((p) => p.refs ?? []);
+    if (refs.length && refs.every((x) => legs.has(x))) return false;
+    return !(owner && names.has(r.market.toUpperCase()) && placesOf(r).every((p) => p.source === `${owner} · Journal`));
+  });
+}
+
+/** Where a picked trade is: the market to open, the desk's trade it is, and the trading account to open it on. `at` is null where that market has no chart to draw the trade on. */
+export type PickedAt = { symbol: string; at: { symbol: string; feed: Feed } | null; on: DeskPick; account?: string };
+type PickedRow = { market: string; href: string; desk?: DeskPick };
+/** Null while the markets are still being read. */
+export function pickOf(row: PickedRow, names: string[] | undefined, loading: boolean, onBinance: (symbol: string) => boolean): PickedAt | null {
+  const market = row.market.toUpperCase();
+  const on = row.desk ?? {};
+  // On its own account the market is there, whatever the account open now lists.
+  const connected = row.href.startsWith("/terminal/");
+  if (connected) return { symbol: market, at: { symbol: market, feed: "binance" }, on, account: on.account };
+  const at = positionFeed(market, onBinance(market), names, loading);
+  if (!at) return null;
+  return at.feed !== "binance" || onBinance(at.symbol) ? { symbol: at.symbol, at, on } : { symbol: row.market, at: null, on };
+}
+
+/** The trade chosen by hand on a market: in the positions, by sending it, or left there when a pick was taken off. No id: none. */
+export type Held = { symbol: string; id: number | null };
+/**
+ * The trade the desk's controls act on, of the account's own on this market. One chosen or picked is that one or
+ * none: when it closes, or was never sent from here, the controls do not move to another. Neither: the address's side.
+ */
+export function deskTrade<X extends { t: { id: number }; ref: { account: string; symbol: string; positionSide: string } }>(mine: X[], symbol: string, { held, picked, side }: { held: Held | null; picked?: DeskPick | null; side?: string | null }): X | null {
+  const here = mine.filter((x) => x.ref.symbol === symbol);
+  if (held?.symbol === symbol) return here.find((x) => x.t.id === held.id) ?? null;
+  // Another account's trade is on the chart: none of this one's is it.
+  if (picked) return here.find((x) => x.ref.account === picked.account && x.t.id === picked.id) ?? null;
+  return here.find((x) => !side || side === "BOTH" || x.ref.positionSide === side) ?? null;
+}

@@ -21,6 +21,7 @@ import { isHand, shortCoin, type Desk, type DeskAct, type DeskOrder, type DeskPo
 import { hlWire } from "@shared/hl-orders";
 import { CALL_LINKS, PROPR_DESK, PROPR_LIVE, ProprAct, lastPress, plain, useProprSend } from "@/components/propr-act";
 import { ChallengeRange } from "@/components/challenge-range";
+import { OwnitPanel } from "@/components/ownit-follow";
 import { EquityCurve } from "@/components/equity-curve";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { coachColor } from "@/lib/call-sheet";
@@ -662,6 +663,7 @@ function Live({ d, unread, sheet, go, only }: { /** One trade alone, opened, as 
           <Skipped list={d.decisions} sheet={sheet} go={go} />
         </details>
       )}
+      <OwnitPanel ctx={sheet.ctx} />
       <details>
         <summary className="cursor-pointer text-xs text-muted-foreground">Key connected · change</summary>
         <div className="pt-1"><KeyForm saved /></div>

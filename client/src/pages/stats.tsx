@@ -9,6 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { StatsOverview } from "@/components/stats-overview";
 import { StatsFilters } from "@/components/stats-filters";
 import { StyleSwitcher } from "@/components/style-switcher";
+import { EdgeScoreChip } from "@/components/edge-score";
 import { DenomToggle } from "@/lib/denom";
 import { CURRENT, ChapterSwitch, useChapters } from "@/lib/chapters";
 import { PlacementCard } from "@/components/placement-card";
@@ -118,6 +119,7 @@ export default function Stats() {
           <Practice trades={scoped}/>
           <StatsFilters count={n} />
         </div>
+        <EdgeScoreChip />
         <DenomToggle />
       </div> : <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
