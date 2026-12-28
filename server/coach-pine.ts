@@ -76,7 +76,9 @@ const pineText = (raw: unknown): string =>
 /** A coach's words in rows of up to 58 characters (`\n` as Pine writes it), cut at a word when very long. */
 export function contextRows(raw: unknown): string {
   let text = pineText(raw);
-  if (text.length > CONTEXT_MAX) text = `${text.slice(0, CONTEXT_MAX).replace(/\s+\S*$/, "")}…`;
+  // By whole characters: half an emoji would be garbage in the script.
+  const chars = Array.from(text);
+  if (chars.length > CONTEXT_MAX) text = `${chars.slice(0, CONTEXT_MAX).join("").replace(/\s+\S*$/, "")}…`;
   const rows: string[] = [];
   for (const word of text.split(" ")) {
     const last = rows.length - 1;
@@ -90,11 +92,11 @@ export function contextRows(raw: unknown): string {
 function contextOf(title: string, key: string, date: string, at: string, it: Record<string, any>): Context | null {
   const body = contextRows(it.tvContext) || contextRows(it.context);
   if (!body) return null;
-  const bias = pineText(it.bias).slice(0, 60);
+  const bias = pineText(it.bias);
   return {
     date,
     at,
-    head: [title, key, `${date.slice(8, 10)}.${date.slice(5, 7)}`, bias].filter(Boolean).join(" · "),
+    head: [title, key, `${date.slice(8, 10)}.${date.slice(5, 7)}`, Array.from(bias).slice(0, 60).join("")].filter(Boolean).join(" · "),
     body,
     color: /bear/i.test(bias) ? "#ef5350" : /bull/i.test(bias) ? "#26a69a" : "#d1d4dc",
   };
