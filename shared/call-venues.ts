@@ -23,6 +23,19 @@ export type VenueRecord = {
   entries: { id: number; state: string }[]; submitted: number; total: number; unresolved: number;
 };
 
+/** Multiple calls can net into one position. Such a receipt blocks price guessing. */
+export function receiptOwners(rows: VenueRecord[]): Record<string, string | null> {
+  const owners: Record<string, string | null> = {};
+  for (const {origin, entries} of rows) {
+    for (const entry of entries) {
+      const key = "journal:" + entry.id;
+      const id = origin.kind === "trade" ? origin.id : null;
+      owners[key] = key in owners && owners[key] !== id ? null : id;
+    }
+  }
+  return owners;
+}
+
 export function tradeOrigin(t: CoachTrade): Origin | undefined {
   const side = t.side ?? t.direction;
   if (side !== "long" && side !== "short") return;

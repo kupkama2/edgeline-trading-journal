@@ -87,6 +87,8 @@ export interface HlOrderWire {
   s: string;
   r: boolean;
   t: { limit: { tif: "Gtc" | "Alo" | "Ioc" } } | { trigger: { isMarket: boolean; triggerPx: string; tpsl: "tp" | "sl" } };
+  /** The sender's own name for it: 16 bytes in hex. */
+  c?: string;
 }
 
 const trigger = (asset: number, buy: boolean, px: number, size: number, tpsl: "tp" | "sl"): HlOrderWire => ({

@@ -75,7 +75,7 @@ export function LinkJournal({trade}: {trade:CoachTrade}) {
       setMessage(remove ? "Unlinked" : "Linked");
     } catch { setMessage("Link unchanged. Refresh and check the source and journal trade."); }
     finally {
-      await queryClient.invalidateQueries({queryKey:[url]});
+      await Promise.all([queryClient.invalidateQueries({queryKey:[url]}), queryClient.invalidateQueries({queryKey:["/api/call-sheet/accounts"]})]);
       setBusy(false);
     }
   }

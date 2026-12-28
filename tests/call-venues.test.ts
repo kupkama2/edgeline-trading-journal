@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import express from "express";
 import type { Server } from "node:http";
-import { candidate, forCall, venueLabel, venueRecord, type JournalRow, type Origin, type VenueReceipt } from "../shared/call-venues";
+import { receiptOwners, candidate, forCall, venueLabel, venueRecord, type JournalRow, type Origin, type VenueReceipt } from "../shared/call-venues";
 import { registerVenueLinks, saveVenueReceipt, venueLinks } from "../server/call-venues";
 import { accounts, callSheetStore, initSchema, storageFor } from "../server/storage";
 import { adminOnly } from "../server/admin";
@@ -14,6 +14,13 @@ const ref = JSON.stringify({account:"Test",venue:"hyperliquid",symbol:"BTC",entr
 const resolve = (rows:JournalRow[]) => venueRecord(1,at,origin,receipt,rows)!;
 
 describe("attribution",()=>{
+  it("keeps conflicting and daily-only receipts out of price matching", () => {
+    const a = resolve([row]);
+    const b = { ...a, origin: { ...origin, id: "another" } };
+    expect(receiptOwners([a, a])).toEqual({ "journal:10": origin.id });
+    expect(receiptOwners([a, b, a])).toEqual({ "journal:10": null });
+    expect(receiptOwners([{ ...a, origin: { ...origin, kind: "call" } }])).toEqual({ "journal:10": null });
+  });
   it("uses explicit source references and never another post on the same market",()=>{
     const match = (postId:string) => forCall(origin,"day","coach",{instrument:"BTC",postId});
     expect(match("discord__1")).toBe(true);

@@ -613,6 +613,26 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     fake.positions = [];
   };
 
+  it("places a call the same whether or not it is told that the account is Propr's", async () => {
+    // server/coach-hl.ts asks the same question for another account: Propr's own answer must not depend on it.
+    await begin();
+    const { otherReader } = await import("../server/propr-other");
+    const { marketOf } = await import("../server/propr-live");
+    const mid = async (coin: string) => Number(mids[coin]);
+    for (const testOther of [undefined, { at: "", state: "passed" as const, steps: [], fee: 0.0004 }]) {
+      const d = { ...(await doc()), testOther };
+      for (const c of [fresh(), fresh({ entry: 50, stop: 45 }), fresh({ instrument: "NOPE" }), fresh({ instrument: "SPX", entry: 6990, stop: 6950, target: 7100 }), fresh({ instrument: "GOLD", entry: 2990, stop: 2950, target: 3100 })]) {
+        const own = { ...structuredClone(d) };
+        const said = { ...structuredClone(d) };
+        const usual = await m.placed(own, c, mid, otherReader(now()), now());
+        expect(await m.placed(said, c, mid, otherReader(now()), now(), { market: (coin, p, fee) => marketOf(d.account!, coin, p, fee), other: m.otherOn(d) })).toEqual(usual);
+        expect(said).toEqual(own);
+        // Another account's answer is its own, and is not kept for Propr's.
+        await m.placed(structuredClone(d), c, mid, otherReader(now()), now(), { market: async () => null, other: !testOther });
+        expect(await m.placed(structuredClone(d), c, mid, otherReader(now()), now())).toEqual(usual);
+      }
+    }
+  });
   it("will not start before its test passed, and the test leaves nothing behind", async () => {
     expect((await press("start")).body.message).toMatch(/test has to pass/);
     expect((await press("test")).status).toBe(200);
@@ -4488,6 +4508,60 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect((await doc()).trades[0].sends.every((s) => s.sent === 1)).toBe(true);
     expect(await word()).toMatch(/boot/);
     expect(await word()).not.toBe(before);
+  });
+  it("outlives a drop of the lock's connection, and lets the work under way end before other work begins", async () => {
+    const { sql } = await import("../server/db");
+    const crashed: unknown[] = [];
+    const hear = (e: unknown) => void crashed.push(e);
+    process.on("uncaughtExceptionMonitor", hear);
+    const settle = () => new Promise((r) => setTimeout(r, 200));
+    try {
+      for (const fails of [false, true]) {
+        let end = () => {};
+        const held = new Promise<void>((r) => (end = r));
+        let begun = false;
+        const work = m.alone(async () => {
+          begun = true;
+          await held;
+          if (fails) throw new Error("its own trouble");
+        });
+        const said = work.then(() => "ended", (e) => e.message);
+        await vi.waitFor(() => expect(begun).toBe(true));
+        await sql`SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND objid = 7205512 AND pid <> pg_backend_pid()`;
+        await settle();
+        // The lock is free now, and the work still under way.
+        expect(await m.alone(async () => "beside it")).toBeNull();
+        end();
+        // What came of it is told, not that the connection dropped: an order may have gone out.
+        expect(await said).toBe(fails ? "its own trouble" : "ended");
+        await settle();
+        expect(await m.alone(async () => "after it")).toBe("after it");
+      }
+    } finally {
+      process.off("uncaughtExceptionMonitor", hear);
+    }
+    expect(crashed).toEqual([]);
+  });
+  it("does not begin what had asked before the work whose lock dropped was under way", async () => {
+    const { sql } = await import("../server/db");
+    // One connection left, so that the second waits for it past its first look.
+    const kept = await Promise.all(Array.from({ length: sql.options.max - 1 }, () => sql.reserve()));
+    let end = () => {};
+    try {
+      const held = new Promise<void>((r) => (end = r));
+      let begun = false;
+      const first = m.alone(async () => ((begun = true), await held, "first"));
+      const second = m.alone(async () => "beside it");
+      await vi.waitFor(() => expect(begun).toBe(true));
+      await kept[0]`SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND objid = 7205512`;
+      expect(await second).toBeNull();
+      end();
+      expect(await first).toBe("first");
+    } finally {
+      end();
+      kept.forEach((c) => c.release());
+    }
+    expect(await m.alone(async () => "after it")).toBe("after it");
   });
   it("keeps a part that fills while an older ladder is taken back for its wider stop", async () => {
     await begin();

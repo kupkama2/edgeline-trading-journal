@@ -45,7 +45,7 @@ export function linkWhy(venue: Venue, l: CallLink, t?: CoachTrade): string {
 }
 
 /** A ring drawn in dashes waits, a whole one is an order out, a full one is on. Nothing for what is over or was never in. */
-const Mark = ({ state }: { state: LinkState }) =>
+export const Mark = ({ state }: { state: LinkState }) =>
   state === "waiting" || state === "order" || state === "open" ? <i aria-hidden className={`h-2 w-2 shrink-0 rounded-full border border-current ${state === "waiting" ? "border-dashed" : state === "open" ? "bg-current" : ""}`} /> : null;
 
 /**

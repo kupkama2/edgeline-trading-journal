@@ -109,6 +109,8 @@ export interface ChartPosition {
   ahead?: boolean;
   /** Our own trade: its stop and target stay in view however far from price. */
   whole?: boolean;
+  /** Shown beside the chart's own orders and drafts: the view is framed on this trade's lines, not on all of them. */
+  guest?: boolean;
 }
 export interface ChartEdit {
   lines: EditLine[];
