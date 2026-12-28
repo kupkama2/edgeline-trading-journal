@@ -57,11 +57,13 @@ describe("propr live: what a trade needs", () => {
   it("takes an order back when the plan's time is over, not when the coach got in after that", () => {
     const t = live({ state: "resting", filledAt: undefined });
     const o = order();
-    const c = call({ status: "open", expiresAt: iso(NOW) });
+    const c = call({ status: "open", openedAt: iso(NOW + 20_000), expiresAt: iso(NOW) });
     const at = (inAt?: number) => liveSteps(t, c, o, [o], null, 2, NOW + 60_000, null, new Set(), inAt);
     expect(at()).toEqual([{ do: "cancel", orders: ["o1"], why: "not filled in time" }]);
     expect(at(NOW - 1)).toHaveLength(1);
     expect(at(NOW + 30_000)).toEqual([]);
+    // A price replay's word, or none on when: not his.
+    for (const x of [{ resolvedBy: "price" }, { openedAt: c.postedAt }, { openedAt: undefined }]) expect(liveSteps(t, { ...c, ...x } as CoachTrade, o, [o], null, 2, NOW + 60_000, null, new Set(), NOW + 30_000)).toHaveLength(1);
   });
   it("puts a missing stop back, and one that covers only part", () => {
     expect(steps(live(), call(), filled, [filled], pos())).toEqual([{ do: "stop", price: 95, positionId: "p1", qty: 2, bare: true }]);
@@ -3598,8 +3600,20 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
         mids.ABC = "100.5";
       }
     }
-    // Put aside, and the call does not say when he got in: the plan's own time in both, in one, or only the day. It stays aside.
-    for (const [id, times] of [["same", { postedAt: iso(said), openedAt: iso(said) }], ["one", { postedAt: undefined, openedAt: iso(now() - 2 * 3600_000) }], ["none", { postedAt: iso(said) }], ["day", { postedAt: iso(said - 86_400_000), openedAt: iso(now()).slice(0, 10) }]] as const) {
+    // In a minute into a candle that then went to his stop: the candle counts.
+    const quarter = Math.floor((now() - 2 * 3600_000) / 900_000) * 900_000;
+    const inside = { id: "inside", source: "coach-inside", postedAt: iso(said) };
+    bars.ABC = [{ t: said, c: 103 }, { t: quarter, c: 94 }];
+    mids.ABC = "94";
+    await put(fresh(inside));
+    await tick();
+    mids.ABC = "100.5";
+    await put(fresh({ ...inside, status: "open", openedAt: iso(quarter + 60_000) }));
+    await tick();
+    expect((await doc()).decisions.find((d) => d.id === "inside")).toMatchObject({ ticket: null, why: "price has been to the stop" });
+    // Put aside, and the call does not say when he got in: the plan's own time in both, in one, only the day, a time to come,
+    // one without its zone, days ago, or a price replay's. It stays aside.
+    for (const [id, times] of [["same", { postedAt: iso(said), openedAt: iso(said) }], ["one", { postedAt: undefined, openedAt: iso(now() - 2 * 3600_000) }], ["none", { postedAt: iso(said) }], ["day", { postedAt: iso(said - 86_400_000), openedAt: iso(now()).slice(0, 10) }], ["ahead", { openedAt: iso(now() + 2 * 3600_000) }], ["zone", { openedAt: iso(now() - 1800_000).slice(0, 19) }], ["old", { postedAt: iso(now() - 6 * 86_400_000), openedAt: iso(now() - 5 * 86_400_000) }], ["replay", { openedAt: iso(now() - 1800_000), resolvedBy: "price" }]] as const) {
       const plan = { id, source: `coach-${id}`, postedAt: iso(said) };
       mids.ABC = "94";
       await put(fresh(id === "one" ? { ...plan, postedAt: undefined, openedAt: iso(said) } : plan));
