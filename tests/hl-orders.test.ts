@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hlCancelAction, hlOrderAction, hlPlanOrders, hlPrice, hlSize, hlStatusWord, hlWire, sizeHlPlan } from "../shared/hl-orders";
+import { hlCancelAction, hlExitOrder, hlOrderAction, hlPlanOrders, hlPrice, hlSize, hlStatusWord, hlWire, sizeHlPlan } from "../shared/hl-orders";
 import { hlAddressOf, signHlAction } from "../server/hl-sign";
 
 // The venue's own SDK tests (hyperliquid-python-sdk, tests/signing_test.py): this key is theirs and holds nothing.
@@ -96,14 +96,29 @@ describe("a plan as Hyperliquid orders", () => {
 
   it("writes entry, target and stop in the venue's order, exits reduce-only on the other side", () => {
     const s = sizeHlPlan(plan);
-    const wires = hlPlanOrders(plan.asset, true, s);
+    const wires = hlPlanOrders(plan.asset, true, s, plan.szDecimals);
     expect(wires.map((w) => [w.b, w.p, w.s, w.r, "trigger" in w.t ? w.t.trigger.tpsl : "limit"])).toEqual([
       [true, "46621", "1", false, "limit"],
-      [false, "47070", "1", true, "tp"],
-      [false, "46421", "1", true, "sl"],
+      [false, "42363", "1", true, "tp"],
+      [false, "41779", "1", true, "sl"],
     ]);
     expect(Object.keys(wires[0])).toEqual(["a", "b", "p", "s", "r", "t"]);
-    expect(hlPlanOrders(0, true, { ...s, target: null })).toHaveLength(2);
+    expect(hlPlanOrders(0, true, { ...s, target: null }, 5)).toHaveLength(2);
+  });
+
+  it("lets a stop or target fill up to 10% past its trigger, at a price the venue takes", () => {
+    const said = (long: boolean, px: number, tpsl: "tp" | "sl", dec: number) => {
+      const w = hlExitOrder(0, long, px, 2, tpsl, dec);
+      return ["trigger" in w.t && w.t.trigger.triggerPx, w.p];
+    };
+    // A short's exits buy, so the worst price is above; a long's sell, below.
+    expect(said(false, 798.32, "sl", 2)).toEqual(["798.32", "878.15"]);
+    expect(said(false, 716.12, "tp", 2)).toEqual(["716.12", "787.73"]);
+    expect(said(true, 48058, "sl", 5)).toEqual(["48058", "43252"]);
+    // No more decimals than the market allows, and never rounded back to the trigger.
+    expect(said(true, 1, "sl", 0)).toEqual(["1", "0.9"]);
+    expect(said(false, 0.000012, "sl", 0)).toEqual(["0.000012", "0.000013"]);
+    expect(said(false, 99999, "sl", 5)).toEqual(["99999", "109999"]);
   });
 
   it("says why a plan cannot be sent", () => {
