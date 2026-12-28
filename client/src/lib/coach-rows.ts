@@ -1,10 +1,12 @@
 /** The coaches' trades on their Hyperliquid sub-account, as Home and the Terminal list them. */
-import { hlView } from "@shared/accounts";
+import { feeOf, hlView } from "@shared/accounts";
 import { emptyHlCoach, type HlTrade } from "@shared/coach-hl";
 import { livePart, type LivePosition } from "@shared/propr-live";
 import type { Row } from "./home-trade";
 
 export const COACHES_HL = "Hyperliquid Coaches";
+/** Hyperliquid's own rate for an order that takes, where the account settings give none. */
+export const HL_FEE = 0.00045;
 /** What /api/call-sheet/hl-coach says of it. `sub`: the wallet. */
 export type HlCoachLive = { enabled: boolean; on: boolean; at: number | null; sub?: string | null; trades: HlTrade[]; positions: LivePosition[] };
 
@@ -29,7 +31,7 @@ export function coachRows(d: HlCoachLive, now = Date.now(), own = false): { open
     const qty = pos?.qty ?? null;
     const stopped = !view.cells[t.id]?.why;
     open.push({
-      ...its, key: `hl-${t.id}`, market: t.instrument, gap: t.gap, opened: t.filledAt, price: v.entry, entry: v.entry, size: qty, pnl: pos?.pnl, mark: pos?.mark,
+      ...its, key: `hl-${t.id}`, market: t.instrument, gap: t.gap, opened: t.filledAt, price: v.entry, entry: v.entry, size: qty, pnl: pos?.pnl, mark: pos?.mark, fee: coin.includes(":") ? feeOf(t.ticket) : HL_FEE,
       stop: stopped ? v.stop : null, r: pos && risk > 0 ? pos.pnl / risk : null, initialRisk: risk,
       liveRisk: stopped && qty != null && v.stop != null ? (side === "short" ? -1 : 1) * (v.entry - v.stop) * qty : null,
     });
@@ -38,7 +40,7 @@ export function coachRows(d: HlCoachLive, now = Date.now(), own = false): { open
   for (const p of own ? d.positions : []) {
     if (!p.qty || d.trades.some((t) => t.state !== "done" && t.ticket.coin === p.coin && t.ticket.side === p.side)) continue;
     const entry = p.mark - (p.pnl / p.qty) * (p.side === "short" ? -1 : 1);
-    open.push({ key: `hl-own-${p.coin}-${p.side}`, href: "/calls/hyperliquid", market: p.coin, side: p.side, source: COACHES_HL, price: entry, entry, size: p.qty, pnl: p.pnl, mark: p.mark, stop: null, target: null, r: null, guarded: true });
+    open.push({ key: `hl-own-${p.coin}-${p.side}`, href: "/calls/hyperliquid", market: p.coin, side: p.side, source: COACHES_HL, price: entry, entry, size: p.qty, pnl: p.pnl, mark: p.mark, stop: null, target: null, r: null, fee: HL_FEE, guarded: true });
   }
   return { open, waiting };
 }

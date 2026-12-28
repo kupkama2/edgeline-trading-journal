@@ -1,0 +1,47 @@
+import { describe, expect, it } from "vitest";
+import { closedNow, listed, openPnl, openRisk, type Venue } from "@/lib/open-risk";
+import { oneTrade, type Place } from "@/lib/one-trade";
+
+type R = Place & { market: string; venue?: Venue; unit?: number; fee?: number };
+const row = (key: string, venue: Venue | undefined, x: Partial<R> = {}): R => ({ key, refs: [key], market: key, venue, source: venue ?? "own", side: "long", price: 100, size: 10, stop: 90, unit: 100, ...x });
+const board = (...refs: string[]) => ({ rows: [{ id: "c1", cells: { propr: { state: "open", refs: refs.map((id) => ({ id })) } } }] }) as never;
+
+describe("the open risk in total", () => {
+  it("keeps his own money and the prop firms' apart, also in one trade that is on both", () => {
+    const rows = oneTrade([row("a", "hl"), row("b", "propr", { size: 2, unit: 20 }), row("c", undefined, { stop: 95 }), row("d", "ownit")], board("a", "b"));
+    expect(rows).toHaveLength(3);
+    // $100 of $100, and $50 of the $100 it was sent to risk: the stop is where it is now.
+    expect(openRisk(rows, "real")).toEqual({ usd: 150, r: 1.5, out: [] });
+    expect(openRisk(rows, "prop")).toEqual({ usd: 120, r: 2, out: [] });
+  });
+  it("counts one trade on two accounts as 1R, and each trade of a shared position", () => {
+    expect(openRisk(oneTrade([row("a", "hl"), row("b", undefined, { size: 30, unit: 300 })], board("a", "b")), "real")).toMatchObject({ usd: 400, r: 1 });
+    expect(openRisk([row("p", "propr", { refs: ["x", "y"] })], "prop")).toMatchObject({ usd: 100, r: 2 });
+  });
+  it("takes a stop in profit for no risk, and sets it against nothing", () => {
+    expect(openRisk([row("a", "hl", { stop: 120 }), row("b", "hl")], "real")).toMatchObject({ usd: 100, r: 1 });
+  });
+  it("names what it leaves out: no stop, or one that cannot be read", () => {
+    const rows = [row("a", "hl"), row("HYPE", "hl", { stop: null }), row("ETH", "hl", { stop: null, guarded: true }), row("t", "test")];
+    expect(openRisk(rows, "real")).toEqual({ usd: 100, r: 1, out: [{ market: "HYPE", bare: true }, { market: "ETH", bare: false }] });
+  });
+});
+
+describe("the open result, all closed now", () => {
+  it("takes the fee of closing off, in dollars and in R", () => {
+    const [a] = [row("a", "hl", { pnl: 50, r: 0.5, mark: 105, fee: 0.001 })].map(closedNow);
+    expect(a.pnl).toBeCloseTo(48.95);
+    expect(a.r).toBeCloseTo(0.4895);
+    expect(closedNow({ ...a, fee: undefined })).toEqual({ ...a, fee: undefined });
+  });
+  it("adds up winners and losers of one kind of money, and says what has no price", () => {
+    const rows = [row("a", "hl", { pnl: 50 }), row("b", undefined, { pnl: -150 }), row("c", "propr", { pnl: 30 }), row("d", "hl", { pnl: null }), row("e", "hl", { pnl: 7, unit: undefined })];
+    expect(openPnl(rows, "real")).toEqual({ usd: -93, r: -1, out: ["d"], noR: ["e"] });
+    expect(openPnl(rows, "prop")).toMatchObject({ usd: 30, r: 0.3 });
+  });
+});
+
+it("lists by whose money it is, or by the account", () => {
+  const on = (v?: Venue) => (["All", "Personal", "Prop", "Hyperliquid", "Ownit"] as const).filter((f) => listed(f, v)).join(" ");
+  expect([on(), on("hl"), on("propr"), on("ownit"), on("test")]).toEqual(["All Personal", "All Personal Hyperliquid", "All Prop", "All Prop Ownit", "All Personal"]);
+});

@@ -26,7 +26,7 @@ function held(t: LiveTrade, pos: LivePosition | undefined): number | null {
 const parts = (k: LiveTrade["ticket"]) => [{ entry: k.entry, size: k.size }, ...(k.rungs ?? [])];
 const wholeSize = (k: LiveTrade["ticket"]) => parts(k).reduce((x, p) => x + p.size, 0);
 /** One way's cost, as a share. A market beside crypto has a fee of its own: the one its ticket was sized with. */
-function feeOf(k: LiveTrade["ticket"]): number {
+export function feeOf(k: LiveTrade["ticket"]): number {
   if (!k.coin.includes(":")) return PROPR_FEE;
   const gross = parts(k).reduce((x, p) => x + p.size * Math.abs(p.entry - k.stop), 0);
   const paid = parts(k).reduce((x, p) => x + p.size * p.entry, 0);
