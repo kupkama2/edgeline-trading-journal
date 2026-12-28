@@ -71,10 +71,20 @@ export const stopFollow = () => post({ do: "stop" });
  * the next waits longer: the add-on reloads a tab that does not answer.
  */
 export const SEEN = { every: 3 * 60_000, failed: 6 * 60_000, busy: 20_000 } as const;
+let told = { text: "", at: 0 };
 /** How long until the next: he may only have been using Ownit just now. */
 export async function showOnce(): Promise<number> {
   const seen = await readOwnit();
-  if ("text" in seen) return /using Ownit/i.test(seen.text) ? SEEN.busy : SEEN.failed;
+  if ("text" in seen) {
+    const busy = /using Ownit/i.test(seen.text);
+    // Kept on the server, so that every screen that lists an old reading can say why it is old.
+    if (seen.text !== told.text || Date.now() - told.at >= SEEN.failed) {
+      told = { text: seen.text, at: Date.now() };
+      await post({ do: "missed", text: seen.text.slice(0, 200) }).catch(() => {});
+    }
+    return busy ? SEEN.busy : SEEN.failed;
+  }
+  told = { text: "", at: 0 };
   await post({ do: "seen", snap: seen.snap });
   return SEEN.every;
 }

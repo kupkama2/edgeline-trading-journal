@@ -140,7 +140,8 @@ describe("showing Ownit while nothing is followed", () => {
     expect(reads()).toBe(n);
     await go(40_000);
     expect(reads()).toBe(n + 1);
-    expect(asked.posts).toEqual([]);
+    // Why is told once, and again only with the later tries.
+    expect(asked.posts).toEqual(["You are using Ownit: waiting.", "The Ownit tab was reloaded.", "The Ownit tab was reloaded."].map((text) => ({ do: "missed", text })));
   });
   it("holds the follower back from no other tab, and reads nothing while that one runs", async () => {
     void runSeen(stop.signal, () => 0, () => {});

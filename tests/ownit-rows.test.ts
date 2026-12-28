@@ -4,7 +4,7 @@ import { seeOwn } from "@shared/ownit-own";
 import { emptyLive } from "@shared/propr-live";
 import type { Board } from "@shared/accounts";
 import { riskOf } from "../client/src/lib/one-trade";
-import { otherIssues, ownitListed, ownitMarked, ownitRows, ownitStale, type OwnitShown } from "../client/src/lib/ownit-rows";
+import { otherIssues, ownitAge, ownitListed, ownitMarked, ownitRows, ownitStale, type OwnitShown } from "../client/src/lib/ownit-rows";
 import { bookOf } from "../client/src/pages/trading-home";
 
 const NOW = 1_800_000_000_000;
@@ -90,6 +90,10 @@ describe("Ownit's trades on Home", () => {
     expect(ownitStale(page([position()], [], {}, NOW - 9 * min), NOW)).toBe(false);
     expect(ownitStale(page([position()], [], {}, NOW - 11 * min), NOW)).toBe(true);
     expect(ownitStale(page([position()], [], { on: true }, NOW - 6 * min), NOW)).toBe(true);
+    const missed = (at: number) => ({ missed: { at, text: "No Ownit tab is open." } });
+    expect(ownitAge(page([position()], [], missed(NOW), NOW - 9 * min), NOW)).toBeNull();
+    expect(ownitAge(page([position()], [], missed(NOW), NOW - 72 * min), NOW)).toBe("Ownit as of 1 h 12 min ago: No Ownit tab is open.");
+    expect(ownitAge(page([position()], [], missed(NOW - 90 * min), NOW - 11 * min), NOW)).toBe("Ownit as of 11 min ago");
     expect(ownitListed(page([]), NOW)).toBe(false);
     expect(ownitListed(page([], [order()]), NOW)).toBe(true);
     expect(ownitListed(page([position()], [], {}, NOW - 13 * 60 * min), NOW)).toBe(false);

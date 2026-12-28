@@ -8,12 +8,20 @@ import type { Row } from "./home-trade";
 
 export const OWNIT = "Ownit";
 /** What /api/call-sheet/ownit/live says that a list needs. */
-export type OwnitShown = { on: boolean; readAt: number | null; trades: FollowTrade[]; page: OwnitPage | null; own?: OwnTrades | null };
+export type OwnitShown = { on: boolean; readAt: number | null; trades: FollowTrade[]; page: OwnitPage | null; missed?: { at: number; text: string } | null; own?: OwnTrades | null };
 
 /** There is something to list, or to wait for. A page not read for half a day says nothing of now: the Accounts board lets it go then too. */
 export const ownitListed = (d: OwnitShown, now = Date.now()): boolean => d.on || running(d).length > 0 || (!!d.page && now - d.page.at < 12 * 3600_000 && d.page.positions.length + d.page.orders.length > 0);
 /** No browser reads it now, or it cannot be read: what is listed may have changed since. */
 export const ownitStale = (d: OwnitShown, now = Date.now()): boolean => ownitListed(d, now) && now - (d.page?.at ?? 0) > (d.on || running(d).length ? 5 : 10) * 60_000;
+
+/** How old the list is, once it is old, and what has kept it from being read since. */
+export function ownitAge(d: OwnitShown, now = Date.now()): string | null {
+  if (!d.page || !ownitStale(d, now)) return null;
+  const min = Math.floor((now - d.page.at) / 60_000);
+  const ago = min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min`;
+  return `Ownit as of ${ago} ago${d.missed && d.missed.at > d.page.at ? `: ${d.missed.text}` : ""}`;
+}
 
 /** Whether another account did not answer. An Ownit page read a while ago, as it is away from his computer, says nothing against theirs. */
 export const otherIssues = (issues: string[], listed: boolean): boolean => issues.some((x) => x !== OWNIT || !listed);

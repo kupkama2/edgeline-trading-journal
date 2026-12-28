@@ -29,7 +29,7 @@ import { parseTerminalRef, rAt } from "@shared/terminal";
 import { isReviewed } from "@shared/review";
 import { isHand, type Desk } from "@shared/propr-desk";
 import { COACHES_HL, coachRows, coachTrade, coachesStale, type HlCoachLive } from "@/lib/coach-rows";
-import { OWNIT, otherIssues, ownitListed, ownitMarked, ownitRows, ownitStale } from "@/lib/ownit-rows";
+import { OWNIT, otherIssues, ownitAge, ownitListed, ownitMarked, ownitRows, ownitStale } from "@/lib/ownit-rows";
 import { useFollow } from "@/components/ownit-runner";
 import { openedOf } from "@/lib/trade-list";
 import { opener } from "@shared/opened-by";
@@ -382,6 +382,8 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
   const waitingHas = waiting.some((r) => r.key === waitingPicked);
   usePositionBars(terminal && !isPublic, shown.map(onChart), plans.map(onChart));
   const partial = otherIssues(issues, !!ownit);
+  const old = ownit && ownitAge(ownit);
+  const unsure = old ? issues.filter((x) => x !== OWNIT) : issues;
   const props = { board, loading, partial, open: terminal ? { account: accounts[0]?.name } : undefined };
   if (isPublic) return <div className="space-y-4"><h1>Home</h1><p>Account details are hidden in public mode.</p><Link className={link} href="/journal">Journal</Link></div>;
   return (
@@ -396,7 +398,8 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
       <div role="group" aria-label="Filter positions and orders" className="flex gap-1">
         {filters.map((f) => <button key={f} type="button" aria-pressed={f === filter} onClick={() => setFilter(f)} className={`rounded-md px-3 py-1.5 text-xs font-medium ${f === filter ? "bg-secondary" : "text-muted-foreground hover:text-foreground"}`}>{f}</button>)}
       </div>
-      {issues.length > 0 && <p role="status" className="text-xs text-amber-500">Data may be incomplete or out of date for {issues.join(", ")}.</p>}
+      {old && <p role="status" className="text-xs text-amber-500" data-testid="ownit-age">{old}</p>}
+      {unsure.length > 0 && <p role="status" className="text-xs text-amber-500">Data may be incomplete or out of date for {unsure.join(", ")}.</p>}
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <BookRows rows={open} picked={openPicked} setPicked={(key) => { if (!openHas && !waitingHas) setWaitingLeads(false); setOpenPicked(key); }} {...props}/>
         <BookRows rows={waiting} orders picked={waitingPicked} setPicked={(key) => { if (!openHas && !waitingHas) setWaitingLeads(true); setWaitingPicked(key); }} first={waitingLeads && (openHas || waitingHas)} {...props}/>
