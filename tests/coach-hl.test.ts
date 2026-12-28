@@ -876,6 +876,7 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     // A third at the near edge, the rest on toward the far one, and nothing on yet.
     expect(hl.on.map((r) => r.px)).toEqual([100, 99, 98, 97]);
     expect(await trade()).toMatchObject({ state: "resting", rungs: [{}, {}, {}] });
+    expect((await trade()).hl.left).toEqual(hl.on.map((r, n) => ({ n, price: r.px, size: r.sz })));
     const all = hl.on.reduce((x, r) => x + r.sz * (r.px - 90), 0);
     expect(all).toBeGreaterThan(190);
     expect(all).toBeLessThanOrEqual(200);
@@ -889,6 +890,7 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     expect(hl.on.filter((r) => r.trig === 90)[0].sz).toBe(q);
     expect(hl.on.filter((r) => r.trig == null).map((r) => r.px)).toEqual([98, 97]);
     expect(await trade()).toMatchObject({ state: "open", added: 1 });
+    expect((await trade()).hl.left!.map((o) => [o.n, o.price])).toEqual([[2, 98], [3, 97]]);
     // At the target: sold whole, and what still waited goes with it.
     hl.move("ABC", 115);
     for (let i = 0; i < 5; i++) await tick();

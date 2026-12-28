@@ -272,6 +272,8 @@ function TerminalScreen({ view, trade, setTrade }: { view: View } & Carried) {
   const [, navigate] = useLocation();
   const [account, setAccount] = useState<string | null>(() => view.current?.account || bookRoute?.account || null);
   const accounts = status.data?.accounts ?? [];
+  // Answered or failed once. Asked again after a failure it reads as loading anew: the desk is not taken away for that.
+  const asked = status.isFetched;
   useEffect(() => {
     if (!account && accounts.length) setAccount(accounts[0].name);
   }, [accounts, account]);
@@ -296,7 +298,7 @@ function TerminalScreen({ view, trade, setTrade }: { view: View } & Carried) {
           {!focus && <Crosshair className="h-5 w-5 text-primary" />}
           <h1 className={focus ? "sr-only" : "text-xl font-bold tracking-tight"}>Terminal</h1>
           {focus && acct && accounts.length === 1 && <span className="text-sm font-semibold">{acct.name}</span>}
-          {focus && !accounts.length && !status.isLoading && <span className="text-xs font-medium text-muted-foreground" title="No trading key connected. Manage keys in Settings.">Chart only</span>}
+          {focus && !accounts.length && asked && <span className="text-xs font-medium text-muted-foreground" title="No trading key connected. Manage keys in Settings.">Chart only</span>}
           {acct && <EnvBadge env={acct.env} />}
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -323,7 +325,7 @@ function TerminalScreen({ view, trade, setTrade }: { view: View } & Carried) {
         </div>
       </div>
 
-      {!focus && accounts.length === 0 && !status.isLoading && (
+      {!focus && accounts.length === 0 && asked && (
         <p className="text-xs text-muted-foreground" data-testid="text-terminal-no-key">
           Chart only: no account holds a trading key. Save a Binance key in Settings to send orders from here.
         </p>
@@ -342,14 +344,14 @@ function TerminalScreen({ view, trade, setTrade }: { view: View } & Carried) {
           </span>
         </Card>
       )}
-      {account && !acct && !status.isLoading && (
+      {account && !acct && asked && (
         <p role="alert" className="p-3 text-sm text-amber-500">This account is unavailable. <button type="button" className="underline" onClick={() => { setAccount(accounts[0]?.name ?? null); navigate("/terminal"); }}>Open Terminal</button></p>
       )}
       {acct && acct.hedgeMode === false && <HedgeModeBar account={acct.name} />}
 
       {acct && <Desk key={acct.name} view={view} trade={trade} setTrade={setTrade} setAccount={setAccount} account={acct.name} env={acct.env} hedge={acct.hedgeMode !== false} free={acct.balance?.available ?? null} quote={acct.balance?.asset ?? "USDT"} />}
       {/* Without a key the chart still stands, on Hyperliquid's markets: levels, drawings and indicators need no account. */}
-      {!acct && accounts.length === 0 && !status.isLoading && <Desk view={view} trade={trade} setTrade={setTrade} setAccount={setAccount} account="" env="live" hedge={false} free={null} quote="USDC" />}
+      {!acct && accounts.length === 0 && asked && <Desk view={view} trade={trade} setTrade={setTrade} setAccount={setAccount} account="" env="live" hedge={false} free={null} quote="USDC" />}
     </div>
   );
 }

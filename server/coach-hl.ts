@@ -385,6 +385,7 @@ async function follow(x: Ctx, t: HlTrade, his: CoachTrade | null, call: CoachTra
   /** All of them, those gone with what had filled of them: what is on may be theirs alone. */
   const partly: PxOrder[] = [];
   const crowd = t.state === "resting" && x.acct.positions.some((p) => p.base === coin);
+  const waits: NonNullable<HlTrade["hl"]["left"]> = [];
   let [rest, added] = [0, 0];
   for (const [i, r] of (t.rungs ?? []).entries()) {
     const kids = [r.stop, ...(r.target ? [r.target] : [])];
@@ -400,6 +401,7 @@ async function follow(x: Ctx, t: HlTrade, his: CoachTrade | null, call: CoachTra
     if (o && crowd && !(cum > 0)) cum = (await orderByName(sub, r.id))?.cum ?? 0;
     if (o) {
       parts.push(o);
+      waits.push({ n: i + 1, price: t.ticket.rungs![i].entry, size: o.sz });
       rest += partRisk(t, i) * (o.sz / t.ticket.rungs![i].size);
       partly.push({ ...pxOrder(o), cumulativeQuantity: String(cum) });
     } else partly.push({ orderId: "", intentId: r.id, positionId: null, base: coin, type: "limit", side: long ? "buy" : "sell", positionSide: side, status: was!.filled ? "filled" : "cancelled", quantity: String(t.ticket.rungs![i].size), triggerPrice: null, cumulativeQuantity: String(cum) });
@@ -467,6 +469,11 @@ async function follow(x: Ctx, t: HlTrade, his: CoachTrade | null, call: CoachTra
   const left = entry.status === "open" ? Math.max(0, num(entry.quantity) - num(entry.cumulativeQuantity)) : 0;
   const unsent = off || t.how || t.hl.noParts ? [] : (t.ticket.rungs ?? []).slice(t.rungs?.length ?? 0);
   t.rest = Math.round((rest + left * (Math.abs(t.ticket.entry - t.stop) + t.ticket.entry * 2 * PROPR_FEE) + unsent.reduce((v, r) => v + r.size * (Math.abs(r.entry - t.stop) + r.entry * 2 * PROPR_FEE), 0)) * 100) / 100;
+  t.hl.left = [
+    ...(left > 0 ? [{ n: 0, price: t.ticket.entry, size: left }] : []),
+    ...waits,
+    ...unsent.map((r, i) => ({ n: (t.rungs?.length ?? 0) + i + 1, price: r.entry, size: r.size })),
+  ];
   const oids = (list: string[]) => list.filter(Boolean).map(Number);
   const make = () => cloidOf(sub, t.id, t.at, `more${++t.n}`);
   const close = async (why: string) => {
@@ -1299,7 +1306,7 @@ export function registerCoachHlRoutes(app: Express): void {
   app.get("/api/call-sheet/hl-coach", async (_req: Request, res: Response) => {
     res.setHeader("Cache-Control", "private, no-cache");
     const d = (await readHl()) ?? emptyHlCoach();
-    res.json({ enabled: coachHlOn(), on: d.on, test: d.test ?? null, other: !!d.other, equity: d.equity ?? null, at: d.readAt ?? null, risk: { ...HL_COACHES, ...d.risk }, positions: d.trades.some((t) => t.state === "open") ? d.positions ?? [] : [], trades: d.trades, decisions: d.decisions.filter((x) => !x.ticket), waiting: d.on ? d.waiting ?? [] : [] });
+    res.json({ enabled: coachHlOn(), on: d.on, test: d.test ?? null, other: !!d.other, equity: d.equity ?? null, at: d.readAt ?? null, sub: d.sub, risk: { ...HL_COACHES, ...d.risk }, positions: d.trades.some((t) => t.state === "open") ? d.positions ?? [] : [], trades: d.trades, decisions: d.decisions.filter((x) => !x.ticket), waiting: d.on ? d.waiting ?? [] : [] });
   });
   app.post("/api/call-sheet/hl-coach", async (req: Request, res: Response) => {
     const want = press.safeParse(req.body);

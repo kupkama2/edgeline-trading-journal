@@ -42,6 +42,8 @@ export interface HlTrade extends LiveTrade {
     end?: { filled: boolean; cum: number };
     /** The same for each further order of a zone worked in parts, by its name. */
     parts?: Record<string, { filled: boolean; cum: number }>;
+    /** What of its orders may still fill, as last looked at: the first (0) and the parts of its zone after it. For the pages to show. */
+    left?: { n: number; price: number; size: number }[];
     /** The orders of its zone that had not been sent when it was switched off: they stay unsent. */
     noParts?: true;
     /** Held on a margin of its own, not the shared one. */
