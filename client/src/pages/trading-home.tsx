@@ -5,14 +5,17 @@ import { usePositionBars, warmRow } from "@/lib/position-bars";
 import { TradeExpansion } from "@/components/trade-expansion";
 import { groupExits } from "@/lib/group-exits";
 import { useFold } from "@/components/fold";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { store } from "@/lib/scoped-storage";
+import { inOrder, nextSort, readSort, sortRows, type Sort, type SortBy } from "@/lib/sort-rows";
 import { tradeGrid } from "@/components/trade-line";
 import { isStop, onChart, orderName, tradeView, viewOf, type Row } from "@/lib/home-trade";
 import { currentStop } from "@shared/stops";
 import { positionLedger } from "@shared/fills";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
-import { ArrowUpRight, BookOpen, ChartCandlestick, ChevronDown, ChevronRight, Plus } from "lucide-react";
+import { ArrowDown, ArrowDownUp, ArrowUp, ArrowUpRight, BookOpen, ChartCandlestick, ChevronDown, ChevronRight, Plus } from "lucide-react";
 import { HEALTH_LABELS, journalHealth } from "@shared/health";
 import { useAccountSettings, useAllTrades, useMarks, useTrades } from "@/lib/data";
 import { useOrderMids } from "@/lib/order-mids";
@@ -57,11 +60,42 @@ function Risk({ row: r, partial }: { row: Row; partial: boolean }) {
   return <>{riskText(risk)}</>;
 }
 
+const SORTS: Record<SortBy, string> = { market: "Symbol", size: "Size", risk: "Risk", pnl: "P&L", entry: "To entry", account: "Account", opened: "Time opened" };
+const OPEN_SORTS: SortBy[] = ["market", "size", "risk", "pnl", "account", "opened"];
+const WAITING_SORTS: SortBy[] = ["market", "size", "risk", "entry", "account"];
+
+/** What a list is sorted by, kept in this browser. */
+function useSort(id: string, allowed: SortBy[]) {
+  const key = "edgeline.sort." + id;
+  const [sort, set] = useState(() => readSort(store.get(key), allowed));
+  const pick = (next: Sort | null) => {
+    set(next);
+    if (next) store.set(key, JSON.stringify(next)); else store.remove(key);
+  };
+  return [sort, pick] as const;
+}
+
 /** One of the two lists. With a chart open it takes the full width; `first` puts it before the other one. */
-function BookRows({ rows, board, orders, picked, setPicked, first, loading, partial, open }: { rows: Row[]; board?: Board; orders?: boolean; /** The row whose chart is open. */ picked?: string; setPicked: (key?: string) => void; first?: boolean; loading: boolean; partial: boolean; /** The Terminal, for who has it. */ open?: { account?: string } }) {
+function BookRows({ rows: given, filter, board, orders, picked, setPicked, first, loading, partial, open }: { rows: Row[]; /** The accounts shown. */ filter: string; board?: Board; orders?: boolean; /** The row whose chart is open. */ picked?: string; setPicked: (key?: string) => void; first?: boolean; loading: boolean; partial: boolean; /** The Terminal, for who has it. */ open?: { account?: string } }) {
   const [, navigate] = useLocation();
   const name = orders ? "Waiting to fill" : "Open trades";
   const [unfolded, toggle] = useFold(orders ? "home-waiting" : "home-open");
+  const sorts = orders ? WAITING_SORTS : OPEN_SORTS;
+  const [sort, setSort] = useSort(orders ? "home-waiting" : "home-open", sorts);
+  // While a chart is open its list keeps its order: a price that moves doesn't move the chart.
+  const held = useRef<{ filter: string; keys: string[] } | null>(null);
+  const sorted = sortRows(given, sort, partial || loading);
+  const rows = sort && held.current?.filter === filter && given.some((r) => r.key === picked) ? inOrder(sorted, held.current.keys) : sorted;
+  useEffect(() => { held.current = { filter, keys: rows.map((r) => r.key) }; });
+  const by = (next: Sort | null) => { held.current = null; setSort(next); };
+  const Turn = sort?.desc ? ArrowDown : ArrowUp;
+  const head = (key: SortBy, label: ReactNode, side: string) => (
+    <span className={side}>
+      <button type="button" title={"Sort by " + SORTS[key]} onClick={() => by(nextSort(sort, key))} className={`inline-flex items-center gap-0.5 hover:text-foreground ${sort?.by === key ? "text-foreground" : ""}`}>
+        {label}{sort?.by === key && <Turn size={11}/>}
+      </button>
+    </span>
+  );
   const wide = unfolded && rows.some((r) => r.key === picked);
   const Chevron = unfolded ? ChevronDown : ChevronRight;
   // What the account the Terminal opens on can chart of Binance.
@@ -76,7 +110,16 @@ function BookRows({ rows, board, orders, picked, setPicked, first, loading, part
             {name} <span className="font-normal text-muted-foreground">{loading ? "…" : rows.length}</span>
           </button>
         </h2>
-        {unfolded && !!rows.length && <span className="mr-5 hidden text-[11px] text-muted-foreground sm:inline">● Now　│ Entry</span>}
+        {unfolded && !!rows.length && <span className={`hidden text-[11px] text-muted-foreground sm:inline ${rows.length > 1 ? "" : "mr-5"}`}>● Now　│ Entry</span>}
+        {unfolded && rows.length > 1 && <DropdownMenu>
+          <DropdownMenuTrigger data-fold aria-label={`Sort ${name}`} className="ml-3 mr-2 inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground sm:mr-3">
+            {sort ? <>{SORTS[sort.by]}<Turn size={12}/></> : <><ArrowDownUp size={12}/>Sort</>}
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {sorts.map((key) => <DropdownMenuItem key={key} className="justify-between gap-6 text-xs" onSelect={() => by(nextSort(sort, key))}>{SORTS[key]}{sort?.by === key && <Turn size={12}/>}</DropdownMenuItem>)}
+            {sort && <DropdownMenuItem className="text-xs text-muted-foreground" onSelect={() => by(null)}>No sorting</DropdownMenuItem>}
+          </DropdownMenuContent>
+        </DropdownMenu>}
       </div>
       {!unfolded ? null : !rows.length ? (
         <p className="border-t border-border px-4 py-4 text-sm text-muted-foreground">
@@ -85,11 +128,11 @@ function BookRows({ rows, board, orders, picked, setPicked, first, loading, part
       ) : (
         <>
           <div className={`${layout} bg-secondary/40 py-2 text-xs text-muted-foreground`}>
-            <span className="text-left">Market</span>
+            {head("market", "Market", "text-left")}
 
             <span className="text-center max-sm:hidden">Stop · Entry · Target</span>
-            <span>{orders ? "To entry" : "P&L / R"}</span>
-            <span title="Estimated loss from entry to stop before costs, assuming full fills">Risk</span>
+            {orders ? head("entry", "To entry", "") : head("pnl", "P&L / R", "")}
+            {head("risk", "Risk", "")}
           </div>
           <div className="divide-y divide-border/60">
             {rows.map((r) => {
@@ -384,7 +427,7 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
   const partial = otherIssues(issues, !!ownit);
   const old = ownit && ownitAge(ownit);
   const unsure = old ? issues.filter((x) => x !== OWNIT) : issues;
-  const props = { board, loading, partial, open: terminal ? { account: accounts[0]?.name } : undefined };
+  const props = { filter, board, loading, partial, open: terminal ? { account: accounts[0]?.name } : undefined };
   if (isPublic) return <div className="space-y-4"><h1>Home</h1><p>Account details are hidden in public mode.</p><Link className={link} href="/journal">Journal</Link></div>;
   return (
     <div className="space-y-4" data-testid="trading-home">
