@@ -10,7 +10,7 @@ import type { Express, Request, Response } from "express";
 import { callSheetStore } from "./storage";
 import { hyperliquidCoin, keptCandles, refreshSymbol } from "./call-sheet-prices";
 import { fetchHlFunding } from "./hyperliquid";
-import { PILOT_START, PILOT_VERSION, coachRisk, finish, newPosition, pilotTakes, pricedAs, stepPilot, tierRisk, wasFilled, withPosition, type PilotBar, type PilotDoc, type PilotFunding } from "@shared/pilot";
+import { PILOT_START, PILOT_VERSION, coachRisk, finish, gotInSince, newPosition, pilotTakes, pricedAs, stepPilot, tierRisk, wasFilled, withPosition, type PilotBar, type PilotDoc, type PilotFunding } from "@shared/pilot";
 import { LEVEL_HOLD_S, LEVEL_LIFE_S, levelPosId, runLevel, sameOrder, type PilotLevel } from "@shared/pilot-levels";
 import { levelSort } from "@shared/call-sheet-desk";
 import type { CallDoc, CoachTrade } from "@shared/call-sheet-view";
@@ -156,7 +156,8 @@ export async function runPilot(now = Date.now()): Promise<{ moved: number; faile
   };
   let moved = 0;
   for (const t of trades) {
-    const pos = have.get(t.id) ?? null;
+    const had = have.get(t.id) ?? null;
+    const pos = had && gotInSince(had, t) ? null : had;
     if (pos ? pos.state === "done" : !pilotTakes(t, doc.from, now)) continue;
     const m = await prices(pricedAs(pos, t), true);
     if (!m.funding) continue;

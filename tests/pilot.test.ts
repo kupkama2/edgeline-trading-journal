@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PILOT_RISK, PILOT_RISK_INFERRED, PILOT_START, bookOf, coachRisk, inView, netOf, newPosition, pilotPlan, pilotReasons, pilotTakes, pricedAs, stepPilot, tally, wasFilled, wayOf, withPosition, type PilotBar, type PilotDoc, type PilotFunding, type PilotPos } from "../shared/pilot";
+import { PILOT_RISK, PILOT_RISK_INFERRED, PILOT_START, bookOf, coachRisk, gotInSince, inView, netOf, newPosition, pilotPlan, pilotReasons, pilotTakes, pricedAs, stepPilot, tally, wasFilled, wayOf, withPosition, type PilotBar, type PilotDoc, type PilotFunding, type PilotPos } from "../shared/pilot";
 import type { CoachTrade } from "../shared/call-sheet-view";
 
 // Made-up coach, market and prices.
@@ -99,6 +99,33 @@ describe("pilot: one trade through the bars", () => {
     const moved = stepPilot(follow(t, swept, FROM, NOW)!, { ...t, firstPrice: 104.2 } as CoachTrade, [bar(20, 102, 102, 97.5, 97.6)], FROM, NOW)!;
     expect(moved.state).toBe("waiting");
     expect(moved.first).toBeUndefined();
+  });
+  it("goes in with a coach who says he is in, whatever the plan still waited for", () => {
+    const plan = { entry: 100, stop: 90, target: 120, firstPrice: 98, firstDir: "below", triggerPrice: 100, triggerDir: "above" } as Partial<CoachTrade>;
+    const waiting = follow(trade(plan), [bar(5, 104, 105, 101, 103)], FROM, NOW)!;
+    expect(waiting.state).toBe("waiting");
+    // Neither the dip nor the reclaim has been.
+    const next = [bar(10, 102, 103, 101, 102), bar(15, 102, 103, 101, 102)];
+    expect(stepPilot(waiting, trade({ ...plan, entry: 102, status: "open", openedAt: iso(12) }), next, FROM, NOW)).toMatchObject({ state: "open", entry: 102, filledAt: s(15), chased: true });
+    expect(stepPilot(waiting, trade({ ...plan, status: "open" }), next, FROM, NOW)).toMatchObject({ state: "open", filledAt: s(10) });
+    expect(stepPilot(waiting, trade(plan), next, FROM, NOW)!.state).toBe("waiting");
+  });
+  it("takes a plan it had let go again once the coach is in, once, and not on a price replay's word", () => {
+    const plan = { expiresAt: iso(8) } as Partial<CoachTrade>;
+    const gone = follow(trade(plan), [bar(5, 104, 105, 102, 103), bar(10, 103, 104, 102, 103)], FROM, NOW)!;
+    expect(gone).toMatchObject({ state: "done", how: "expired" });
+    const inNow = trade({ ...plan, status: "open", openedAt: iso(20) });
+    expect(gotInSince(gone, inNow)).toBe(true);
+    expect(gotInSince(gone, trade(plan))).toBe(false);
+    expect(gotInSince(gone, { ...inNow, openedAt: iso(5) })).toBe(false);
+    expect(gotInSince(gone, { ...inNow, resolvedBy: "price" } as CoachTrade)).toBe(false);
+    // Past his stop as it was joined: let go for good.
+    const missed = follow(inNow, [bar(25, 94, 94, 93, 94)], FROM, NOW)!;
+    expect(missed.how).toBe("missed");
+    expect(gotInSince(missed, inNow)).toBe(false);
+    // One that was on and is over is over.
+    const stopped = follow(trade(), [bar(5, 101, 101, 99, 100), bar(10, 100, 100, 94, 94)], FROM, NOW)!;
+    expect(gotInSince(stopped, inNow)).toBe(false);
   });
   it("waits for the coach's trigger, then rests at his entry", () => {
     const t = trade({ entry: 100, stop: 95, triggerPrice: 104, triggerDir: "above" });

@@ -951,8 +951,11 @@ async function pass(now: number): Promise<void> {
   // Not after a while without a look: when he got in is not known then, and it counts from when he gave the plan.
   const watched = now - (doc.lookedAt ?? 0) < 15 * 60_000;
   if (calls.size) doc.lookedAt = Math.floor(now / 300_000) * 300_000;
+  // The coach got into a plan of his: that is his word over the conditions it was saved with. Not one a price replay marked open.
+  const gotIn = new Set<string>();
   for (const id of calls.size ? Object.keys(doc.condAs ?? {}) : []) {
     if (calls.get(id)?.status === "planned") continue;
+    if (calls.get(id)?.status === "open" && calls.get(id)!.resolvedBy !== "price") gotIn.add(id);
     if (watched && calls.get(id)?.status === "open") (doc.inAt ??= {})[id] = now;
     delete doc.condAs![id];
     delete doc.planAs?.[id];
@@ -963,6 +966,8 @@ async function pass(now: number): Promise<void> {
   // The owner changed a price or the condition of a call that was put aside: looked at again.
   doc.decisions = doc.decisions.filter((d) => {
     const c = d.ticket ? null : calls.get(d.id);
+    // Put aside while it waited, and he is in now: judged as a trade he is in.
+    if (c && gotIn.has(d.id)) return false;
     // A call saved before its stop was known, and it has one now: judged as any other. One the coach is in only for a
     // day after he said it: price may have been through that stop since, and nothing here would know.
     if (c && d.why === NO_PLAN && pilotPlan(c) && (c.status === "planned" || now - (saidSec(c) ?? 0) * 1000 < 24 * 3600_000)) return false;
@@ -1217,6 +1222,8 @@ async function pass(now: number): Promise<void> {
   if (now - began > LOST_MS) for (const t of doc.trades) if (t.state === "done" && t.how === "cancelled" && !t.filledAt && LOST[t.id] === t.at) back.add(t.id);
   // Taken back for its age, and still good by its own time: the coach gave it longer since, or it went by its age alone.
   for (const t of doc.trades) if (t.state === "done" && t.how === TIMED_OUT && !t.filledAt && !t.quit && calls.get(t.id)?.status === "planned" && !tooOld(calls.get(t.id)!, t.posted, now)) back.add(t.id);
+  // Or the coach got in after its time was up.
+  for (const t of doc.trades) if (gotIn.has(t.id) && t.state === "done" && t.how === TIMED_OUT && !t.filledAt && !t.quit) back.add(t.id);
   if (back.size) {
     for (const t of doc.trades) if (back.has(t.id) && t.how === "did not fill") (doc.unfilled ??= {})[t.id] = (doc.unfilled[t.id] ?? 0) + 1;
     doc.trades = doc.trades.filter((t) => !back.has(t.id));
