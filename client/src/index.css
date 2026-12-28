@@ -644,7 +644,7 @@ html[data-scoped] body::after {
   }
   & :is([data-testid="screener-legend"], [data-testid="terminal-sheet-tickers"]) button[aria-pressed=true],
   & button[aria-expanded=true]:is([data-testid^="pilot-row-"], [data-testid^="propr-row-"], .trade-line),
-  & [data-testid="trading-home"] button[aria-expanded=true] {
+  & [data-testid="trading-home"] button[aria-expanded=true]:not([data-fold]) {
     background: hsl(var(--primary) / .09);
     box-shadow: inset 3px 0 hsl(var(--primary));
   }
