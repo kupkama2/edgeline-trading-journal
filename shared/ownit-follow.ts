@@ -111,7 +111,7 @@ export interface FollowTrade {
   gone?: number;
   /** Readings in a row its position had no stop. */
   bare?: number;
-  /** Its order was seen waiting on Ownit: what it fills at is then its own price. */
+  /** Its order was seen waiting on Ownit, unfilled: what it fills at is then its own price. */
   seen?: true;
   /** Readings in a row with something there that is not its own: one list may only be a moment behind the other. */
   odd?: number;
@@ -238,10 +238,12 @@ function mineOf(t: FollowTrade, snap: OwnitSnap): Mine {
       // More than it was: only while its own order may still be filling.
       if (isEntered(t)) return false;
     }
-    if (entryIs(p.entry, t.entry)) return true;
+    // Until its order has been seen or its position known, only the whole of it: anything smaller may be the owner's.
+    const whole = near(p.size, t.size, 1e-3);
+    if (entryIs(p.entry, t.entry)) return whole || !!order || !!t.seen || t.fill != null;
+    // At a better price, which its limit gets only at once: the whole, or no more than its order says has filled (above).
     const better = (Number(p.entry) - t.entry) * (t.long ? 1 : -1) < 0;
-    // At a better price, which its limit gets only at once: the whole of it, or as much as its order says has filled.
-    return better && (order ? !t.seen && order.filled > 0 && near(p.size, t.size * order.filled, 0.01) : near(p.size, t.size, 1e-3));
+    return better && (order ? !t.seen && order.filled > 0 : whole);
   };
   const pos = positions.find(isPos);
   const exit = (o: OwnitOrder) => (o.kind === "stop" || o.kind === "target") && o.long === t.long && !!pos && sameName(o.coin, t.coin);
@@ -289,7 +291,9 @@ function look(doc: OwnitLive, snap: OwnitSnap, now: number): void {
       // What still waits brings its stop with it as it fills.
       t.bare = !order && pos.stop == null && !stopsOf(t, snap, "stop").length ? (t.bare ?? 0) + 1 : 0;
     } else if (order && t.state !== "open") {
-      Object.assign(t, { state: "resting", seen: true, gone: 0 });
+      Object.assign(t, { state: "resting", gone: 0 });
+      // Filling already, or a position there the list of orders is behind on: it may have got a better price.
+      if (order.filled === 0 && !positionsOf(snap, t.coin).some((x) => x.long === t.long)) t.seen = true;
     } else if ((t.state === "open" && grown) || unclear) {
       // He added to it, or has the same order: not over, and not to be told from his any more.
       t.gone = 0;

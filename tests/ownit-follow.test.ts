@@ -92,24 +92,48 @@ describe("taking a trade", () => {
     look();
     expect(doc.trades[0].state).toBe("open");
   });
-  it("does not take a smaller position of the owner's, opened while ours has not shown, for ours", () => {
+  it.each(["98", "100", "100.09"])("does not take a smaller position of the owner's, at %s while ours has not shown, for ours", (entry) => {
     live.trades = [propr()];
     did(next(), { ok: false, text: "NOT confirmed. No matching order appeared" });
-    snap.positions = [position({ size: 4, entry: "98", stop: null, target: null })];
+    snap.positions = [position({ size: 4, entry, stop: null, target: null })];
     look();
     expect(doc.trades[0].state).not.toBe("open");
     live.trades = [];
     expect(next()).toBeNull();
     expect(doc.trades[0]?.state ?? "done").toBe("done");
   });
-  it("knows a part filled at once at a better price by what its order says has filled", () => {
+  it("knows one filled whole at once at a better price", () => {
     live.trades = [propr()];
-    const s = next();
-    snap.orders = [order({ filled: 0.3 })];
-    snap.positions = [position({ size: 3, entry: "99" })];
-    did(s);
+    did(next());
+    snap.positions = [position({ entry: "99" })];
     look();
-    expect(doc.trades[0]).toMatchObject({ state: "open", left: 3 });
+    expect(doc.trades[0]).toMatchObject({ state: "open", left: 10 });
+  });
+  // Each reading: how much its order says has filled (null: no order listed), and the position beside it.
+  it.each<[string, [number | null, number][]]>([
+    ["in step", [[0.3, 3], [0.5, 5], [null, 10]]],
+    ["with the position behind", [[0.5, 3], [0.5, 5], [null, 10]]],
+    ["with the order behind", [[0, 3], [0.3, 3], [null, 10]]],
+    ["with the position not there yet", [[0.3, 0], [0.3, 3], [null, 10]]],
+    ["told in whole percents", [[0.12, 1.24], [0.12, 1.24], [null, 10]]],
+  ])("follows a fill in parts at a better price, %s", (_, readings) => {
+    live.trades = [propr()];
+    did(next());
+    for (const [part, size] of readings) {
+      snap.orders = part == null ? [] : [order({ filled: part })];
+      snap.positions = size ? [position({ size, entry: "99" })] : [];
+      expect(look()?.do).not.toBe("cancel");
+    }
+    expect(doc.trades[0]).toMatchObject({ state: "open", left: 10 });
+    live.trades = [propr({ state: "done", how: "the coach is out", closedAt: now })];
+    expect(next()).toMatchObject({ do: "close", pct: 100 });
+  });
+  it("does not take a position at a better price for an order that was waiting unfilled", () => {
+    placed();
+    snap.orders = [order({ filled: 0.4 })];
+    snap.positions = [position({ size: 4, entry: "98" })];
+    look();
+    expect(doc.trades[0].state).toBe("resting");
   });
   it("counts a step nobody answered as not known, and does not repeat it", () => {
     live.trades = [propr()];
