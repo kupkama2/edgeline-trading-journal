@@ -29,6 +29,13 @@ export function lineNear(toY: (p: number) => number | null, prices: number[], y:
 export const horizontalPrices = (list: { kind?: string; points?: { price: number }[] }[]): number[] =>
   list.flatMap((d) => (d.kind === "horizontal-line" && d.points?.length ? [Number(d.points[0].price)] : []));
 
+/** A price as typed: "0,25" is a quarter, "7,000" seven thousand. NaN when it is no price. */
+export function typedPrice(text: string): number {
+  const s = text.trim();
+  const n = Number(/^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(s) ? s.replace(/,/g, "") : s.replace(",", "."));
+  return n > 0 && Number.isFinite(n) ? n : NaN;
+}
+
 export function AlertBells({ api, host, prices }: { api: Api; host: MutableRefObject<HTMLDivElement | null>; prices: number[] }) {
   const [ys, setYs] = useState<{ x: number; y: number }[]>([]);
   const sig = prices.join(",");

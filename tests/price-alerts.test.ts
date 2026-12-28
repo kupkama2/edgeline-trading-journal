@@ -10,6 +10,7 @@ const stamp = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
 const sent: string[] = [];
 let ownerId = -1;
 let perp = "95";
+let slow = 0;
 let futures: { t: number; h: number; l: number; c: number }[] = [];
 
 vi.mock("undici", async (orig) => {
@@ -40,7 +41,7 @@ describe.skipIf(!DB)("price alerts", () => {
     const venue = createServer((req, res) => {
       res.setHeader("content-type", "application/json");
       const path = String(req.url);
-      if (path.startsWith("/fapi/v1/ticker/price")) return void res.end(JSON.stringify({ symbol: new URL(path, "http://x").searchParams.get("symbol"), price: perp }));
+      if (path.startsWith("/fapi/v1/ticker/price")) return void setTimeout(() => res.end(JSON.stringify({ symbol: new URL(path, "http://x").searchParams.get("symbol"), price: perp })), slow);
       if (path.startsWith("/v8/finance/chart/")) {
         const t = futures.map((k) => Math.floor(k.t / 1000));
         const quote = [{ open: futures.map((k) => k.c), high: futures.map((k) => k.h), low: futures.map((k) => k.l), close: futures.map((k) => k.c) }];
@@ -108,14 +109,51 @@ describe.skipIf(!DB)("price alerts", () => {
     expect(sent.find((t) => t.includes(`es-${stamp}`))).toContain("(15 min late)");
   });
 
-  it("does not save a Binance alert the server could never watch", async () => {
+  const post = async (body: unknown) => {
     const express = (await import("express")).default;
     const app = express();
     app.use(express.json(), (req: any, _res, next) => ((req.userId = ownerId), next()));
     tg.registerAlertRoutes(app);
     const srv = app.listen(0, "127.0.0.1");
     await new Promise((r) => srv.once("listening", r));
-    const post = (body: unknown) => fetch(`http://127.0.0.1:${(srv.address() as any).port}/api/terminal/alerts`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const res = await fetch(`http://127.0.0.1:${(srv.address() as any).port}/api/terminal/alerts`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const out = { status: res.status, body: await res.json() };
+    srv.close();
+    return out;
+  };
+
+  it("counts a futures candle that began before the alert but was not in yet", async () => {
+    const now = Date.now();
+    const bar = 300_000;
+    // A quarter hour late: the last candle there is began 20 minutes ago, and traded over the price.
+    futures = [{ t: now - 4 * bar, h: 20010, l: 19980, c: 19990 }];
+    const saved = await post({ coin: "NQ", feed: "sheet", price: 20000, last: 19990, text: `nq-${stamp}` });
+    expect(saved.status).toBe(200);
+    await tg.checkAlerts(now + 2 * 60_000);
+    expect(await fired(saved.body.id)).toBe(false);
+    futures = [...futures, { t: now - 3 * bar, h: 20003, l: 19985, c: 19988 }];
+    await tg.checkAlerts(now + 2 * bar);
+    expect(await fired(saved.body.id)).toBe(true);
+  });
+
+  it("uses a Binance answer that came too late for one look at the next, and holds nothing else up", async () => {
+    perp = "95";
+    const a = await tg.addAlert(ownerId, { coin: "ZZSLOWUSDT", feed: "binance", price: 90, last: 95 });
+    const hl = await tg.addAlert(ownerId, { coin: "ZZA", price: 110, last: 100 });
+    perp = "89";
+    slow = 5_000;
+    const from = Date.now();
+    await tg.checkAlerts();
+    expect(Date.now() - from).toBeLessThan(4_900);
+    expect(await fired(hl.id)).toBe(true);
+    expect(await fired(a.id)).toBe(false);
+    await new Promise((r) => setTimeout(r, 1_300));
+    await tg.checkAlerts();
+    slow = 0;
+    expect(await fired(a.id)).toBe(true);
+  }, 20_000);
+
+  it("does not save a Binance alert the server could never watch", async () => {
     const ask = { coin: "ZZBUSDT", feed: "binance", price: 80, last: 95 };
     perp = "";
     expect((await post(ask)).status).toBe(502);
@@ -124,8 +162,7 @@ describe.skipIf(!DB)("price alerts", () => {
     const ok = await post(ask);
     expect(ok.status).toBe(200);
     expect((await tg.listAlerts(ownerId)).find((x) => x.price === 80)).toMatchObject({ coin: "ZZBUSDT", feed: "binance" });
-    await tg.removeAlerts(ownerId, [(await ok.json()).id]);
-    srv.close();
+    await tg.removeAlerts(ownerId, [ok.body.id]);
   });
 
   it("keeps an alert's market source and says it in the list", async () => {

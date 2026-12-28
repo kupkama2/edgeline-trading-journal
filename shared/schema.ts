@@ -934,6 +934,8 @@ export const priceAlerts = pgTable("price_alerts", {
   madeBy: text("made_by").notNull().default(""),
   /** Whose price it watches: 'hyperliquid', 'binance' (a perpetual) or 'sheet' (the delayed index futures). */
   feed: text("feed").notNull().default("hyperliquid"),
+  /** A delayed market's last candle when the alert was made: later ones count, though they began before it. */
+  seenTo: text("seen_to"),
 });
 
 /**

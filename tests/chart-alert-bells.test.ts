@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { horizontalPrices, lineNear } from "../client/src/components/chart/alert-bells";
+import { horizontalPrices, lineNear, typedPrice } from "../client/src/components/chart/alert-bells";
 
 // A price scale of one pixel per point, 100 at the top.
 const toY = (p: number) => 100 - p;
@@ -27,5 +27,14 @@ describe("horizontal lines among the drawings", () => {
       { kind: "horizontal-line", points: [] },
     ];
     expect(horizontalPrices(list)).toEqual([4512.25]);
+  });
+});
+
+describe("a typed price", () => {
+  it("reads a decimal comma and a thousands comma", () => {
+    expect(["0,25", "1,5", "7,000", "89,209.33", "4512.25"].map(typedPrice)).toEqual([0.25, 1.5, 7000, 89209.33, 4512.25]);
+  });
+  it("is none for what is no price", () => {
+    expect(["", "0", "1.2.3", "1,2,3"].map(typedPrice)).toEqual([NaN, NaN, NaN, NaN]);
   });
 });

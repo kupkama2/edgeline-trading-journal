@@ -75,7 +75,7 @@ import { useStudies } from "@/components/chart/studies";
 import type { StudiesOn } from "@/lib/chart-setup";
 import { Measure } from "@/components/chart/measure";
 import { ZoomBox } from "@/components/chart/zoom-box";
-import { AlertBells, horizontalPrices, lineNear } from "@/components/chart/alert-bells";
+import { AlertBells, horizontalPrices, lineNear, typedPrice } from "@/components/chart/alert-bells";
 import { Sessions } from "@/components/chart/sessions";
 import { ScaleModes } from "@/components/chart/scale-modes";
 import { Compare } from "@/components/chart/compare";
@@ -3473,9 +3473,9 @@ export function Candles({
           onPointerDown={(e) => e.stopPropagation()}
           onSubmit={(e) => {
             e.preventDefault();
-            if (alertDraft.busy || !(Number(alertDraft.price) > 0)) return;
+            if (alertDraft.busy || !(typedPrice(alertDraft.price) > 0)) return;
             setAlertDraft({ ...alertDraft, busy: true });
-            alerts.add(Number(alertDraft.price), alertDraft.text.trim()).then(
+            alerts.add(typedPrice(alertDraft.price), alertDraft.text.trim()).then(
               () => setAlertDraft(null),
               () => setAlertDraft((d) => (d ? { ...d, busy: false } : d)),
             );
@@ -3485,7 +3485,7 @@ export function Candles({
           <input
             autoFocus={!alertDraft.from}
             value={alertDraft.price}
-            onChange={(e) => setAlertDraft({ ...alertDraft, price: e.target.value.replace(/[^\d.]/g, "") })}
+            onChange={(e) => setAlertDraft({ ...alertDraft, price: e.target.value.replace(/[^\d.,]/g, "") })}
             onKeyDown={(e) => e.key === "Escape" && setAlertDraft(null)}
             onBlur={leaveDraft}
             inputMode="decimal"
@@ -3505,7 +3505,7 @@ export function Candles({
             className="min-w-0 flex-1 rounded border border-border/60 bg-background px-2 py-1 text-[12px] outline-none focus:border-primary"
             data-testid="chart-alert-text"
           />
-          <button type="submit" disabled={alertDraft.busy || !(Number(alertDraft.price) > 0)} className="shrink-0 rounded bg-primary px-2 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-40" data-testid="chart-alert-save">
+          <button type="submit" disabled={alertDraft.busy || !(typedPrice(alertDraft.price) > 0)} className="shrink-0 rounded bg-primary px-2 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-40" data-testid="chart-alert-save">
             Set
           </button>
         </form>
