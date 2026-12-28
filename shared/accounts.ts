@@ -12,17 +12,32 @@ export type AccountId = keyof typeof ACCOUNTS;
 
 /** What a trade that is on holds now. Null just after its fill, before the account has said how much. */
 function held(t: LiveTrade, pos: LivePosition | undefined): number | null {
+  // Its part of a position it shares is told by its own orders alone.
+  if (t.shared) return ownQty(t);
   // Not in the account's list: by its own orders, as the most it ever held may have been sold in part since.
-  return (t.shared ? ownQty(t) : null) ?? pos?.qty ?? ownQty(t) ?? t.qty ?? null;
+  return pos?.qty ?? ownQty(t) ?? t.qty ?? null;
+}
+/** Every order of a ticket: how much, and at what price. */
+const parts = (k: LiveTrade["ticket"]) => [{ entry: k.entry, size: k.size }, ...(k.rungs ?? [])];
+const wholeSize = (k: LiveTrade["ticket"]) => parts(k).reduce((x, p) => x + p.size, 0);
+/** One way's cost, as a share. A market beside crypto has a fee of its own: the one its ticket was sized with. */
+function feeOf(k: LiveTrade["ticket"]): number {
+  if (!k.coin.includes(":")) return PROPR_FEE;
+  const gross = parts(k).reduce((x, p) => x + p.size * Math.abs(p.entry - k.stop), 0);
+  const paid = parts(k).reduce((x, p) => x + p.size * p.entry, 0);
+  return paid > 0 ? Math.max(0, k.risk - gross) / (2 * paid) : PROPR_FEE;
 }
 /**
  * What it loses at the stop in force, the costs of both ways included as they are in the size it was sent at: filled
  * and left alone it is still the 1R it was as an order. Below nothing: that much is kept at the stop.
  */
-function atStop(t: LiveTrade, qty: number | null): number {
-  if (qty == null) return t.ticket.risk;
-  const entry = ownQty(t) != null ? ownEntry(t) : t.fill ?? t.ticket.entry;
-  return ((t.ticket.side === "short" ? -1 : 1) * (entry - t.stop) + entry * 2 * PROPR_FEE) * qty;
+function atStop(t: LiveTrade, pos: LivePosition | undefined): number {
+  const qty = held(t, pos);
+  if (qty == null) return Math.max(0, t.ticket.risk - (t.rest ?? 0));
+  const dir = t.ticket.side === "short" ? -1 : 1;
+  // The account's own average, where it is all this trade's: the owner may have added to it by hand.
+  const entry = !t.shared && pos?.qty && pos.mark > 0 ? pos.mark - (dir * pos.pnl) / pos.qty : ownQty(t) != null ? ownEntry(t) : t.fill ?? t.ticket.entry;
+  return (dir * (entry - t.stop) + entry * 2 * feeOf(t.ticket)) * qty;
 }
 const partHeld = (t: LiveTrade, positions: LivePosition[]): LivePosition | undefined =>
   livePart(t, positions.find((p) => p.id === t.positionId) ?? positions.find((p) => p.coin === t.ticket.coin && p.side === t.ticket.side)) ?? undefined;
@@ -55,7 +70,7 @@ export interface AccountRow {
   gap?: number;
   /** When it was filled, or sent (ms). */
   from?: number;
-  /** From its entry to the stop it was sent with: 1R of price. */
+  /** 1R of price: what it was sent to risk, over its whole size. */
   riskUnit?: number;
   /** What it waits for, with no order out yet. */
   cond?: string;
@@ -88,12 +103,12 @@ export function liveView(id: AccountId, doc: ProprLive, enabled: boolean, at: nu
     const open = t.state === "open";
     const pos = open ? partHeld(t, positions) : undefined;
     if (pos) mine.add(pos.id);
-    rows.push({ id: t.id, source: t.source, instrument: t.instrument, side: k.side, coin: k.coin, entry: t.fill ?? k.entry, stop: t.stop, target: t.mine?.target ?? (t.noTarget ? null : k.target), ...(t.gap ? { gap: t.gap } : {}), from: t.filledAt ?? t.at, riskUnit: Math.abs((t.fill ?? k.entry) - k.stop) });
+    rows.push({ id: t.id, source: t.source, instrument: t.instrument, side: k.side, coin: k.coin, entry: t.fill ?? k.entry, stop: t.stop, target: t.mine?.target ?? (t.noTarget ? null : k.target), ...(t.gap ? { gap: t.gap } : {}), from: t.filledAt ?? t.at, riskUnit: k.risk / wholeSize(k) });
     cells[t.id] = {
       ...cells[t.id],
       unit: k.risk,
       // The stop in the record is not on the account's book: what it can lose is not known.
-      ...(open ? { open: t.noStopTold ? null : atStop(t, held(t, pos)), ...(t.noStopTold ? { why: "no stop" } : {}) } : {}),
+      ...(open ? { open: t.noStopTold ? null : atStop(t, pos), ...(t.noStopTold ? { why: "no stop" } : {}) } : {}),
       ...(open ? (t.rest ? { rest: t.rest } : {}) : { rest: k.risk }),
       ...(pos ? { pnl: pos.pnl } : {}),
     };
