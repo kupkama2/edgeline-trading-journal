@@ -105,8 +105,12 @@ describe("pilot: one trade through the bars", () => {
     expect(voidOf(t)).toEqual({ price: 110, dir: "above" });
     const says = (trigger: string, x: object = {}) => voidOf({ ...t, trigger, ...x } as CoachTrade);
     expect(voidOf({ ...t, firstPrice: 46500, trigger: "only if BTC drops there before taking out 51,100" } as CoachTrade)?.price).toBe(51100);
-    expect(voidOf({ ...t, firstPrice: 46500, trigger: "a dip before reaching 51.1k." } as CoachTrade)?.price).toBe(51100);
-    for (const x of ["before taking 110% of it", "before breaking 150m high", "before reaching 98", "before the close", "back above 100", "before taking out 1100"]) expect(says(x)).toBeNull();
+    expect(voidOf({ ...t, firstPrice: 46500, trigger: "only a long if we dip before reaching 51.1k." } as CoachTrade)?.price).toBe(51100);
+    for (const x of ["only before taking 110% of it", "only before breaking 150m high", "only before reaching 98", "only before the close", "back above 100", "only before taking out 1100", "only before touching the 110 EMA", "only before taking 110 points", "dip to 99 before taking out 110", "doesn't matter if it dips before taking out 110"]) expect(says(x), x).toBeNull();
+    // His own entry or trigger is not what ends it.
+    expect(says("only if it dips to 99 before breaking above 100")).toBeNull();
+    expect(says("only if it dips before breaking 102", { triggerPrice: 103, triggerDir: "above" })).toBeNull();
+    expect(says("", { offPrice: 100 })).toBeNull();
     expect(says("", { offPrice: 108 })?.price).toBe(108);
     expect(says("before taking out 110", { firstPrice: undefined })).toBeNull();
     // The owner's own condition stands in for the coach's; his first step and its end stay.

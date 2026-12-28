@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { voidOf } from "../shared/pilot";
 import type { CoachTrade } from "../shared/call-sheet-view";
 import type { PilotBar } from "../shared/pilot";
 import type { PilotLevel } from "../shared/pilot-levels";
@@ -25,6 +26,10 @@ describe("propr beside crypto", () => {
     const c = { id: "a", source: "x", instrument: "ES", status: "open", entry: 7015, stop: 7000, target: null, targets: [7100, 7200], events: [{ at: "2026-03-02T10:00:00Z", kind: "stop", price: 7010 }, { at: "2026-03-02T11:00:00Z", kind: "close" }] } as CoachTrade;
     expect(shiftCall(c, 15)).toMatchObject({ entry: 7000, stop: 6985, target: null, targets: [7085, 7185], events: [{ price: 6995 }, { kind: "close" }] });
     expect(shiftCall(c, 0)).toBe(c);
+    // The price that ends a two-step plan is read in his own prices and moved, or there is none.
+    const two = { ...c, side: "long", entry: 7015, firstPrice: 6990, firstDir: "below", trigger: "only if it dips before taking out 7,100" } as CoachTrade;
+    expect(voidOf(shiftCall(two, 15))).toEqual({ price: 7085, dir: "above" });
+    expect(voidOf(shiftCall({ ...two, trigger: "only if it dips before breaking 7,010" } as CoachTrade, 100))).toBeNull();
   });
   it("refuses another market's price, a stop inside the fees, and one past the margin", () => {
     const m: ProprMarket = { coin: "xyz:GOLD", szDecimals: 3, mid: 3000, leverage: 8, other: { fee: 0.00075 } };

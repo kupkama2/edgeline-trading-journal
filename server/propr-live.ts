@@ -239,7 +239,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
     if (!arrived && (!counts || !settled(s, now))) continue;
     // A no may be the answer to the same sale sent twice, the first gone through. Sharing its position, it is kept while
     // the account holds less than its trades say: what is missing is then this one's.
-    if (!arrived && s.first && t.shared && (await agreed()) == null) continue;
+    if (!arrived && s.first && t.shared && (t.gone ?? 0) < GONE_PASSES && (await agreed()) == null) continue;
     t.sends = t.sends.filter((x) => x !== s);
     if (arrived || (s.first && cameOff(s))) {
       t.bad = 0;
@@ -548,20 +548,22 @@ async function placed(doc: ProprLive, c: CoachTrade, mid: (coin: string) => Prom
     const f = x.status === "planned" ? firstOf(x) : null;
     const step = f ? doc.first?.[c.id] : null;
     const end = f ? voidOf(x) : null;
+    // Kept in his own prices: the gap to another market moves.
+    const his = voidOf(c)?.price;
     if (end && step && step.at == null) {
       // The price that ends the plan if it comes first: in a candle since he gave it, or now.
-      if (step.off !== end.price) {
+      if (step.off !== his) {
         const past = (y: number) => y > 0 && (end.dir === "above" ? y >= end.price : y <= end.price);
         const there = (y: number) => y > 0 && (f!.dir === "above" ? y >= f!.price : y <= f!.price);
         const bars = (await barsSince(coin, step.since, now))?.filter((b) => b.t > step.since);
         const went = bars?.findIndex((b) => past(end.dir === "above" ? b.h : b.l)) ?? -1;
         const got = bars?.findIndex((b) => there(f!.dir === "above" ? b.h : b.l)) ?? -1;
         // Both in one candle: which came first is not known, and it counts as ended.
-        if (went >= 0 ? got < 0 || went <= got : got < 0 && past(px)) step.off = end.price;
-        // At the first price, and not known whether the other came before: looked at again.
-        else if (!bars && there(px)) return { waits: true, cond: "no candles to check it by" };
+        if (went >= 0 ? got < 0 || went <= got : !!bars && got < 0 && past(px)) step.off = his;
+        // At either price, and not known whether the other came before: looked at again.
+        else if (!bars && (there(px) || past(px))) return { waits: true, cond: "no candles to check it by" };
       }
-      if (step.off === end.price) return { waits: true, cond: `off: ${hlWire(Number(end.price.toPrecision(5)))} came first` };
+      if (step.off === his) return { waits: true, cond: `off: ${hlWire(Number(end.price.toPrecision(5)))} came first` };
     }
     if (f && step?.at == null) {
       const there = (y: number) => (f.dir === "above" ? y >= f.price : y <= f.price);
