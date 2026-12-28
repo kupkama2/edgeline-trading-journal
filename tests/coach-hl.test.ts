@@ -490,89 +490,22 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     expect(hl.pos).toEqual({});
   });
 
-  it("goes in for a quarter of the coach's dollars with price 70% of the way to his stop, and from 90% on waits for price to come back", async () => {
+  it("goes in for a quarter of the coach's dollars with price 70% of the way to his stop, and from 90% on not at all", async () => {
     await begin();
     await inNow({ entry: 108, stop: 98, target: 130 });
     expect((await trade()).ticket.risk).toBeGreaterThan(120);
     expect((await trade()).ticket.risk).toBeLessThan(130);
     await put(call({ id: "t2", instrument: "DEF", status: "open", entry: 59.5, stop: 49, target: 80 }));
     await tick();
-    expect((await doc()).decisions.find((d) => d.id === "t2")).toBeUndefined();
-    expect(hl.pos.DEF).toBeUndefined();
-    // Back at a third of the way, his stop never touched: in, whole.
+    expect((await doc()).decisions.find((d) => d.id === "t2")).toMatchObject({ ticket: null, why: "price is too near the stop" });
+    // Back at a third of the way: put aside, and it stays so.
     hl.marks.DEF = 56;
     hl.bars.DEF = [{ t: Math.floor(Date.now() / 900_000) * 900_000, c: 56, l: 50 }];
     await tick();
-    const t = (await doc()).trades.find((x) => x.id === "t2")!;
-    expect(t.ticket.risk).toBeGreaterThan(480);
+    expect(hl.pos.DEF).toBeUndefined();
+    expect((await doc()).trades.find((x) => x.id === "t2")).toBeUndefined();
   });
 
-  it("does not go in on one that waited near the stop while its candles are not there", async () => {
-    await begin();
-    hl.marks.ABC = 98.5;
-    await put(call({ status: "open", entry: 108, stop: 98, target: 130 }));
-    await tick();
-    hl.marks.ABC = 104;
-    await tick();
-    expect(hl.pos.ABC).toBeUndefined();
-    expect((await doc()).waiting).toMatchObject([{ id: "t1", cond: "no live price" }]);
-  });
-
-  it.each(["his time", "the day only"])("does not go in once the stop was touched while a trade waited near it (%s)", async (known) => {
-    await begin();
-    const q = 900_000;
-    const at = Math.floor(Date.now() / q) * q;
-    hl.marks.ABC = 98.5;
-    // Started before today: a call with only its day counts from midnight.
-    await store.set("meta", "hlCoach", JSON.stringify({ ...(await doc()), from: Math.floor(Date.now() / 1000) - 86_400 }), iso(Date.now()));
-    const when = known === "his time" ? {} : { postedAt: undefined, date: iso(Date.now()).slice(0, 10) };
-    await put(call({ status: "open", entry: 108, stop: 98, target: 130, ...when }));
-    await tick();
-    expect((await doc()).waiting).toMatchObject([{ id: "t1", cond: "price is too near the stop" }]);
-    // The sheet read as empty once: nothing is forgotten for it.
-    const list = vi.spyOn(store, "list").mockResolvedValue([]);
-    await tick();
-    list.mockRestore();
-    // Between two looks, in the very candle he spoke in: through the stop and back.
-    hl.bars.ABC = [{ t: at, c: 104, l: 97 }];
-    hl.marks.ABC = 104;
-    await tick();
-    expect(hl.pos.ABC).toBeUndefined();
-    expect(await why()).toBe("price has been to the stop");
-    expect((await doc()).near?.t1).toBeGreaterThan(0);
-  });
-  it("remembers since when a trade waited for its coin: the stop touched hours ago ends it, unless the coach got in anew since", async () => {
-    await begin();
-    const [h, q] = [3600_000, 900_000];
-    const at = Math.floor(Date.now() / q) * q;
-    const save = async (x: object) => store.set("meta", "hlCoach", JSON.stringify({ ...(await doc()), ...x }), iso(Date.now()));
-    await save({ from: Math.floor(Date.now() / 1000) - 86_400 });
-    const day = { status: "open", entry: 101, stop: 96, target: 115, postedAt: undefined, date: iso(Date.now()).slice(0, 10) } as const;
-    // His own hand is on the coin.
-    hl.pos.ABC = { q: 1, px: 101 };
-    await put(call(day));
-    await tick();
-    expect((await doc()).waiting).toMatchObject([{ id: "t1" }]);
-    expect((await doc()).near?.t1).toBeGreaterThan(0);
-    await save({ near: { t1: Date.now() - 3 * h } });
-    // A time still to come is no new entry.
-    await put(call({ ...day, openedAt: iso(Date.now() + h) } as never));
-    await tick();
-    hl.bars.ABC = [{ t: at - 2 * h, c: 101, l: 95 }, { t: at - h, c: 101 }, { t: at, c: 101 }];
-    delete hl.pos.ABC;
-    await tick();
-    expect(hl.pos.ABC).toBeUndefined();
-    expect(await why()).toBe("price has been to the stop");
-    // Told again under another name, in anew an hour ago: the same wait does not count against it.
-    await save({ near: { t2: Date.now() - 3 * h } });
-    await put(call({ ...day, id: "t2", postedAt: iso(Date.now() - 4 * h), openedAt: iso(at - h + 60_000) } as never));
-    await tick();
-    expect(hl.pos.ABC?.q).toBeGreaterThan(0);
-    // Over for the coach, the note goes.
-    await put(call({ ...day, id: "t2", status: "win" }));
-    await tick();
-    expect((await doc()).near).toEqual({});
-  });
   it("moves the stop with the coach, takes his parts off once, and is out when he is", async () => {
     await begin();
     await inNow();
@@ -698,7 +631,6 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     await begin();
     const told = (what: RegExp) => hl.told.filter((x) => what.test(x));
     hl.money.main = 200;
-    hl.bars.ABC = [{ t: Math.floor(Date.now() / 900_000) * 900_000, c: 101 }];
     await put(call({ status: "open", entry: 101, stop: 96, target: 115 }));
     await tick();
     await tick();

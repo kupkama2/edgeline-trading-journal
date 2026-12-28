@@ -94,8 +94,6 @@ export interface HlCoachDoc {
   broke?: ProprLive["broke"];
   /** Orders at the price of then that did not fill, by call. */
   unfilled?: Record<string, number>;
-  /** Calls the coach is in that wait here, for price to come back from near his stop or for room, and since when (ms): a touch of the stop from there on ends them. */
-  near?: Record<string, number>;
   spent?: ProprLive["spent"];
   /** Markets found to take no shared margin, and when (ms). */
   alone?: Record<string, number>;

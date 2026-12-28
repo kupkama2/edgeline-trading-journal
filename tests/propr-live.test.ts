@@ -5164,63 +5164,25 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
   const lossOf = (usd: number) => fake.fills.push({ tradeId: `L${usd}`, positionId: "x", base: "ZZZ", realizedPnl: String(-usd), fee: "0", executedAt: iso(now()) } as never);
   /** The same of the day before: it counts for the account in all, not for today. */
   const lostBefore = (usd: number) => fake.fills.push({ tradeId: `B${usd}`, positionId: "x", base: "ZZZ", realizedPnl: String(-usd), fee: "0", executedAt: iso(now() - 86_400_000) } as never);
-  it.each([true, false])("waits with a trade price is far on its way to the stop of, and lets it go once that was touched (touched: %s)", async (touched) => {
+  it("goes in at a quarter with price 70% of the way to the stop, and puts it aside for good from 90% on", async () => {
     await begin();
     const was = { mid: mids.ABC, bars: bars.ABC };
     try {
       mids.ABC = "98.5";
       await put(fresh({ status: "open", entry: 108, stop: 98, target: 130 }));
       await tick();
-      expect((await doc()).waiting).toMatchObject([{ id: "t1", cond: "price is too near the stop" }]);
-      expect(fake.entries).toEqual([]);
-      const q = 900_000;
-      bars.ABC = [{ t: Math.floor(now() / q) * q, c: 104, l: touched ? 97 : 98.2 } as never];
+      expect((await doc()).decisions[0]).toMatchObject({ id: "t1", ticket: null, why: "price is too near the stop" });
       mids.ABC = "104";
       await tick();
-      expect(fake.orders.filter((o) => !o.reduceOnly)).toHaveLength(touched ? 0 : 1);
-      if (touched) expect((await doc()).decisions[0]).toMatchObject({ id: "t1", why: "price has been to the stop" });
-    } finally {
-      mids.ABC = was.mid;
-      if (was.bars) bars.ABC = was.bars;
-      else delete bars.ABC;
-    }
-  });
-  it("remembers since when a trade waited for its coin: the stop touched hours ago ends it, unless the coach got in anew since", async () => {
-    await begin();
-    const [h, q] = [3600_000, 900_000];
-    const at = Math.floor(now() / q) * q;
-    const was = { mid: mids.ABC, bars: bars.ABC };
-    const save = async (x: object) => store.set("meta", "proprLive", JSON.stringify({ ...(await doc()), ...x }), iso(Date.now()));
-    const day = { status: "open", entry: 100, stop: 95, target: 115, postedAt: undefined, date: iso(now()).slice(0, 10) } as const;
-    try {
-      mids.ABC = "100";
-      await save({ from: Math.floor(now() / 1000) - 2 * 86_400 });
-      // His own hand is on the coin.
-      fake.positions.push(pos({ positionId: "H", base: "ABC", quantity: "1" }));
-      await put(fresh(day));
+      expect(fake.entries).toEqual([]);
+      mids.ABC = "101";
+      await put(fresh({ id: "t2", status: "open", entry: 108, stop: 98, target: 130 }));
       await tick();
-      expect((await doc()).waiting).toMatchObject([{ id: "t1", cond: "already long ABC" }]);
-      await save({ near: { t1: now() - 3 * h } });
-      // A time still to come is no new entry.
-      await put(fresh({ ...day, openedAt: iso(now() + h) }));
-      await tick();
-      bars.ABC = [{ t: at - 2 * h, c: 100, l: 94 }, { t: at - h, c: 100, l: 99 }, { t: at, c: 100, l: 99 }] as never;
-      fake.positions = [];
-      await tick();
-      expect((await doc()).decisions[0]).toMatchObject({ id: "t1", why: "price has been to the stop" });
-      // In anew an hour ago: the same wait does not count against it. Only the day of the plan is known here, or its time too.
-      for (const [id, postedAt] of [["t2", undefined], ["t3", iso(now() - 4 * h)]] as const) {
-        fake.orders = [];
-        fake.positions = [];
-        await save({ near: { [id]: now() - 3 * h }, trades: [] });
-        await put(fresh({ ...day, id, postedAt, openedAt: iso(at - h + 60_000) }));
-        await tick();
-        expect(fake.entries, id).toHaveLength(1);
-        // Over for the coach, the note goes.
-        await put(fresh({ ...day, id, status: "win" }));
-        await tick();
-        expect((await doc()).near).toEqual({});
-      }
+      expect(fake.entries).toHaveLength(1);
+      // A trade here risks $20.
+      const { risk } = (await doc()).trades[0].ticket;
+      expect(risk).toBeGreaterThan(4);
+      expect(risk).toBeLessThanOrEqual(5);
     } finally {
       mids.ABC = was.mid;
       if (was.bars) bars.ABC = was.bars;

@@ -1514,7 +1514,6 @@ async function pass(now: number): Promise<void> {
     const stands = id.startsWith("lv:") ? doc.levels?.[id.replace("lv:confirm:", "lv:limit:")] != null : ["planned", "open"].includes(calls.get(id)?.status ?? "");
     if (!stands && !doc.trades.some((t) => t.id === id && t.state !== "done")) delete doc.sized![id];
   }
-  for (const id of calls.size ? Object.keys(doc.near ?? {}) : []) if (calls.get(id)?.status !== "open") delete doc.near![id];
   for (const id of calls.size ? Object.keys(doc.unfilled ?? {}) : []) if (calls.get(id)?.status !== "planned") delete doc.unfilled![id];
   // Conditions marked as met on the paper pilot's word before closes were checked here (25 Dec 2026, 18:35 UTC): a
   // call that waits for a candle to close and has not been sent is checked again, on candles.
@@ -1601,18 +1600,12 @@ async function pass(now: number): Promise<void> {
           const gaveAt = postedAtSec(his) == null ? (posted + 86_400) * 1000 : posted * 1000;
           // His post may be read long after it went up: his own time counts, not when it was seen here.
           const own = gotInAt(his, now);
-          // One that has waited, for price to come back from near his stop, say: from then on, with the candle it was in.
-          // Where he has got in anew since, from then. A time still to come is a mistake.
-          const waited = doc.near?.[his.id] ?? Infinity;
-          const anew = Date.parse(String(his.openedAt ?? ""));
-          const near = anew > waited && anew <= now ? anew : waited;
-          const got = own ?? Math.max(gaveAt, Date.parse(String(his.openedAt ?? "")) || 0, doc.inAt?.[his.id] ?? 0);
-          const since = Math.min(now, got, near);
+          const since = Math.min(now, own ?? Math.max(gaveAt, Date.parse(String(his.openedAt ?? "")) || 0, doc.inAt?.[his.id] ?? 0));
           const [bars, plan] = [await barsSince(market.coin, since, now), pilotPlan(c)!];
           const long = plan.side === "long";
           // With his own time, the candle he got in during counts too: what it did before him cannot be told from what it
           // did after, and a trade missed for that is the lesser fault.
-          const after = (bars ?? []).filter((b) => (own != null ? b.t + CLOSE_MS["15m"] : b.t) > since || b.t + CLOSE_MS["15m"] > near);
+          const after = (bars ?? []).filter((b) => (own != null ? b.t + CLOSE_MS["15m"] : b.t) > since);
           // His close is the last of the candles that make up his timeframe's; the stop we would have on the book is touched.
           const soft = closeStop(c);
           const out = (b: Bar15) => {
@@ -1621,7 +1614,7 @@ async function pass(now: number): Promise<void> {
             const end = b.t + CLOSE_MS["15m"];
             return !!soft && end <= now - FINAL_MS && closesTf(end, soft.tf) && (long ? b.c < soft.price : b.c > soft.price);
           };
-          if (!bars || (near < Infinity && !bars.length)) [ticket, why] = [null, "no live price"];
+          if (!bars) [ticket, why] = [null, "no live price"];
           else if (after.some(out)) [ticket, why] = [null, "price has been to the stop"];
           else if (plan.target != null && after.some((b) => (long ? b.h >= plan.target! : b.l <= plan.target!))) [ticket, why] = [null, "price has been to the target"];
         }
@@ -1652,7 +1645,6 @@ async function pass(now: number): Promise<void> {
         }
         // Room for it may come: it waits, and is looked at again.
         if (proprLater(why) && !(level && /breakout/.test(why!))) {
-          if (his.status === "open" && !level) (doc.near ??= {})[his.id] ??= now;
           waiting.push({ id: his.id, source: String(his.source ?? ""), instrument: his.instrument, side: String(c.side ?? ""), entry: pilotPlan(his)?.entry ?? 0, cond: why! });
           continue;
         }

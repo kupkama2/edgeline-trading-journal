@@ -622,7 +622,6 @@ function upkeep(doc: HlCoachDoc, calls: Map<string, CoachTrade>, now: number): v
   const gone = (id: string) => calls.get(id)?.status !== "planned";
   for (const k of ["condAs", "first", "triggered", "metAs", "broke"] as const) for (const id of Object.keys(doc[k] ?? {})) if (gone(id)) delete (doc[k] as Record<string, unknown>)[id];
   for (const id of Object.keys(doc.taken ?? {})) if (!calls.has(id)) delete doc.taken![id];
-  for (const id of calls.size ? Object.keys(doc.near ?? {}) : []) if (calls.get(id)?.status !== "open") delete doc.near![id];
   for (const id of Object.keys(doc.unfilled ?? {})) if (!calls.has(id)) delete doc.unfilled![id];
 }
 const brokeFor = (doc: HlCoachDoc, c: CoachTrade): boolean => {
@@ -662,15 +661,10 @@ async function judge(x: Ctx, his: CoachTrade, c: CoachTrade, m: ProprMarket | nu
   if (c.status === "open") {
     // He is in, and it is read only now, hours later perhaps: over if price has been to its stop or its target since.
     const own = gotInAt(his, now);
-    // One that has waited, for price to come back from near his stop, say: from then on, with the candle it was in.
-    // Where he has got in anew since, from then. A time still to come is a mistake.
-    const waited = doc.near?.[his.id] ?? Infinity;
-    const anew = Date.parse(String(his.openedAt ?? ""));
-    const near = anew > waited && anew <= now ? anew : waited;
-    const since = Math.min(now, own ?? Math.max(gaveAt, Date.parse(String(his.openedAt ?? "")) || 0), near);
+    const since = Math.min(now, own ?? Math.max(gaveAt, Date.parse(String(his.openedAt ?? "")) || 0));
     const bars = await barsSince(m.coin, since, now);
-    if (!bars || (near < Infinity && !bars.length)) return no("no live price");
-    const after = bars.filter((b) => (own != null ? b.t + CLOSE_MS["15m"] : b.t) > since || b.t + CLOSE_MS["15m"] > near);
+    if (!bars) return no("no live price");
+    const after = bars.filter((b) => (own != null ? b.t + CLOSE_MS["15m"] : b.t) > since);
     const soft = wide && closeStop(c);
     const out = (b: (typeof after)[number]) => {
       const hard = soft ? soft.hard : plan.stop;
@@ -859,7 +853,6 @@ async function take(x: Ctx, calls: Map<string, CoachTrade>, mid: (coin: string) 
       const plan0 = pilotPlan(his);
       const wait = (cond?: string, offBy?: number) => {
         if (force) return void (force.no = cond ?? "no live price");
-        if (his.status === "open") (doc.near ??= {})[his.id] ??= now;
         if (plan0) waiting.push({ id: his.id, source: String(his.source ?? ""), instrument: his.instrument, side: plan0.side, entry: plan0.entry, ...(offBy == null ? {} : { off: Math.round(offBy * 1000) / 1000 }), ...(cond ? { cond } : {}) });
       };
       const aside = (why: string | null, ticket: ProprTicket | null = null) => {

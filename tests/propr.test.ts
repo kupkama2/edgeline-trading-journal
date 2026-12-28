@@ -96,15 +96,8 @@ describe("propr: which calls it takes", () => {
     const full = judge(trade({ status: "open", postedAt: ago(5) }), { ...market, szDecimals: 5, mid: 100 }).ticket!.risk;
     for (const [mid, share] of [[98.5, 1], [97.5, 1], [97, 0.5], [96.5, 0.25], [96, 0.125]]) expect(at(mid).ticket!.risk / full).toBeCloseTo(share, 1);
     expect(at(95.5).why).toBe("price is too near the stop");
-    // Too little for one step of size only because it is so late: it waits too.
-    expect(judge(trade({ status: "open", postedAt: ago(5), entry: 2500, stop: 2000, target: 4000 }), { ...market, szDecimals: 0, mid: 2100 }).why).toBe("price is too near the stop");
-    // Beside crypto too, where what is left to the stop is less than the fees.
-    const gold = { ...market, coin: "xyz:GOLD", other: { fee: 0.005 }, leverage: 5 };
-    const au = trade({ instrument: "XAU", status: "open", postedAt: ago(5), entry: 100, stop: 98, target: 110, tf: "4h" });
-    expect(judge(au, { ...gold, mid: 100 }).ticket).toBeTruthy();
-    expect(judge(au, { ...gold, mid: 98.4 }).why).toBe("price is too near the stop");
-    // It is looked at again, not put aside.
-    expect(proprLater("price is too near the stop")).toBe(true);
+    // Put aside for good, not looked at again.
+    expect(proprLater("price is too near the stop")).toBe(false);
     const short = { side: "short" as const, entry: 100, stop: 105, target: 80 };
     expect(at(103.5, short).ticket!.risk / full).toBeCloseTo(0.25, 1);
     expect(at(104.6, short).why).toBe("price is too near the stop");
@@ -261,7 +254,11 @@ describe("propr: which calls it takes", () => {
     expect(on(840, deep).ticket!.market).toBe(true);
     // 842.9 is nine tenths of the way: no part rests past it.
     expect(on(840, deep).ticket!.rungs!.map((r) => r.entry)).toEqual([841.13, 842.25]);
-    expect(on(843.5, deep).why).toBe("price is too near the stop");
+    // Past it, the call is over where he is in, beyond the zone too; where he is not in yet it waits.
+    const inIt = zec({ entryZone: [815, 844.5], status: "open" });
+    expect(on(843.5, inIt).why).toBe("price is too near the stop");
+    expect(on(844.8, inIt).why).toBe("price is too near the stop");
+    expect(on(843.5, deep).why).toBe("price is past his zone");
     // The middle of the zone written down as his entry does not halve it; a worked-out stop does. His own scale counts.
     expect(on(812, zec({ inferred: ["entry"] })).ticket!.risk).toBeGreaterThan(95);
     expect(on(812, zec({ inferred: ["stop"] })).ticket!.risk).toBeLessThanOrEqual(50);
