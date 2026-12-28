@@ -6,6 +6,7 @@
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
 import { emptyFollow, followNext, followResult, followQuiet, running, type OwnitLive } from "@shared/ownit-follow";
+import { seeOwn } from "@shared/ownit-own";
 import { sql } from "./db";
 import { readLive } from "./propr-live";
 import { callSheetStore } from "./storage";
@@ -16,7 +17,7 @@ const LOCK = 7_205_514;
 const said = (err: unknown) => String((err as Error)?.message ?? err).slice(0, 200);
 
 /** The record, always from the database. One that cannot be read is an error, never an empty one. */
-async function readFollow(): Promise<OwnitLive> {
+export async function readFollow(): Promise<OwnitLive> {
   const [row] = await sql<{ body: string | null }[]>`SELECT (SELECT body FROM call_sheet_docs WHERE collection = 'meta' AND id = 'ownitLive') AS body`;
   if (!row) throw new Error("meta/ownitLive could not be read");
   if (row.body == null) return emptyFollow();
@@ -124,9 +125,11 @@ export function registerOwnitFollowRoutes(app: Express): void {
             if (d.on) return { message: "Ownit shows another account than it was started on. Stop first." };
             // Those stay with their own stops and targets where they are.
             for (const t of running(d)) Object.assign(t, { state: "done", doneAt: 0, why: "on another Ownit account" });
+            d.own = undefined;
           }
           if (!d.on) d.from = now;
           Object.assign(d, { on: true, runner: w.runner, account: w.snap.account, size: w.snap.size, halted: undefined, flat: undefined, low: 0, note: undefined, wanted: {} });
+          seeOwn(d, w.snap, now);
           return {};
         }
         if (d.runner !== w.runner) return { message: "Ownit is followed from another browser." };
@@ -136,7 +139,9 @@ export function registerOwnitFollowRoutes(app: Express): void {
         }
         const live = await readLive(true);
         if (!live) return { step: null };
-        return { step: followNext(d, live, w.snap, now) };
+        const step = followNext(d, live, w.snap, now);
+        if (d.account === w.snap.account) seeOwn(d, w.snap, now);
+        return { step };
       });
       if (!answer) return res.status(409).json({ message: "Busy. Try again." });
       if (answer.message) return res.status(409).json({ message: answer.message });

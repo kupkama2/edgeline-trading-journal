@@ -52,6 +52,18 @@ describe.skipIf(!process.env.DATABASE_URL)("the record of Propr's trades on Owni
     expect(JSON.parse((await callSheetStore.get("meta", "ownitLive", true))!.body).step.id).toBe(steps[0].id);
     expect((await callSheetStore.get("meta", "proprLive", true))!.body).toBe(before!.body);
   });
+  it("keeps the owner's own trades there to show, and gives no step for them", async () => {
+    const { callSheetStore } = await import("../server/storage");
+    const own = { ...snap, positions: [{ coin: "XYZ", long: true, size: 4, entry: "50", mark: "51", stop: "45", target: "70" }] };
+    const kept = async () => JSON.parse((await callSheetStore.get("meta", "ownitLive", true))!.body).own.list.map((t: { coin: string; before?: true }) => [t.coin, t.before]);
+    await post({ do: "start", runner: "browser-1", snap: own });
+    expect(await kept()).toEqual([["XYZ", true]]);
+    expect((await post({ do: "next", runner: "browser-1", snap: own })).body).toEqual({ step: null });
+    expect(await kept()).toEqual([["XYZ", true]]);
+    // Another account's are not his here.
+    await post({ do: "next", runner: "browser-1", snap: { ...own, account: "other 1", positions: [] } });
+    expect(await kept()).toEqual([["XYZ", true]]);
+  });
   it("outlives a drop of the lock's connection, and tells what came of the work", async () => {
     const { sql } = await import("../server/db");
     const crashed: unknown[] = [];

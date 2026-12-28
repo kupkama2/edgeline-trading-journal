@@ -6,6 +6,7 @@ import { callLinks, type LinkState, type LiveRecord } from "./call-audit";
 import { PROPR_FEE } from "./propr";
 import type { HlCoachDoc, HlTrade } from "./coach-hl";
 import { isHand } from "./propr-desk";
+import { FOLLOW, isEntered, running, type FollowTrade, type OwnitLive } from "./ownit-follow";
 import { sameTrade, type Meant } from "./same-trade";
 import { livePart, ownEntry, ownQty, type LivePosition, type LiveTrade, type ProprLive } from "./propr-live";
 
@@ -169,6 +170,33 @@ export function hlView(doc: HlCoachDoc, enabled: boolean, now: number): AccountV
   return liveView("hl", { ...doc, trades, positions: read ? doc.positions : [] }, enabled, doc.readAt ?? null, now);
 }
 
+/** Propr's trades as they are followed on Ownit, each by Propr's name for it. Ownit's costs are not known: they are in no figure. */
+export function ownitView(doc: OwnitLive, now: number): AccountView {
+  const rows: AccountView["rows"] = [];
+  const cells: AccountView["cells"] = {};
+  if (doc.on) for (const s of doc.skipped ?? []) cells[s.id] = { state: "skipped", why: s.why };
+  // The newest first, so an older one of the same call does not hide it.
+  for (const t of doc.trades) if (t.state === "done" && !cells[t.id]) cells[t.id] = { state: t.held ? "closed" : "unfilled", ...(t.why ? { why: t.why } : {}) };
+  for (const t of running(doc)) {
+    if (t.state === "new") continue;
+    const side = t.long ? "long" : "short";
+    const open = t.state === "open";
+    const entry = open ? t.fill ?? t.entry : t.entry;
+    const each = Math.abs(t.entry - t.stop);
+    const rest = open ? (isEntered(t) ? 0 : Math.max(0, t.size - (t.held ?? t.size)) * each) : t.size * each;
+    rows.push({ id: t.id, source: t.source, instrument: t.coin.replace(/^.*:/, ""), side, coin: t.coin, entry, stop: t.stop, target: t.target, from: t.openedAt ?? t.at, riskUnit: t.risk / t.size, meant: { symbol: t.coin, side, entry: t.entry, stop: t.stop, target: t.target, at: t.at, to: t.openedAt ?? now } });
+    cells[t.id] = { ...followed(t, entry), ...(rest ? { rest } : {}), refs: [{ id: t.id }], unit: t.risk };
+  }
+  return { id: "ownit", on: doc.on, ...(doc.halted ? { halted: doc.halted } : {}), at: Math.max(doc.readAt ?? 0, doc.own?.at ?? 0) || null, rows, cells };
+}
+function followed(t: FollowTrade, entry: number): AccountCell {
+  if (t.state !== "open") return { state: "order", ...(t.why ? { why: t.why } : {}) };
+  const dir = t.long ? 1 : -1;
+  const qty = t.left ?? t.size;
+  const bare = (t.bare ?? 0) >= FOLLOW.gone;
+  return { state: "open", open: bare ? null : dir * (entry - t.stop) * qty, at: { entry, qty: dir * qty }, ...(bare ? { why: "no stop" } : t.why ? { why: t.why } : {}) };
+}
+
 /** Dollars, and the same as a count of whole trades: a trade sized at $500 and one at $100 are 1R each. */
 export interface Risk {
   usd: number;
@@ -204,7 +232,7 @@ const LIVE: LinkState[] = ["open", "order"];
 
 /* ------------------------------ what the owner placed himself ----------------------------- */
 
-/** One of the journal's own running trades, on an account that is on the board. */
+/** One of the owner's own running trades, from the journal or read off Ownit, on an account that is on the board. */
 export interface HandTrade extends Meant {
   ref: string;
   account: AccountId;

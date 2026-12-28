@@ -20,9 +20,9 @@ import { TradeUnfold, type SectionProps } from "./traders";
 
 const TradeTerminalChart = lazy(() => import("@/components/coach-chart").then((m) => ({ default: m.TradeTerminalChart })));
 /** The page where an account's trades are managed. */
-const PAGE: Partial<Record<AccountId, string>> = { propr: "propr", hl: "hyperliquid" };
+const PAGE: Partial<Record<AccountId, string>> = { propr: "propr", hl: "hyperliquid", ownit: "propr" };
 /** Where one of an account's own trades is managed. */
-const refHref = (id: AccountId, ref: string): string => (ref.startsWith("journal:") ? `#/trade/${ref.slice(8)}` : `#/calls/${PAGE[id]}/${encodeURIComponent(`trade:${ref}`)}`);
+const refHref = (id: AccountId, ref: string): string => (ref.startsWith("journal:") ? `#/trade/${ref.slice(8)}` : id === "ownit" ? "#/calls/propr" : `#/calls/${PAGE[id]}/${encodeURIComponent(`trade:${ref}`)}`);
 export const ACCOUNTS_BOARD = ["/api/call-sheet/accounts"];
 /** On a phone, where a column is narrow. */
 const SHORT: Partial<Record<AccountId, string>> = { hl: "HL" };
@@ -111,7 +111,7 @@ function Row({ row, ids, mark, sheet, go, others }: { others: { ref: string; say
   const act = (id: AccountId, r: Ref) => (
     <span key={r.id} className="inline-flex items-center gap-3">
       {r.hand && r.id !== row.id && <button type="button" disabled={move.isPending} onClick={() => move.mutate({ ref: r.id, to: null })} className="text-muted-foreground hover:text-foreground hover:underline" title="Take it out of this trade">Not this trade</button>}
-      <a href={refHref(id, r.id)} className={link}>Manage</a>
+      {!r.id.startsWith("ownit:") && <a href={refHref(id, r.id)} className={link}>Manage</a>}
     </span>
   );
   // The unfolded trade says "Propr" over a record: one that is only on another account opens as the coach's own.
