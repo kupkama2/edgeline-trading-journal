@@ -27,7 +27,7 @@ import { setHlAgentKey, storageFor, type DatabaseStorage } from "./storage";
 import { open, seal } from "./secrets";
 import { oneAtATime } from "./venue-sync";
 import { trackUser } from "./tracker";
-import { fetchAllMidsNow as fetchAllMids, fetchClearinghouseState, fetchFrontendOpenOrders, fetchUserFills, fetchUserFillsSince } from "./hyperliquid";
+import { fetchAllMidsNow as fetchAllMids, fetchClearinghouseState, fetchFrontendOpenOrders, shownOpenOrders, fetchUserFills, fetchUserFillsSince } from "./hyperliquid";
 import { HlNoAnswerError, hlAgentApproved, hlExchange, hlMarket, type HlMarket } from "./hl-trade";
 import { hlAddressOf } from "./hl-sign";
 
@@ -117,7 +117,7 @@ async function placePlan(a: Armed, s: DatabaseStorage, m: HlMarket, long: boolea
   // The same order already resting (a second press after another venue failed, a double click): not sent twice.
   const twin = await sentAnyway(a, m, long, sized);
   if (twin != null) throw httpError(409, `This order is already resting on Hyperliquid (order ${twin}): not sent again.`);
-  const action = hlOrderAction(hlPlanOrders(m.asset, long, sized), "normalTpsl");
+  const action = hlOrderAction(hlPlanOrders(m.asset, long, sized, m.szDecimals), "normalTpsl");
   let res: any;
   try {
     res = await logged(s, a.acct.name, "hl-order", tradeId, action, () => hlExchange(a.key, action));
@@ -292,8 +292,8 @@ async function moveRunning(userId: number, t0: TradeWithTags, kind: "stop" | "ta
       const all = exitTriggersFor(book, m.coin, long, want);
       const whole = all.filter((o) => o.isPositionTpsl).pop() ?? null;
       const put = whole
-        ? hlModifyAction([{ oid: whole.oid, order: hlExitOrder(m.asset, long, px, whole.sz || size, want) }])
-        : hlOrderAction([hlExitOrder(m.asset, long, px, size, want)], "positionTpsl");
+        ? hlModifyAction([{ oid: whole.oid, order: hlExitOrder(m.asset, long, px, whole.sz || size, want, m.szDecimals) }])
+        : hlOrderAction([hlExitOrder(m.asset, long, px, size, want, m.szDecimals)], "positionTpsl");
       statusesOf(await logged(s, a.acct.name, whole ? "hl-modify" : "hl-exit-order", t0.id, put, () => hlExchange(a.key, put)), 1);
       const rest = all.filter((o) => o.oid !== whole?.oid);
       if (rest.length) {
@@ -307,8 +307,8 @@ async function moveRunning(userId: number, t0: TradeWithTags, kind: "stop" | "ta
     const have = want === "sl" ? splitStops(book, m.coin, long, size).master : splitTakeProfits(book, m.coin, long, size).master;
     // Every master stop (or target) moves, each keeping its own size: none is left at the old price.
     const action = have.length
-      ? hlModifyAction(have.map((o) => ({ oid: o.oid, order: hlExitOrder(m.asset, long, px, o.sz || size, want) })))
-      : hlOrderAction([hlExitOrder(m.asset, long, px, size, want)], "positionTpsl");
+      ? hlModifyAction(have.map((o) => ({ oid: o.oid, order: hlExitOrder(m.asset, long, px, o.sz || size, want, m.szDecimals) })))
+      : hlOrderAction([hlExitOrder(m.asset, long, px, size, want, m.szDecimals)], "positionTpsl");
     const res2 = await logged(s, a.acct.name, have.length ? "hl-modify" : "hl-exit-order", t0.id, action, () => hlExchange(a.key, action));
     const statuses: unknown[] = Array.isArray(res2?.data?.statuses) ? res2.data.statuses : [];
     if (statuses.length < Math.max(1, have.length)) throw httpError(502, "Hyperliquid answered without saying whether the order moved. Look at the venue.");
@@ -558,7 +558,7 @@ export async function repriceForRule(userId: number, tradeId: number, to: { entr
     const long = x.t.direction === "long";
     const sized = sizeHlPlan({ asset: x.m.asset, szDecimals: x.m.szDecimals, long, entry: to.entry, stop: to.stop, target: to.target, risk: Math.min(risk, MAX_RISK) });
     if (sized.problems.length) throw httpError(400, `Not moved: ${sized.problems.join("; ")}.`);
-    const wires = hlPlanOrders(x.m.asset, long, sized);
+    const wires = hlPlanOrders(x.m.asset, long, sized, x.m.szDecimals);
     const wireOf = (tpsl: "tp" | "sl") => wires.find((w) => "trigger" in w.t && w.t.trigger.tpsl === tpsl) ?? null;
     const modifies: { oid: number; order: HlOrderWire }[] = [{ oid: parent.oid, order: wires[0] }];
     for (const c of parent.children ?? []) {
@@ -833,7 +833,7 @@ export function registerTerminalHlRoutes(app: Express): void {
       if (!pos || pos.szi === 0) return res.json({ size: 0, master: null, partials: [] });
       const long = pos.szi > 0;
       const size = Math.abs(pos.szi);
-      const book = await openOrdersFor(acct.wallet, m.coin);
+      const book = await shownOpenOrders(acct.wallet, dex);
       const { master, partials } = splitTakeProfits(book, m.coin, long, size);
       const part = (o: HlOpenOrder) => ({ oid: o.oid, price: o.triggerPx, size: o.sz, pct: Math.round((o.sz / size) * 1000) / 10 });
       res.json({
@@ -870,7 +870,7 @@ export function registerTerminalHlRoutes(app: Express): void {
         const book = await openOrdersFor(v.a.wallet, v.m.coin);
         const sz = partSize(v, pct, splitTakeProfits(book, v.m.coin, v.long, v.size).partials, oid, "take-profits");
         if (sz * px < HL_MIN_NOTIONAL) throw httpError(400, `That part is under the ${HL_MIN_NOTIONAL} dollar minimum.`);
-        const order = hlExitOrder(v.m.asset, v.long, px, sz, "tp");
+        const order = hlExitOrder(v.m.asset, v.long, px, sz, "tp", v.m.szDecimals);
         let was: number | null = null;
         let action: unknown;
         if (oid != null) {
@@ -902,7 +902,7 @@ export function registerTerminalHlRoutes(app: Express): void {
         const book = await openOrdersFor(v.a.wallet, v.m.coin);
         const sz = partSize(v, pct, splitStops(book, v.m.coin, v.long, v.size).partials, oid, "stops");
         if (sz * px < HL_MIN_NOTIONAL) throw httpError(400, `That part is under the ${HL_MIN_NOTIONAL} dollar minimum.`);
-        const order = hlExitOrder(v.m.asset, v.long, px, sz, "sl");
+        const order = hlExitOrder(v.m.asset, v.long, px, sz, "sl", v.m.szDecimals);
         let was: number | null = null;
         let action: unknown;
         if (oid != null) {

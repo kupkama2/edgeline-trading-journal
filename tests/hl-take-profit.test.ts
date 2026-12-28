@@ -28,6 +28,7 @@ vi.mock("../server/hyperliquid", () => ({
   fetchAllMidsNow: async () => ({ BTC: 50000 }),
   fetchClearinghouseState: async () => (szi ? [{ coin: "BTC", szi, entryPx: 48000 }] : []),
   fetchFrontendOpenOrders: async () => book,
+  shownOpenOrders: async () => book,
   fetchUserFills: async () => [],
   fetchUserFillsSince: async () => [],
 }));
@@ -103,7 +104,7 @@ describe("over the routes", () => {
     const r = await post("tp", { tradeId: 7, price: 53000, pct: 50, confirm: true });
     expect(r.status).toBe(200);
     expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({ type: "order", grouping: "na", orders: [{ b: false, p: "53000", s: "0.5", r: true, t: { trigger: { tpsl: "tp", triggerPx: "53000" } } }] });
+    expect(sent[0]).toMatchObject({ type: "order", grouping: "na", orders: [{ b: false, p: "47700", s: "0.5", r: true, t: { trigger: { tpsl: "tp", triggerPx: "53000" } } }] });
     expect(logs.find((l) => l.action === "trade-changed")?.request).toContain('"kind":"tp 50%"');
   });
 
@@ -136,7 +137,7 @@ describe("over the routes", () => {
   it("changes a partial in place", async () => {
     const r = await post("tp", { tradeId: 7, oid: 2, price: 51000, pct: 40, confirm: true });
     expect(r.status).toBe(200);
-    expect(sent[0]).toMatchObject({ type: "batchModify", modifies: [{ oid: 2, order: { p: "51000", s: "0.4" } }] });
+    expect(sent[0]).toMatchObject({ type: "batchModify", modifies: [{ oid: 2, order: { p: "45900", s: "0.4" } }] });
   });
 
   it("refuses a partial price already passed", async () => {

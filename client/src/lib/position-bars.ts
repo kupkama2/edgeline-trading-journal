@@ -52,7 +52,7 @@ export function usePositionBars(enabled: boolean, positions: Market[], orders: M
   // Marks change frequently. Only a different set of candle keys should restart the queue.
   const plan = JSON.stringify(enabled ? positionReads([
     ...positions, ...orders.filter(o => o.pending), ...orders.filter(o => !o.pending).map(o => ({...o, order:true})),
-  ], names.data, names.isLoading).slice(0,12) : []);
+  ], names.data, !names.isFetched).slice(0,12) : []);
   useEffect(() => {
     if (plan === "[]") return;
     let off = false, running = false;
@@ -83,6 +83,6 @@ export function usePositionBars(enabled: boolean, positions: Market[], orders: M
 export function warmRow(row: Market, order: boolean) {
   if (!visible() || !queryClient.getQueryData<{terminal?:boolean}>(["/api/session"])?.terminal) return;
   const names = queryClient.getQueryState<string[]>(["/api/terminal/hl-symbols"]);
-  const [read] = positionReads([{...row, order}], names?.data, !names || names.status === "pending");
+  const [read] = positionReads([{...row, order}], names?.data, !names || names.dataUpdateCount + names.errorUpdateCount === 0);
   if (read) void warmPosition(read, visible);
 }
