@@ -5,7 +5,7 @@
  */
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
-import { emptyFollow, followNext, followResult, followQuiet, running, type OwnitLive } from "@shared/ownit-follow";
+import { emptyFollow, followNext, followResult, followQuiet, running, type OwnitLive, type OwnitSnap } from "@shared/ownit-follow";
 import { seeOwn } from "@shared/ownit-own";
 import { sql } from "./db";
 import { readLive } from "./propr-live";
@@ -71,6 +71,16 @@ async function change<T>(fn: (d: OwnitLive) => Promise<T> | T, needed: (got: T) 
   return got && got.out;
 }
 
+/** The owner's own trades there. Only for show: it never keeps a step from being given. */
+function see(d: OwnitLive, snap: OwnitSnap, now: number): void {
+  try {
+    seeOwn(d, snap, now);
+  } catch (err) {
+    d.own = undefined;
+    console.error(`[ownit] own trades: ${said(err)}`);
+  }
+}
+
 /** The browser it runs in may be closed, and then nothing asks: looked at here every minute. */
 export function startOwnitWatch(everyMs = 60_000): void {
   setInterval(() => {
@@ -129,7 +139,7 @@ export function registerOwnitFollowRoutes(app: Express): void {
           }
           if (!d.on) d.from = now;
           Object.assign(d, { on: true, runner: w.runner, account: w.snap.account, size: w.snap.size, halted: undefined, flat: undefined, low: 0, note: undefined, wanted: {} });
-          seeOwn(d, w.snap, now);
+          see(d, w.snap, now);
           return {};
         }
         if (d.runner !== w.runner) return { message: "Ownit is followed from another browser." };
@@ -140,13 +150,7 @@ export function registerOwnitFollowRoutes(app: Express): void {
         const live = await readLive(true);
         if (!live) return { step: null };
         const step = followNext(d, live, w.snap, now);
-        try {
-          if (d.account === w.snap.account) seeOwn(d, w.snap, now);
-        } catch (err) {
-          // Only for show: it never keeps a step from being given.
-          d.own = undefined;
-          console.error(`[ownit] own trades: ${said(err)}`);
-        }
+        if (d.account === w.snap.account) see(d, w.snap, now);
         return { step };
       });
       if (!answer) return res.status(409).json({ message: "Busy. Try again." });

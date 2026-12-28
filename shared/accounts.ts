@@ -272,7 +272,7 @@ function both(a: AccountCell | undefined, b: AccountCell): AccountCell {
     unit: sum(a.unit, b.unit),
     // A profit is of all of it or not told.
     ...(a.pnl != null && b.pnl != null ? { pnl: a.pnl + b.pnl } : {}),
-    refs: [...(a.refs ?? []), ...(b.refs ?? [])],
+    refs: [...(a.refs ?? []), ...(b.refs ?? []).filter((x) => !a.refs?.some((y) => y.id === x.id))],
   };
 }
 
@@ -333,7 +333,8 @@ export function joinHand(views: AccountView[], hand: HandTrade[], calls: Call[],
   for (const h of hand) {
     const id = home(h.ref);
     if (id === h.ref && !met.has(id)) {
-      loose.push(h);
+      // One that has filled in part is given twice, by one name.
+      if (!loose.some((x) => x.ref === h.ref)) loose.push(h);
       continue;
     }
     let view = out.find((v) => v.id === h.account);

@@ -76,14 +76,41 @@ describe("Ownit on the accounts' board", () => {
       expect(row(doc)[0].cells.ownit).toMatchObject({ state: "order", rest: 20 });
       // Some of it, then all.
       seeOwn(doc, snap([{ size: 1 }], [{ price: "50", filled: 0.25 }, { price: "47" }]), NOW - 40_000);
-      expect(row(doc)[0]).toMatchObject({ open: { usd: 5 }, waiting: { usd: 15 } });
+      expect(row(doc)[0]).toMatchObject({ open: { usd: 5, r: 0.25 }, waiting: { usd: 15, r: 0.75 } });
+      // His word on it is for both parts, and holds when it is whole.
+      const apart = () => joinHand([ownitView(doc, NOW)], ownitHand(doc, NOW), [call], { [ref]: null });
+      expect([apart().loose.filter((h) => h.ref === ref).length, boardOf(apart().views).rows.length]).toEqual([1, 0]);
       seeOwn(doc, snap([{}], [{ price: "47" }]), NOW - 20_000);
       expect(row(doc)[0]).toMatchObject({ open: { usd: 20 }, waiting: { usd: 0 } });
+      expect(apart().loose.map((h) => h.ref)).toContain(ref);
       const once = follow();
       seeOwn(once, snap([], [{ price: "50" }, { price: "47" }]), NOW - 60_000);
       seeOwn(once, snap([{}], [{ price: "47" }]), NOW);
       expect(once.own!.list.map((t) => [t.ref, t.open])).toEqual([[other, false], [ref, true]]);
       expect(ownitHand(once, NOW)[1]).toMatchObject({ to: NOW });
+    });
+    it("takes a position at another price for another trade, unless it was added to", () => {
+      const doc = follow();
+      const refs = () => doc.own!.list.filter((t) => !t.gone).map((t) => t.ref);
+      seeOwn(doc, snap([{}]), NOW - HOUR);
+      const [ref] = refs();
+      seeOwn(doc, snap([{ size: 8, entry: "52" }]), NOW - HOUR + 20_000);
+      expect(refs()).toEqual([ref]);
+      seeOwn(doc, snap([{ size: 9, entry: "60", stop: "58" }]), NOW);
+      expect(refs()).not.toContain(ref);
+      expect(doc.own!.list).toHaveLength(1);
+      seeOwn(doc, snap([{ size: 3, entry: "55" }]), NOW + 20_000);
+      expect(doc.own!.list[0].since).toBe(NOW + 20_000);
+    });
+    it("knows an order again whose price was moved, and one the page missed once", () => {
+      const doc = follow();
+      seeOwn(doc, snap([{ entry: "46" }], [{}]), NOW);
+      const refs = doc.own!.list.map((t) => t.ref);
+      seeOwn(doc, snap([{ entry: "46" }], [{ price: "47" }]), NOW + 20_000);
+      expect(doc.own!.list.map((t) => [t.ref, t.entry])).toEqual([[refs[0], 47], [refs[1], 46]]);
+      seeOwn(doc, snap([{ entry: "46" }]), NOW + 40_000);
+      seeOwn(doc, snap([{ entry: "46" }], [{ price: "47" }]), NOW + 60_000);
+      expect(doc.own!.list.map((t) => t.ref)).toEqual(refs);
     });
     it("lets them go once nothing reads Ownit, and says what lies beside the follower's", () => {
       const doc = follow();
