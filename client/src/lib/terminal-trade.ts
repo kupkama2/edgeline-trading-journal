@@ -8,7 +8,14 @@ import type { PositionFrame } from "./position-frame";
 import type { Feed } from "./terminal";
 
 /** What a chart draws of a trade, in the chart's own prices. */
-export type TradeView = { key: string; side: string; source: string; r?: number | null; /** Its account did not answer: as last read. */ stale?: boolean; position: ChartPosition | null; levels: ChartLevel[] };
+export type TradeView = {
+  key: string;
+  /** What its accounts call it, to know it again when its row changes. */
+  refs?: string[];
+  /** Its entry and stop on each account it is on. */
+  parts?: { entry: number; stop: number | null }[];
+  side: string; source: string; r?: number | null; /** Its account did not answer: as last read. */ stale?: boolean; position: ChartPosition | null; levels: ChartLevel[];
+};
 /** Where it was being looked at. */
 export type ChartAt = { symbol: string; feed: Feed; tf: string; frame?: PositionFrame };
 export type TerminalTrade = TradeView & ChartAt;
@@ -30,10 +37,12 @@ export function ownLines(levels: ChartLevel[], position: ChartPosition | null): 
 
 const same = (a: number, b: number) => Math.abs(a - b) <= Math.abs(b) * 1e-6;
 /** What the Terminal adds for the trade: nothing it already draws itself, as it does for its own positions. */
-export function beside(trade: TradeView, lines: readonly { price: number }[], boxes: readonly { side: string; entry: number }[]) {
+export function beside(trade: TradeView, lines: readonly { price: number }[], boxes: readonly { side: string; entry: number; stop: number }[]) {
   const { position } = trade;
+  const drawn = boxes.some((b) => b.side === trade.side && trade.parts?.some((p) => same(b.entry, p.entry) && p.stop != null && same(b.stop, p.stop)));
+  if (drawn) return { lines: [], position: null };
   return {
-    lines: ownLines(trade.levels, position).filter((l) => !lines.some((x) => same(x.price, l.price))),
-    position: position && boxes.some((b) => b.side === trade.side && same(b.entry, position.entry)) ? null : position,
+    lines: ownLines(trade.levels, position).filter((l) => !lines.some((x) => same(x.price, l.price))).map((l) => ({ ...l, guest: true })),
+    position: position && { ...position, guest: true },
   };
 }

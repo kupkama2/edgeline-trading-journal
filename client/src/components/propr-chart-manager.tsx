@@ -203,5 +203,5 @@ export function useChartManager(p: ManagedPosition | undefined, bars: readonly {
       )}
     </div>
   );
-  return { panel, ghost, released, drag: disabled ? undefined : drag, open: () => open("stop") };
+  return { panel, drafting: !!d && !done, ghost, released, drag: disabled ? undefined : drag, open: () => open("stop") };
 }

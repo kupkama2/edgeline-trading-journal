@@ -1,0 +1,35 @@
+/**
+ * Which trades on different accounts are one: by the call they were sent for, or, where the owner placed them himself,
+ * by the owner's own rule: opened close together, entered close together, with the same stop and target.
+ */
+
+/** A trade as it was meant. What was moved since is given beside it: two are the same by either. */
+export interface Meant {
+  symbol: string;
+  side: string;
+  entry: number;
+  stop?: number | null;
+  target?: number | null;
+  /** When it was given, sent or opened (ms), and until when it could be got into: its fill, or now for one that waits. */
+  at: number;
+  to?: number;
+  /** The stop and target it has now, where they are not those. */
+  moved?: { stop?: number | null; target?: number | null };
+}
+const TOGETHER = 2 * 3600_000;
+const near = (a: number, b: number, off: number) => Math.abs(a - b) <= off;
+const name = (s: string) => s.replace(/^[a-z]+:/, "").trim().toUpperCase();
+
+/** How far apart the entries are, or null when they are not one trade. */
+export function sameTrade(a: Meant, b: Meant): number | null {
+  if (name(a.symbol) !== name(b.symbol) || a.side !== b.side || !(a.entry > 0) || !(b.entry > 0) || a.stop == null || b.stop == null) return null;
+  if (b.at - (a.to ?? a.at) > TOGETHER || a.at - (b.to ?? b.at) > TOGETHER) return null;
+  const wide = Math.min(Math.abs(a.entry - a.stop), Math.abs(b.entry - b.stop));
+  // Each venue rounds a price to its own step.
+  const step = Math.max(a.entry * 0.0002, wide * 0.02);
+  const was = (m: Meant, k: "stop" | "target") => [m[k] ?? null, ...(m.moved && k in m.moved ? [m.moved[k] ?? null] : [])];
+  const same = (k: "stop" | "target") => was(a, k).some((x) => was(b, k).some((y) => (x == null || y == null ? x === y : near(x, y, step))));
+  if (!same("stop") || !same("target")) return null;
+  const apart = Math.abs(a.entry - b.entry);
+  return apart <= Math.max(a.entry * 0.005, wide / 4) ? apart : null;
+}

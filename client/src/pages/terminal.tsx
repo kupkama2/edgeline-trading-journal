@@ -229,7 +229,7 @@ export default function TerminalPage() {
   }, []);
   return (
     <>
-      {trade && <Suspense fallback={null}><HomeTradeFeed tradeKey={trade.key} onView={onView} /></Suspense>}
+      {trade && <Suspense fallback={null}><HomeTradeFeed trade={trade} onView={onView} /></Suspense>}
       <TerminalScreen key={gen} view={view} trade={trade} setTrade={setTrade} />
     </>
   );
@@ -1152,7 +1152,7 @@ function Desk({ view, trade, setTrade, account, env, hedge, free, quote }: { vie
   const chartLines = delayedChart ? NO_TICKET_LINES : hlSymbol ? hlLines : levels;
   // The trade this was opened with, on its own market: its box and lines beside what the Terminal draws itself.
   const carried = trade && !trade.gone && trade.symbol === charted && trade.feed === feed ? trade : null;
-  const drawnBoxes = hlSymbol ? (planBox ? [...onBoxes, planBox] : onBoxes) : [];
+  const drawnBoxes = hlSymbol ? (planBox ? [...keptBoxes, planBox] : keptBoxes) : [];
   const added = carried && beside(carried, chartLines, drawnBoxes);
   const addedKey = JSON.stringify(added?.lines ?? []);
   const allLines = useMemo(() => (addedKey === "[]" ? chartLines : [...chartLines, ...(JSON.parse(addedKey) as Level[])]), [chartLines, addedKey]);

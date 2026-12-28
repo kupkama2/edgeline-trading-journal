@@ -420,8 +420,8 @@ export function TradeTerminalChart({
   position?: ChartPosition | null;
   drawings?: ChartDrawing[];
   extra?: ReactNode;
-  /** Open this chart on the Terminal, by a double click or its button. `binance`: whether Binance's markets chart there. */
-  terminal?: { binance: boolean; open: (at: ChartAt) => void };
+  /** Open this chart on the Terminal, by a double click or its button. `binance`: whether it charts there. */
+  terminal?: { binance: (symbol: string) => boolean; open: (at: ChartAt) => void };
   fallback?: ReactNode;
   testId?: string;
 }) {
@@ -515,8 +515,9 @@ export function TradeTerminalChart({
     edit.onSet(id, Number(price.toPrecision(6)));
   };
   // The Terminal charts the index futures from the sheet's source, and nothing else of it.
-  const charts = charted && (feed === "hyperliquid" || (feed === "sheet" ? SHEET_FUTURES.includes(charted) : terminal?.binance));
-  const toTerminal = terminal && charts ? () => terminal.open({ symbol: charted, feed, tf, frame }) : undefined;
+  const charts = charted && (feed === "hyperliquid" || (feed === "sheet" ? SHEET_FUTURES.includes(charted) : terminal?.binance(charted)));
+  // A change being prepared here would be left behind.
+  const toTerminal = terminal && charts && !manager?.drafting ? () => terminal.open({ symbol: charted, feed, tf, frame }) : undefined;
   if (!loading && candles.length === 0 && fallback) return <>{fallback}</>;
   return (
     <div className="min-w-0 rounded-md border border-border" data-testid={testId}>
