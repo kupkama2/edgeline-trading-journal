@@ -181,8 +181,11 @@ export function idsOf(account: string, t: LiveTrade): Set<string> {
 async function holding(doc: ProprLive, account: string, t: LiveTrade, listing: PxOrder[], positions: PxPosition[], fills: PxFill[], writes: number): Promise<{ pos: PxPosition | null; spent: boolean }> {
   const { coin, side } = t.ticket;
   const listed = positions.find((p) => p.base === coin && p.positionSide === side) ?? null;
-  // While all is closed at a loss limit, a new one here in place of the trade's own is the owner's, opened since.
-  const whole = lossHalted(doc) && t.state === "open" && t.positionId && listed?.positionId !== t.positionId ? null : listed;
+  // While all is closed at a loss limit, a new one here is the owner's, opened since: not the one the trade was on, nor,
+  // for an order still waiting, one that was there as the limit was reached or that its own order got.
+  const got = () => listing.some((o) => (o.intentId === idOf(account, t.at, t.id, "entry") || t.rungs?.some((r) => r.id === o.intentId)) && num(o.cumulativeQuantity) > 0);
+  const his = lossHalted(doc) && !!listed && (t.state === "open" ? !!t.positionId && listed.positionId !== t.positionId : !doc.pull?.positions[listed.positionId] && !got());
+  const whole = his ? null : listed;
   const all = sideOn(doc.trades, coin, side);
   for (const x of all) noteFills(x, idsOf(account, x), listing, fills);
   if (!t.shared) return { pos: whole, spent: false };
@@ -245,8 +248,8 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
   /** That sale went through all the same, its answer lost: less is on than before it. */
   const cameOff = (s: LiveSend) => s.had != null && num(pos?.quantity) < s.had * (1 - 1e-6);
 
-  // Only the close still matters. A stop, target or part on its way is not waited for: listed later, it goes with the rest.
-  if (rush) t.sends = t.sends.filter((s) => s.out || s.orders[0].intentId === first || t.rungs?.some((r) => r.id === s.orders[0].intentId));
+  // Only the close still matters. An entry whose position is there, a stop, target or part on its way is not waited for: listed later, it goes with the rest.
+  if (rush) t.sends = t.sends.filter((s) => s.out || (!pos && s.orders[0].intentId === first) || t.rungs?.some((r) => r.id === s.orders[0].intentId));
   // What was sent and is in Propr's list has arrived. A refusal that is not there was one.
   for (const s of [...t.sends]) {
     // Neither listed nor refused, and the position still on: that close is given up, and another sent.
@@ -315,7 +318,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
     if (!isStop || s.bare) delete t.stopSent;
     t.bad = (t.bad ?? 0) + 1;
     if (s.first) notOff((t.firstNo ?? 0) + 1, s.refused!);
-    if ((t.shared || (rush && s.out)) && t.bad === 3 && s.orders[0].type === "market") tell(`${name}: Propr refuses to sell it (${s.refused}). Close it by hand in the Propr app.`);
+    if (t.shared && !rush && t.bad === 3 && s.orders[0].type === "market") tell(`${name}: Propr refuses to sell it (${s.refused}). Close it by hand in the Propr app.`);
     if (s.orders[0].intentId === first) {
       Object.assign(t, { state: "done", how: `refused: ${s.refused}`, closedAt: now, pnl: 0 });
       return;
@@ -393,6 +396,8 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
   // At a loss limit a woken pass closes again after a few seconds: with everything going, one close too many takes nothing it should not.
   const closing = t.closeSent != null && (rush ? now - t.closeSent.at < CLOSE_AGAIN_MS && (!counts || !!t.closeSent.woken) : !counts || (t.closeSent.woken && now - t.closeSent.at < every));
   const close = (positionId: string, qty: number, id: string, all = true) => {
+    // Refused, lost or without effect: the third close of one is a trouble the owner hears of, once.
+    if (rush && (t.outs = (t.outs ?? 0) + 1) === 3) tell(`${name}: it does not close on Propr. Close it by hand in the Propr app.`);
     t.closeSent = { at: now, ...(counts ? {} : { woken: true }) };
     queue(t, { orders: [outOrder(account, k.coin, k.side, positionId, qty, all, id)], out: true });
   };
@@ -971,18 +976,15 @@ async function pullRest(doc: ProprLive, positions: PxPosition[], all: () => Prom
     if (running.some((t) => t.ticket.coin === p.base && t.ticket.side === p.positionSide) || now - x.at < CLOSE_AGAIN_MS) continue;
     x.n++;
     x.at = now;
+    const side = p.positionSide === "short" ? "short" : "long";
+    if (x.n === 3) tell(`${p.base} ${side}: it does not close on Propr. Close it by hand in the Propr app.`);
     // Kept before it is sent. Should its answer be lost, another closes only what is left of the same position.
     await save(doc);
-    const side = p.positionSide === "short" ? "short" : "long";
     try {
       await propr.send(account, [outOrder(account, p.base, side, id, num(p.quantity), true, idOf(account, now, id, `pull${x.n}`))]);
     } catch (err) {
       console.error(`[propr-live] ${p.base} ${side}, on beside the trades here: ${said(err)}`);
       if (err instanceof ProprRefused) x.at = 0;
-      if (x.n >= 3 && !x.told) {
-        x.told = true;
-        tell(`${p.base} ${side}: Propr does not close it (${said(err)}). Close it by hand in the Propr app.`);
-      }
     }
   }
   const list = !pull.orders || Object.keys(pull.orders).length ? await all().catch(() => null) : null;
@@ -990,7 +992,8 @@ async function pullRest(doc: ProprLive, positions: PxPosition[], all: () => Prom
     const own = new Set(doc.trades.flatMap((t) => Array.from(idsOf(account, t))));
     pull.orders = {};
     for (const o of list) {
-      if (!isLive(o) || own.has(o.intentId)) continue;
+      // Read late, one he has put in since is his own.
+      if (!isLive(o) || own.has(o.intentId) || (ulidMs(o.intentId) ?? 0) > pull.at) continue;
       // One that does not say whether it only takes off is told by its kind: a stop is not taken for one that gets in.
       const opens = o.reduceOnly === false || (o.reduceOnly == null && !/take|stop/i.test(o.type));
       if (opens) pull.orders[o.orderId] = {};
@@ -1308,6 +1311,8 @@ async function pass(now: number): Promise<void> {
       const early = t.state === "resting" && !level && unsure(call) ? AGAIN[2] : null;
       const listing = await listed.of(t.ticket.coin).catch((err) => {
         sight.unread = err;
+        // Closing at a loss limit does not wait for the list of orders: the position is known, and that is enough.
+        if (halted && t.state === "open" && positions.some((p) => p.positionId === t.positionId)) return [] as PxOrder[];
         throw err;
       });
       // Its own by their ids, and what else is on its side of the coin. Never another trade's.
@@ -1883,7 +1888,7 @@ async function runTest(which: "test" | "testOther"): Promise<LiveTest> {
     const size = (await propr.size(accounts[0])) ?? SIZE();
     step("Account size read", size > 0);
     if (which === "testOther") step("Crypto is tested", doc.test?.state === "passed" && doc.account === account);
-    if (doc.account !== account) Object.assign(doc, { account, trades: [], decisions: [], day: undefined, total: undefined, testOther: undefined, testBoth: undefined, levels: undefined });
+    if (doc.account !== account) Object.assign(doc, { account, trades: [], decisions: [], day: undefined, total: undefined, testOther: undefined, testBoth: undefined, levels: undefined, halted: undefined, pull: undefined });
     doc.size = size;
     const busyCoin = (await propr.positions(account)).some((p) => p.base === TEST) || (await propr.orders(account, TEST, true)).some(isLive);
     step(`${TEST} is free`, !busyCoin);

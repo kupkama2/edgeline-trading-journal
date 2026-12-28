@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PROPR_LIMITS } from "../shared/propr";
+import { PROPR_LIMITS, ulidOf } from "../shared/propr";
 import type { CoachTrade } from "../shared/call-sheet-view";
 import { LIVE_POLL_MS, LIVE_SOON_FOR_MS, LIVE_SOON_MS, cutSeen, cutWaits, emptyLive, fillCost, fillTally, liveBook, liveCurve, livePending, livePollMs, liveSteps, lossHolds, lossOut, movedBy, mineProblem, noRoom, partsAgain, results, scaleWanted, stopRisk, wantedStop, zoneWorked, type LiveTrade, type PxOrder, type PxPosition } from "../shared/propr-live";
 
@@ -1668,6 +1668,23 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       fake.refuse = (o) => o.type === "market" && no-- > 0;
       for (let i = 0; i < 4; i++) await m.proprLiveTick(now() + 2000, true);
       expect(no).toBeLessThan(0);
+      expect(held()).toBe(0);
+    });
+    it("closes both at the loss limit though none of their stops can be cancelled", async () => {
+      await two();
+      fake.positions[0].unrealizedPnl = "-150";
+      fake.fail = (method, path) => (method === "POST" && path.endsWith("/cancel") ? 429 : null);
+      for (let i = 0; i < 2; i++) await m.proprLiveTick(now() + 2000, true);
+      expect(held()).toBe(0);
+    });
+    it("closes the other at the loss limit when the stop of the larger one has just filled", async () => {
+      const { a, b } = await two();
+      const id = fake.positions[0].positionId;
+      fake.fills.push({ tradeId: "S9", positionId: id, base: "ABC", realizedPnl: "-10", fee: "0", quantity: String(Math.max(a, b)), executedAt: iso(now()) } as never);
+      fake.positions[0].quantity = String(Math.min(a, b));
+      fake.positions[0].unrealizedPnl = "-150";
+      for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 2000, true);
+      expect((await doc()).on).toBe(false);
       expect(held()).toBe(0);
     });
     it("tries a refused target again once more of its order has filled", async () => {
@@ -5214,6 +5231,8 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     const woken = () => m.proprLiveTick(now() + 2000, true);
     const waits = () => fake.on.filter((o) => !o.reduceOnly);
     const isOut = (o: any) => o.type === "market" && o.reduceOnly;
+    const hand = (x: object) => fake.orders.push({ orderId: "HO", intentId: "hand", positionId: null, type: "limit", side: "buy", positionSide: "long", status: "open", base: "XRP", quantity: "1", price: "90", triggerPrice: null, cumulativeQuantity: "0", reduceOnly: false, ...x } as never);
+    const his = (x: object) => fake.positions.push(pos({ positionId: "H", base: "SOL", positionSide: "long", quantity: "2", unrealizedPnl: "0", markPrice: "101", ...x }));
     /** Trades on these coins, and the day at its limit. */
     const lost = async (...coins: string[]) => {
       await begin();
@@ -5279,7 +5298,8 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       await woken();
       expect(left()).toHaveLength(1);
       fake.fills = fake.fills.filter((f: any) => f.base !== "ZZZ");
-      for (let i = 0; i < 2; i++) await woken();
+      // The pass that sees it closes it.
+      await woken();
       expect(left()).toEqual([]);
       expect((await doc()).on).toBe(false);
     });
@@ -5307,6 +5327,78 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       await woken();
       expect((await doc()).on).toBe(true);
       expect(left()).toHaveLength(2);
+    });
+    it("counts the whole loss of what is left after a part was sold", async () => {
+      await lost("ABC");
+      fake.fills = fake.fills.filter((f: any) => f.base !== "ZZZ");
+      const p = fake.positions[0];
+      const q = Number(p.quantity);
+      p.quantity = String(q * 0.4);
+      p.unrealizedPnl = "-140";
+      fake.fills.push({ tradeId: "S1", positionId: p.positionId, base: "ABC", realizedPnl: "-5", fee: "0", quantity: String(q * 0.6), executedAt: iso(now()) } as never);
+      await woken();
+      expect((await doc()).on).toBe(false);
+      expect(left()).toEqual([]);
+    });
+    it("closes though the list of orders cannot be read", async () => {
+      await lost("ABC", "BTC");
+      fake.fail = (method, path) => (method === "GET" && path.endsWith("/orders") ? 500 : null);
+      await woken();
+      expect(left()).toEqual([]);
+    });
+    it("closes a trade whose entry Propr never listed", async () => {
+      await begin();
+      await put(fresh({ id: "ABC" }));
+      await tick();
+      fake.fill(fake.entries[0]);
+      const entry = fake.orders.findIndex((o) => !o.reduceOnly);
+      fake.orders.splice(entry, 1);
+      const d = await doc();
+      const t = d.trades[0];
+      expect(t.state).toBe("resting");
+      const out = m.idOf(d.account!, t.at, t.id, "entry");
+      if (!t.sends.length) t.sends = [{ orders: [{ intentId: out, type: "limit" } as never], sent: 1, at: now() }];
+      await m.saveLive(d);
+      lossOf(130);
+      for (let i = 0; i < 2; i++) await woken();
+      expect(left()).toEqual([]);
+    });
+    it("tells once when closes are taken and nothing comes of them", async () => {
+      await lost("ABC");
+      his({});
+      const log = vi.spyOn(await import("../server/telegram"), "sendTelegram").mockResolvedValue(true);
+      fake.swallow = isOut;
+      const at = now();
+      try {
+        for (let i = 1; i < 8; i++) await m.proprLiveTick(at + i * 20_000);
+        expect(log.mock.calls.filter((c) => /does not close/.test(String(c[0])))).toHaveLength(2);
+      } finally {
+        log.mockRestore();
+      }
+    });
+    it("keeps the stop of the owner's position on while Propr refuses to close it", async () => {
+      await lost("ABC");
+      his({});
+      hand({ orderId: "HS", intentId: "h1", positionId: "H", type: "stop_market", side: "sell", base: "SOL", triggerPrice: "90", reduceOnly: true });
+      fake.refuse = isOut;
+      for (let i = 0; i < 3; i++) await tick();
+      expect(fake.on.some((o) => o.orderId === "HS")).toBe(true);
+    });
+    it("leaves alone a position of the owner's where our order was only waiting, and an order he puts in later", async () => {
+      await lost("ABC");
+      await put(fresh({ id: "ETH", instrument: "ETH" }));
+      fake.fills = fake.fills.filter((f: any) => f.base !== "ZZZ");
+      for (let i = 0; i < 2; i++) await tick();
+      lossOf(130);
+      // The whole list of orders is not to be had in the pass that closes.
+      fake.fail = (method, path) => (method === "GET" && path.endsWith("/orders") ? 500 : null);
+      await woken();
+      fake.fail = null;
+      his({ positionId: "H4", base: "ETH" });
+      hand({ orderId: "HL", intentId: ulidOf(now() + 60_000, Buffer.alloc(32, 7)) });
+      for (let i = 0; i < 6; i++) await tick();
+      expect(left().map((p) => p.positionId)).toEqual(["H4"]);
+      expect(waits().map((o) => o.orderId)).toEqual(["HL"]);
     });
     it("reads the loss a second time before it closes everything", async () => {
       await lost("ABC");
@@ -5346,8 +5438,6 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       expect(fake.on).toEqual([]);
       expect((await doc()).trades[0].state).toBe("done");
     });
-    const hand = (x: object) => fake.orders.push({ orderId: "HO", intentId: "hand", positionId: null, type: "limit", side: "buy", positionSide: "long", status: "open", base: "XRP", quantity: "1", price: "90", triggerPrice: null, cumulativeQuantity: "0", reduceOnly: false, ...x } as never);
-    const his = (x: object) => fake.positions.push(pos({ positionId: "H", base: "SOL", positionSide: "long", quantity: "2", unrealizedPnl: "0", markPrice: "101", ...x }));
     it("closes what the owner's own order got when it filled before it was taken back", async () => {
       await lost("ABC");
       hand({});

@@ -170,6 +170,8 @@ export interface LiveTrade {
   again?: number;
   /** A woken pass saw it filled. */
   filledWoken?: true;
+  /** How often a close was sent at a loss limit. */
+  outs?: number;
   /** When an order that takes all of it off last went out (ms), and whether a woken pass sent it. */
   closeSent?: { at: number; woken?: true };
   /** The owner asked for it to be closed. */
@@ -213,10 +215,10 @@ export interface ProprLive {
   halted?: string;
   /**
    * While everything is closed at a loss limit, since `at` (ms): what else was on the account then. Its positions (how
-   * often a close was sent and when last, for how many passes it is gone, its trouble told), and its orders, null
+   * often a close was sent and when last, for how many passes it is gone), and its orders, null
    * until read: those that open one, and the stops and targets of a position (`exit`).
    */
-  pull?: { at: number; positions: Record<string, { n: number; at: number; gone?: number; told?: true }>; orders: Record<string, { exit?: string; gone?: number }> | null };
+  pull?: { at: number; positions: Record<string, { n: number; at: number; gone?: number }>; orders: Record<string, { exit?: string; gone?: number }> | null };
   trades: LiveTrade[];
   decisions: ProprDecision[];
   /** When a call that was seen waiting was first seen with the coach in (ms): the sheet keeps only when he gave the plan. */
@@ -542,14 +544,19 @@ export function results(fills: PxFill[], positions: PxPosition[], nowMs: number)
 }
 
 /**
- * The positions without those losing ones whose own closing fills of the last minute took off all that is still
- * listed: the list is late, and their loss is in the fills already.
+ * The positions, each losing one that was sold from in the last minute counted for no more than its fills leave of it:
+ * the list may be late, and the loss of what is gone is in the fills already.
  */
 export const stillOn = (fills: PxFill[], positions: PxPosition[], nowMs: number): PxPosition[] =>
-  positions.filter((p) => {
-    if (!(num(p.unrealizedPnl) < 0)) return true;
-    const off = fills.filter((f) => f.positionId === p.positionId && num(f.realizedPnl) !== 0 && nowMs - Date.parse(f.executedAt) < 60_000).reduce((x, f) => x + num(f.quantity), 0);
-    return off < num(p.quantity) * (1 - 1e-6);
+  positions.map((p) => {
+    if (!(num(p.unrealizedPnl) < 0)) return p;
+    const its = fills.filter((f) => f.positionId === p.positionId);
+    const sold = its.filter((f) => num(f.realizedPnl) !== 0);
+    const opened = its.filter((f) => num(f.realizedPnl) === 0).reduce((x, f) => x + num(f.quantity), 0);
+    // What it was opened with is not known: counted whole.
+    if (!(opened > 0) || !sold.some((f) => nowMs - Date.parse(f.executedAt) < 60_000)) return p;
+    const left = Math.max(0, opened - sold.reduce((x, f) => x + num(f.quantity), 0)) / num(p.quantity);
+    return left < 1 - 1e-6 ? { ...p, unrealizedPnl: String(num(p.unrealizedPnl) * left) } : p;
   });
 
 /**
