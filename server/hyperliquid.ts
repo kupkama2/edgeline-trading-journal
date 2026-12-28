@@ -109,9 +109,10 @@ export async function hlInfo(body: Record<string, unknown>, timeoutMs = 12_000, 
  * orders, rules, and whatever does not say otherwise. "chart" is the chart on
  * screen. "beside" is what a page reads beside it: the market's other
  * timeframes and its history, the day's bias. "ahead" is charts nobody has opened yet. These
- * two move up a lane as they wait (after 15 s and after each minute), as far as
+ * two move up a lane as they wait (after 30 s beside a chart, after each minute ahead of one), as far as
  * "late", which still leaves room for a chart opened now. The Call Sheet's price
- * run lets every read somebody waits for go before its own, for a minute at most.
+ * run lets every read somebody waits for go before its own, for a minute at
+ * most, until it is short of time itself.
  * "background" is the screener, the liquidation map and snapshots. After a
  * 429 the background lane stands back for a while, and the others wait a beat
  * and try again twice before they give up.

@@ -18,7 +18,7 @@ vi.mock("undici", async (real) => ({
 
 /*
  * A minute here holds 1,000: 450 for charts nobody has opened, 650 for what is read beside the chart, 900 for the chart,
- * all of it for the rest. What has waited its time (15 s beside a chart, two minutes for the rest) may have 800.
+ * all of it for the rest. What has waited its time (30 s beside a chart, two minutes for the rest) may have 800.
  * A chart's 600 bars weigh 30, a wallet's state 2.
  */
 const SPAN = 600 * 900e3;
@@ -191,12 +191,12 @@ describe("whose read the venue's minute goes to", () => {
     on = false;
   });
 
-  it("gives what is read beside a chart more of the minute after 15 seconds, though none of it has rolled off", async () => {
+  it("gives what is read beside a chart more of the minute after 30 seconds, though none of it has rolled off", async () => {
     for (let i = 0; i < 35; i++) void hl.hlInfo({ type: "frontendOpenOrders", user: "0x" });
     await settle();
     void chart("B", new Turn("beside"));
     void chart("A", new Turn("ahead"));
-    await vi.advanceTimersByTimeAsync(14_000);
+    await vi.advanceTimersByTimeAsync(29_000);
     expect(asked).toHaveLength(35);
     await vi.advanceTimersByTimeAsync(1_500);
     expect(asked.slice(35)).toEqual(["B"]);
@@ -214,7 +214,7 @@ describe("whose read the venue's minute goes to", () => {
       await busy();
       void chart("B", new Turn("beside"));
       void chart("RUN", new Turn("late", undefined, true));
-      await vi.advanceTimersByTimeAsync(14_000);
+      await vi.advanceTimersByTimeAsync(29_000);
       expect(asked).toEqual([]);
       await vi.advanceTimersByTimeAsync(2_000);
       expect(asked).toEqual(["B", "RUN"]);
@@ -262,6 +262,8 @@ describe("whose read the venue's minute goes to", () => {
       await vi.advanceTimersByTimeAsync(1_000);
       expect(asked).toEqual([]);
       run.join(new Turn("beside"));
+      // Moved up by the clock after that: somebody still waits for it.
+      run.join(new Turn("late", undefined, true));
       await vi.advanceTimersByTimeAsync(300);
       expect(asked).toEqual(["RUN"]);
     });

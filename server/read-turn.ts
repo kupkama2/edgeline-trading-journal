@@ -8,7 +8,7 @@ export type Lane = "now" | "chart" | "late" | "beside" | "ahead" | "background";
 /** The least urgent first. */
 const ORDER: Lane[] = ["background", "ahead", "beside", "late", "chart", "now"];
 /** How long a read waits in a lane before it may use the next one's share. Somebody looks at what is read beside a chart; nobody does at the rest. */
-const STEP_MS: Partial<Record<Lane, number>> = { beside: 15_000, ahead: 60_000 };
+const STEP_MS: Partial<Record<Lane, number>> = { beside: 30_000, ahead: 60_000 };
 
 /** Everyone who asked for the read has gone. A status of its own, so it is not logged as the venue failing. */
 export class ReadDropped extends Error {
