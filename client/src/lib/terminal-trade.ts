@@ -21,7 +21,9 @@ export type TradeView = {
 };
 /** Where it was being looked at. */
 export type ChartAt = { symbol: string; feed: Feed; tf: string; frame?: PositionFrame };
-export type TerminalTrade = TradeView & ChartAt;
+/** The Terminal's own trade it is, and on which trading account; empty for any other trade. Kept as picked. */
+export type DeskPick = { account?: string; id?: number };
+export type TerminalTrade = TradeView & ChartAt & { on?: DeskPick };
 
 let handed: TerminalTrade | null = null;
 export const handTrade = (t: TerminalTrade | null) => {
