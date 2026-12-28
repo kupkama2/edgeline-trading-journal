@@ -1314,7 +1314,10 @@ async function pass(now: number): Promise<void> {
         if (ticket && market && c.status === "open" && !level) {
           // From when he got in, where that was after he gave the plan; from the day after, where only the day is known.
           const gaveAt = postedAtSec(his) == null ? (posted + 86_400) * 1000 : posted * 1000;
-          const since = Math.min(now, Math.max(gaveAt, Date.parse(String(his.openedAt ?? "")) || 0, doc.inAt?.[his.id] ?? 0));
+          // His post may be read long after it went up: his own time counts, not when it was seen here. One in the plan's
+          // own minute is the plan's time, not his.
+          const his0 = Date.parse(String(his.openedAt ?? "")) || 0;
+          const since = Math.min(now, his0 >= gaveAt + 60_000 ? his0 : Math.max(gaveAt, doc.inAt?.[his.id] ?? 0));
           const [bars, plan] = [await barsSince(market.coin, since, now), pilotPlan(c)!];
           const long = plan.side === "long";
           const after = (bars ?? []).filter((b) => b.t > since);

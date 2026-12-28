@@ -54,6 +54,15 @@ describe("propr live: what a trade needs", () => {
     expect(steps(t, call({ entry: 99 }), o, [o], null)[0]).toMatchObject({ do: "cancel", why: "the coach changed it" });
     expect(steps(t, call(), o, [o], null, "switched off")[0]).toMatchObject({ do: "cancel", why: "switched off" });
   });
+  it("takes an order back when the plan's time is over, not when the coach got in after that", () => {
+    const t = live({ state: "resting", filledAt: undefined });
+    const o = order();
+    const c = call({ status: "open", expiresAt: iso(NOW) });
+    const at = (inAt?: number) => liveSteps(t, c, o, [o], null, 2, NOW + 60_000, null, new Set(), inAt);
+    expect(at()).toEqual([{ do: "cancel", orders: ["o1"], why: "not filled in time" }]);
+    expect(at(NOW - 1)).toHaveLength(1);
+    expect(at(NOW + 30_000)).toEqual([]);
+  });
   it("puts a missing stop back, and one that covers only part", () => {
     expect(steps(live(), call(), filled, [filled], pos())).toEqual([{ do: "stop", price: 95, positionId: "p1", qty: 2, bare: true }]);
     expect(steps(live(), call(), filled, [filled, stopAt(95, { quantity: "1" })], pos())[0]).toMatchObject({ do: "stop", bare: false });
@@ -3566,6 +3575,31 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       else expect(after.why).toBe(id === "late" ? "price has left the entry" : "price has been to the target");
     }
   });
+  it("does not join a coach whose post is read late once price has been to his stop or target since he got in", async () => {
+    await begin();
+    const said = now() - 5 * 3600_000;
+    for (const [id, px, aside] of [["stopped", 94, true], ["stopped2", 94, false], ["paid", 116, false]] as const) {
+      const plan = { id, source: `coach-${id}`, postedAt: iso(said) };
+      bars.ABC = [{ t: said, c: 103 }, { t: now() - 3600_000, c: px }];
+      // Seen past its stop and put aside while it waited, or never judged.
+      mids.ABC = aside ? "94" : "140";
+      await put(fresh(plan));
+      await tick();
+      if (aside) expect((await doc()).decisions.find((d) => d.id === id)).toMatchObject({ ticket: null, why: "price is past the stop" });
+      mids.ABC = "100.5";
+      // In two hours ago, before price went there. Told again as a plan and as in: the same.
+      for (let i = 0; i < 2; i++) {
+        await put(fresh({ ...plan, status: "open", openedAt: iso(now() - 2 * 3600_000) }));
+        await tick();
+        expect((await doc()).trades.map((t) => t.id)).not.toContain(id);
+        await put(fresh({ ...plan, openedAt: iso(now() - 2 * 3600_000) }));
+        mids.ABC = "140";
+        await tick();
+        mids.ABC = "100.5";
+      }
+    }
+    expect(fake.entries).toEqual([]);
+  });
   it("takes a plan whose time had run out once the coach is in, not one the owner took back", async () => {
     await begin();
     const plan = { postedAt: iso(now() - 3 * 3600_000), expiresAt: iso(now() + 3600_000), target: 120 };
@@ -3586,6 +3620,9 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       await put(fresh({ ...over, status: "open", openedAt: iso(now()) }));
       await tick();
       expect((await doc()).trades[0]).toMatchObject(quit ? { state: "done", quit: true } : { id: "t1", state: "resting", ticket: { market: true } });
+      // Not taken back on the next pass for the plan's time, which was over before he got in.
+      await tick();
+      expect((await doc()).trades[0]).toMatchObject({ state: quit ? "done" : "open" });
     }
   });
   it("does not join a trade the coach is in once price has been to its stop or target since", async () => {

@@ -6,7 +6,7 @@ import { hlPrice, hlWire } from "./hl-orders";
 import { initialStop, stopAt, stopPath, tradeEvents } from "./call-sheet-trades";
 import type { CoachTrade } from "./call-sheet-view";
 import { pilotPlan, type CallConfidence } from "./pilot";
-import { PROPR_FEE, PROPR_LIMITS, expired, tooOld, touched, proprLeverage, takeSide, type ProprBook, type ProprDecision, type ProprOrder, type ProprTicket, type SoftStop } from "./propr";
+import { PROPR_FEE, PROPR_LIMITS, ranOut, tooOld, touched, proprLeverage, takeSide, type ProprBook, type ProprDecision, type ProprOrder, type ProprTicket, type SoftStop } from "./propr";
 
 /** What ends or passes a one-step challenge, of the account's size. */
 export const PROPR_RULES = { day: 0.03, total: 0.06, target: 0.1 } as const;
@@ -669,7 +669,7 @@ export const partRisk = (t: LiveTrade, i: number): number => t.ticket.rungs![i].
 export function partsAgain(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | null, orders: PxOrder[], pos: PxPosition | null, szDecimals: number, nowMs: number, inAt?: number): number[] {
   const { rungs, side } = t.ticket;
   if (!t.room?.length || !t.rungs || !rungs || t.state !== "open" || !pos || t.how || t.quit || t.noMore || t.sends.length || (t.again ?? 0) >= ROOM_TRIES) return [];
-  if (!c || (c.status !== "open" && c.status !== "planned") || pilotPlan(c)?.side !== side || tooOld(c, t.posted, nowMs, inAt) || expired(c, nowMs)) return [];
+  if (!c || (c.status !== "open" && c.status !== "planned") || pilotPlan(c)?.side !== side || tooOld(c, t.posted, nowMs, inAt) || ranOut(c, nowMs, inAt)) return [];
   if (tradeEvents(c).some((e) => e.kind === "close") || worked(t, c, wantedStop(t, c, Math.floor(nowMs / 1000), szDecimals), szDecimals)) return [];
   // Less on than was filled: a fill the position does not show yet, whose risk is counted nowhere, or some taken off on Propr itself.
   const filled = num(entry?.cumulativeQuantity) + t.rungs.reduce((x, r) => x + num(orders.find((o) => o.intentId === r.id)?.cumulativeQuantity), 0);
@@ -708,7 +708,7 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
     else if (over || !c) drop = "the coach is out";
     // Once some of a zone is on, the price written for his entry may be his fill: only the side says it is another trade.
     else if (!plan || plan.side !== t.ticket.side || (entry && isLive(entry) && (plan.entry !== t.plan.entry || (filled === 0 && plan.stop !== t.plan.stop && c?.status === "planned")))) drop = "the coach changed it";
-    else if (tooOld(c, t.posted, nowMs, inAt) || expired(c, nowMs)) drop = TIMED_OUT;
+    else if (tooOld(c, t.posted, nowMs, inAt) || ranOut(c, nowMs, inAt)) drop = TIMED_OUT;
     // A zone still waiting whole while the coach, in, takes some off or moves his stop: no longer the trade he entered.
     else if (t.ticket.rungs && filled === 0 && c?.status === "open" && touched(c, nowMs)) drop = "he has changed it since";
   }

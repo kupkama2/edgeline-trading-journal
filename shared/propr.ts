@@ -164,6 +164,8 @@ export function saidSec(t: CoachTrade): number | null {
 }
 /** Past the time the call was good for, where it has one. */
 export const expired = (t: CoachTrade, nowMs: number): boolean => typeof t.expiresAt === "string" && Date.parse(t.expiresAt) < nowMs;
+/** Out of time by its own word. Not where the coach got in after that (`inAt`): the time was the plan's, and he is in. */
+export const ranOut = (t: CoachTrade, nowMs: number, inAt = 0): boolean => expired(t, nowMs) && !(t.status === "open" && inAt > Date.parse(String(t.expiresAt)));
 /**
  * Too old to get in on: a waiting call past the time it is good for, as on the paper pilot; any other a week after it
  * was given (`postedMs`), or after the coach got in (`inAt`) where he let it wait longer.

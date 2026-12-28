@@ -109,6 +109,7 @@ describe("pilot: one trade through the bars", () => {
     expect(stepPilot(waiting, trade({ ...plan, entry: 102, status: "open", openedAt: iso(12) }), next, FROM, NOW)).toMatchObject({ state: "open", entry: 102, filledAt: s(15), chased: true });
     expect(stepPilot(waiting, trade({ ...plan, status: "open" }), next, FROM, NOW)).toMatchObject({ state: "open", filledAt: s(10) });
     expect(stepPilot(waiting, trade(plan), next, FROM, NOW)!.state).toBe("waiting");
+    expect(stepPilot(waiting, trade({ ...plan, status: "open", resolvedBy: "price" } as never), next, FROM, NOW)!.state).toBe("waiting");
   });
   it("takes a plan it had let go again once the coach is in, once, and not on a price replay's word", () => {
     const plan = { expiresAt: iso(8) } as Partial<CoachTrade>;
@@ -117,7 +118,9 @@ describe("pilot: one trade through the bars", () => {
     const inNow = trade({ ...plan, status: "open", openedAt: iso(20) });
     expect(gotInSince(gone, inNow)).toBe(true);
     expect(gotInSince(gone, trade(plan))).toBe(false);
-    expect(gotInSince(gone, { ...inNow, openedAt: iso(5) })).toBe(false);
+    expect(gotInSince(gone, { ...inNow, openedAt: iso(0) })).toBe(false);
+    // In before the plan ran out, and read after.
+    expect(gotInSince(gone, { ...inNow, openedAt: iso(5) })).toBe(true);
     expect(gotInSince(gone, { ...inNow, resolvedBy: "price" } as CoachTrade)).toBe(false);
     // Past his stop as it was joined: let go for good.
     const missed = follow(inNow, [bar(25, 94, 94, 93, 94)], FROM, NOW)!;
