@@ -70,9 +70,12 @@ describe("what the owner opened on the coaches' account", () => {
     expect(c[0]).toMatchObject({ first: 52, since: NOW + 2000 });
     expect(c[0].ref).not.toBe(a[0].ref);
     expect(c[0].before).toBeUndefined();
+    // Read again five minutes later, as with no coach trade on: a larger one with other exits is another.
+    expect(see([pos("DEF", "long", 12, 58)], stop(56), [], a, NOW + 320_000, NOW)[0]).toMatchObject({ first: 56 });
+    expect(see([pos("DEF", "long", 3, 50.04)], stop(49), [], a, NOW + 320_000, NOW)[0]).toMatchObject({ first: 49, whole: 3 });
     // A larger one after a while without a reading is another, unless it has the same exits.
     const later = NOW + 3600_000;
-    expect(see([pos("DEF", "long", 12, 80)], stop(76), [], a, later, NOW)[0]).toMatchObject({ first: 76, since: later });
+    expect(see([pos("DEF", "long", 12, 80)], stop(76), [], a, later, NOW)[0]).toMatchObject({ first: 76, since: later, before: true });
     expect(see([pos("DEF", "long", 12, 52)], stop(45), [], a, later, NOW)[0].ref).toBe(a[0].ref);
   });
 });

@@ -28,8 +28,10 @@ export interface HlOwn {
 }
 /** Around a fill or a close one of ours can look like nobody's (ms). */
 const SETTLES = 60_000;
-/** Not read for this long, another position may have its place (ms). */
-const GAP = 6 * 60_000;
+/** Read again so soon that one is hardly closed and another opened between: what it is while a trade of ours runs, never with none (ms). */
+const SOON = 90_000;
+/** Not read for this long, what is new may have been there for a while (ms). */
+const GAP = 10 * 60_000;
 
 /** The positions no trade of ours is on, each known again from the reading before, made at `last`. */
 export function seeHlOwn(was: HlOwn[] | undefined, acct: { positions: PxPosition[]; orders: HlOpenOrder[] }, trades: HlTrade[], now: number, last = 0): HlOwn[] {
@@ -48,13 +50,14 @@ export function seeHlOwn(was: HlOwn[] | undefined, acct: { positions: PxPosition
     const stop = all.length ? nearest(all) : some.length && whole ? (long ? Math.min(...some) : Math.max(...some)) : null;
     const goals = [...prices(exitTriggersFor(acct.orders, coin, long, "tp")), ...acct.orders.flatMap((o) => (o.coin === coin && !o.isTrigger && o.reduceOnly && o.side === (long ? "A" : "B") && o.limitPx ? [o.limitPx] : []))];
     const target = goals.length ? (long ? Math.min(...goals) : Math.max(...goals)) : null;
-    // At another price it is the same one only if it was added to: seen a moment ago, or with the exits it had.
-    const added = (x: HlOwn) => qty > x.qty && (now - last < GAP || (stop != null && stop === x.stop && target === x.target));
-    const old = was?.find((x) => x.coin === coin && x.side === side && (Math.abs(x.entry - entry) <= entry * 1e-3 || added(x)));
+    // At another price it is the same one only seen a moment ago, or with the exits it had: at about that price, or added to.
+    const kept = (x: HlOwn) => now - last < SOON || (stop != null && stop === x.stop && target === x.target);
+    const off = (x: HlOwn) => Math.abs(x.entry - entry) / entry;
+    const old = was?.find((x) => x.coin === coin && x.side === side && (off(x) <= 1e-6 || (kept(x) && (off(x) <= 1e-3 || qty > x.qty))));
     if (!old && here.some((t) => t.state === "resting" || (t.state === "done" && now - (t.closedAt ?? 0) < SETTLES))) return [];
     return [{
       ref: old?.ref ?? `coaches:${coin}:${side}:${now}`, coin, side, entry, qty, whole: Math.max(old?.whole ?? 0, qty), stop, target, first: old?.first ?? stop, since: old?.since ?? now,
-      ...(stop == null && some.length ? { part: true as const } : {}), ...(old?.before || !was ? { before: true as const } : {}),
+      ...(stop == null && some.length ? { part: true as const } : {}), ...(old?.before || !was || (!old && now - last > GAP) ? { before: true as const } : {}),
     }];
   });
 }

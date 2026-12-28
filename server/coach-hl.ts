@@ -64,6 +64,15 @@ export async function readHl(fresh = false): Promise<HlCoachDoc | null> {
   if (!Array.isArray(d.trades) || !Array.isArray(d.decisions)) throw new Error("meta/hlCoach is not readable");
   return d;
 }
+/** What the owner opened there himself, only to be shown: nothing in it holds up a pass. */
+function ownOn(doc: HlCoachDoc, acct: Parameters<typeof seeHlOwn>[1], now: number): HlCoachDoc["own"] {
+  try {
+    return seeHlOwn(doc.own, acct, doc.trades, now, doc.readAt);
+  } catch (err) {
+    console.error("[coach-hl] own positions:", said(err));
+    return doc.own;
+  }
+}
 /** The database session the lock of the work under way hangs on: each knows its own, so none passes on another's. */
 const held = new AsyncLocalStorage<number>();
 /** Throws once the lock is gone: its connection dropped, and another pass may have acted and saved since. */
@@ -772,7 +781,7 @@ async function pass(now: number, force?: Forced): Promise<void> {
     x.acct = await readAccount(x.sub);
     readAs = writes;
     doc.positions = livePositions(x.acct.positions);
-    doc.own = seeHlOwn(doc.own, x.acct, doc.trades, now, doc.readAt);
+    doc.own = ownOn(doc, x.acct, now);
     doc.equity = x.acct.equity;
     doc.readAt = now;
   };
@@ -1288,7 +1297,7 @@ async function pressed(p: z.infer<typeof press>): Promise<{ message?: string }> 
     if (!known.ok || (known.validUntil != null && known.validUntil <= Date.now())) return { message: "Hyperliquid no longer knows the trading key." };
     const a = await readAccount(sub);
     if (Math.max(a.equity.crypto, a.equity.other) < TEST_SIZE) return { message: "There is no money in Coaches." };
-    Object.assign(doc, { equity: a.equity, positions: livePositions(a.positions), own: seeHlOwn(doc.own, a, doc.trades, Date.now(), doc.readAt), readAt: Date.now() });
+    Object.assign(doc, { equity: a.equity, positions: livePositions(a.positions), own: ownOn(doc, a, Date.now()), readAt: Date.now() });
     Object.assign(doc, { on: true, from: Math.floor(Date.now() / 1000) });
   } else if (p.do === "stop") {
     doc.on = false;
