@@ -158,7 +158,7 @@ describe.skipIf(!DB)("price alerts", () => {
     const bar = 300_000;
     const t = Math.floor(now / bar) * bar - 4 * bar;
     futures = [{ t, h: 40002, l: 39980, c: 39990 }, { t: t + 127_000, h: 39990, l: 39990, c: 39990 }];
-    const a = await post({ coin: "ES", feed: "sheet", price: 40001, last: 39990, text: "" });
+    const a = await post({ coin: "US30", feed: "sheet", price: 40001, last: 39990, text: "" });
     futures = [{ t, h: 40002, l: 39980, c: 39985 }, { t: t + bar, h: 39990, l: 39980, c: 39985 }];
     await tg.checkAlerts(now + 60 * 60_000);
     expect(await fired(a.body.id)).toBe(false);
