@@ -525,6 +525,23 @@ export function results(fills: PxFill[], positions: PxPosition[], nowMs: number)
   return { day, total };
 }
 
+/**
+ * Where the challenge ends, as results in all, and how far the account is from each end. The day's limit is of the
+ * closed balance at midnight UTC, so it moves with the account. Null where the limit in all would come first.
+ */
+export function challengeEnds(size: number, total: number, day: number | null) {
+  const fail = -PROPR_RULES.total * size;
+  const pass = PROPR_RULES.target * size;
+  const midnight = day == null ? null : total - day;
+  const daily = midnight == null ? null : midnight - PROPR_RULES.day * (size + midnight);
+  const room = (end: number) => Math.max(0, total - end);
+  return {
+    fail: { at: fail, room: room(fail) },
+    daily: daily == null || daily <= fail ? null : { at: daily, room: room(daily) },
+    pass: { at: pass, room: Math.max(0, pass - total) },
+  };
+}
+
 /** Where the account stands for the next call: its own trades, and anything else found on it. `fills` as Propr lists them, for what is booked already. */
 export function liveBook(doc: ProprLive, positions: PxPosition[], orders: PxOrder[], fills: PxFill[], nowMs: number): ProprBook {
   const { day, total } = results(fills, positions, nowMs);

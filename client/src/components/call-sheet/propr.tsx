@@ -16,10 +16,11 @@ import { coachName, lastPrice } from "@shared/call-sheet-view";
 import { CONF_BANDS, callConfidence, confidenceSays } from "@shared/pilot";
 import type { ProprDecision } from "@shared/propr";
 import { deskRisk, managedPosition, ownRisk, riskText, type ManagedPosition } from "@/lib/propr-position";
-import { PROPR_RULES, cutSeen, cutWaits, fillCost, fillTally, liveCurve, livePart, livePollMs, scaleWanted, severalOn, type PaperTrade, type LivePosition, type LiveTest, type LiveTrade, type ProprLive } from "@shared/propr-live";
+import { cutSeen, cutWaits, fillCost, fillTally, liveCurve, livePart, livePollMs, scaleWanted, severalOn, type PaperTrade, type LivePosition, type LiveTest, type LiveTrade, type ProprLive } from "@shared/propr-live";
 import { isHand, shortCoin, type Desk, type DeskAct, type DeskOrder, type DeskPosition } from "@shared/propr-desk";
 import { hlWire } from "@shared/hl-orders";
 import { PROPR_DESK, PROPR_LIVE, ProprAct, lastPress, plain, useProprSend } from "@/components/propr-act";
+import { ChallengeRange } from "@/components/challenge-range";
 import { EquityCurve } from "@/components/equity-curve";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { coachColor } from "@/lib/call-sheet";
@@ -84,22 +85,6 @@ function KeyForm({ saved }: { saved?: boolean }) {
       <button type="submit" disabled={busy || !key.trim()} className="rounded border border-primary bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground disabled:opacity-50" data-testid="propr-key-save">{busy ? "Checking…" : "Save key"}</button>
       {err && <span className="text-xs text-loss">{err}</span>}
     </form>
-  );
-}
-
-/** How much of a limit is used, or of the target reached. */
-function Meter({ what, title: hint, value, end, good }: { what: string; title: string; value: number; end: number; good?: boolean }) {
-  const used = Math.min(1, Math.max(0, (good ? value : -value) / end));
-  return (
-    <div className="min-w-0 space-y-2" title={hint} data-testid={`propr-meter-${what.toLowerCase()}`}>
-      <p className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-        {what}
-        <span className="ml-auto tabular-nums"><b className={`text-sm ${tone(value)}`}>{fmtMoney(value)}</b> / {fmtFees(end)}</span>
-      </p>
-      <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
-        <div className={`h-full rounded-full ${good ? "bg-gain" : "bg-loss"}`} style={{ width: `${used * 100}%` }} />
-      </div>
-    </div>
   );
 }
 
@@ -607,14 +592,12 @@ function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }
       {(err ?? d.halted ?? failed) && <p className="text-xs text-loss" data-testid="propr-problem">{err ?? d.halted ?? `Test failed: ${failed}`}</p>}
       {d.size > 0 && d.total != null && (
         <div className="space-y-4 rounded-xl border border-card-border bg-card p-4 shadow-sm">
-          <div className={`grid items-end gap-x-6 gap-y-4 md:grid-cols-[auto_repeat(3,minmax(0,1fr))] ${focus ? "max-md:grid-cols-2" : ""}`}>
-            <p className="flex flex-col">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Equity</span>
-              <b className="text-2xl tracking-tight tabular-nums" data-testid="propr-equity">{fmtFees(d.size + d.total)}</b>
+          <div className="grid items-center gap-x-8 gap-y-4 md:grid-cols-[auto_minmax(0,1fr)]">
+            <p className="flex flex-col" title={`Equity ${fmtFees(d.size + d.total)}`}>
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">PnL</span>
+              <b className={`text-2xl tracking-tight tabular-nums ${tone(d.total)}`} data-testid="propr-pnl">{fmtMoney(d.total)}</b>
             </p>
-            <Meter what="Today" title="From midnight UTC, open trades included. Propr ends the account at this loss." value={d.day ?? 0} end={PROPR_RULES.day * d.size} />
-            <Meter what="Total" title="Propr ends the account at this loss" value={d.total} end={PROPR_RULES.total * d.size} />
-            <Meter what="Target" title="Passes the challenge" value={d.total} end={PROPR_RULES.target * d.size} good />
+            <ChallengeRange size={d.size} total={d.total} day={d.day} />
           </div>
           <div className="flex flex-wrap gap-x-6 gap-y-2 border-t border-border pt-3 text-xs tabular-nums text-muted-foreground">
             <span title="Gross loss at all account stops before costs. Locked gains excluded.">At risk <b className="text-foreground">{risks.every(v => v != null) ? fmtAmount(risks.reduce<number>((s,v) => s + Math.max(0,v ?? 0),0)) : "—"}</b></span>
