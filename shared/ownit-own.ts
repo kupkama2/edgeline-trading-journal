@@ -63,20 +63,32 @@ export function seeOwn(doc: OwnitLive, snap: OwnitSnap, now: number): void {
     return all.length === 1 ? all[0].price : null;
   };
   const free = <T extends { coin: string; size: number }>(list: T[]) => list.filter((x) => !ours.has(base(x.coin)) && x.size > 0);
-  const orders: Seen[] = free(snap.orders).flatMap((o) => (o.kind === "limit" && Number(o.price) > 0 && o.filled < 1 ? [{ coin: o.coin, long: o.long, open: false, size: o.size * (1 - o.filled), entry: Number(o.price), stop: num(o.stop), target: num(o.target) }] : []));
+  const begun = new Set<Seen>();
+  const orders = free(snap.orders).flatMap((o) => {
+    if (o.kind !== "limit" || !(Number(o.price) > 0) || !(o.filled < 1)) return [];
+    const t: Seen = { coin: o.coin, long: o.long, open: false, size: o.size * (1 - o.filled), entry: Number(o.price), stop: num(o.stop), target: num(o.target) };
+    if (o.filled > 0) begun.add(t);
+    return [t];
+  });
   const positions: Seen[] = free(snap.positions).flatMap((p) => (Number(p.entry) > 0 ? [{ coin: p.coin, long: p.long, open: true, size: p.size, entry: Number(p.entry), stop: num(p.stop ?? exit("stop", p)), target: num(p.target ?? exit("target", p)) }] : []));
   const old = (doc.own?.list ?? []).filter((t) => !ours.has(base(t.coin)));
   const list: OwnTrade[] = [];
+  /** Orders that the page shows filled in part, or that are smaller than they were. */
+  const part = new Set<OwnTrade>();
   /** Positions new or larger than at the last reading, and by how much: an order may have gone into them. */
   const grown: { t: Seen; by: number }[] = [];
   const keep = (was: OwnTrade, t: Seen) => list.push(Object.assign(was, t, { whole: Math.max(was.whole, t.size), gone: 0 }, t.open ? {} : { first: { stop: t.stop, target: t.target } }));
   const known = (t: Seen, is: (was: OwnTrade) => boolean) => old.filter((x) => !list.includes(x) && sameWay(x, t) && is(x)).sort((a, b) => Math.abs(a.entry - t.entry) - Math.abs(b.entry - t.entry))[0];
-  const add = (t: Seen, of?: OwnTrade) => {
+  const named = (t: Seen) => {
     const ref = `ownit:${t.coin}:${t.long ? "long" : "short"}:${now}`;
-    list.push({ ref: of?.ref ?? (list.some((x) => x.ref === ref) ? `${ref}.${list.length}` : ref), ...t, whole: t.size, first: of?.first ?? { stop: t.stop, target: t.target }, since: of?.since ?? now, ...(of ? { filled: now } : {}), ...(before || of?.before ? { before: true as const } : {}) });
+    return [...old, ...list].some((x) => x.ref === ref) ? `${ref}.${list.length}` : ref;
+  };
+  const add = (t: Seen, of?: OwnTrade) => {
+    list.push({ ref: of?.ref ?? named(t), ...t, whole: t.size, first: of?.first ?? { stop: t.stop, target: t.target }, since: of?.since ?? now, ...(of ? { filled: now } : {}), ...(before || of?.before ? { before: true as const } : {}) });
   };
   const moved = orders.filter((t) => {
     const was = known(t, (x) => !x.open && x.entry === t.entry);
+    if (was && (begun.has(t) || t.size < was.size * 0.999)) part.add(was);
     if (was) keep(was, t);
     return !was;
   });
@@ -85,8 +97,14 @@ export function seeOwn(doc: OwnitLive, snap: OwnitSnap, now: number): void {
     const was = before ? undefined : known(t, (x) => !x.open && Math.abs(x.size - t.size) <= t.size * 1e-3);
     if (was) keep(was, t);
     else add(t);
+    if (begun.has(t)) part.add(list[list.length - 1]);
   }
   for (const t of positions) {
+    // Got into with a stop that was past its entry: those were another trade's.
+    for (const x of old) if (x.open && sameWay(x, t) && x.first.stop != null && (t.entry - x.first.stop) * (t.long ? 1 : -1) <= 0) {
+      x.first = { stop: t.stop, target: t.target };
+      if (old.some((y) => y !== x && y.ref === x.ref)) Object.assign(x, { ref: named(t), filled: undefined });
+    }
     // At another price it is the same one only if it was added to: seen at the last reading, or with the exits it had.
     const added = (x: OwnTrade) => t.size > x.size * 1.001 && ((!before && !x.gone) || (t.stop != null && t.stop === x.stop && t.target === x.target));
     const was = known(t, (x) => x.open && (atPrice(t.entry, x.entry) || added(x)));
@@ -100,7 +118,7 @@ export function seeOwn(doc: OwnitLive, snap: OwnitSnap, now: number): void {
       grown[grown.length - 1].by -= order.size;
       keep(Object.assign(order, { filled: now }), t);
     }
-    else add(t, list.find((x) => filledFrom(x, t)));
+    else add(t, list.find((x) => part.has(x) && filledFrom(x, t)));
   }
   // Beside its filled part, an order is only for what is left.
   for (const t of list) if (!t.open && list.some((x) => x.open && x.ref === t.ref)) t.whole = t.size;

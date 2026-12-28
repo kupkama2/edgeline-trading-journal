@@ -35,9 +35,12 @@ export function sameTrade(a: Meant, b: Meant): number | null {
   // Each venue rounds a price to its own step.
   const step = Math.max(a.entry * 0.0002, wide * 0.02);
   const was = (m: Meant, k: "stop" | "target") => [m[k] ?? null, ...(m.moved && k in m.moved ? [m.moved[k] ?? null] : [])];
+  const soon = !a.at || !b.at || Math.abs(a.at - b.at) <= CHASED.within;
   const same = (k: "stop" | "target") => was(a, k).some((x) => was(b, k).some((y) => (x == null || y == null ? x === y : near(x, y, step))));
-  if (!same("stop") || !same("target")) return null;
+  // One with no target says nothing against the other's: a coach may give none, and some venues will not take an order without.
+  const untold = soon && [a, b].some((m) => was(m, "target").every((x) => x == null));
+  if (!same("stop") || (!same("target") && !untold)) return null;
   const apart = Math.abs(a.entry - b.entry);
   const right = (a.entry - a.stop) * (b.entry - b.stop) > 0;
-  return apart <= Math.max(a.entry * 0.005, wide / 4) || (right && (!a.at || !b.at || Math.abs(a.at - b.at) <= CHASED.within) && apart <= wide * CHASED.by) ? apart : null;
+  return apart <= Math.max(a.entry * 0.005, wide / 4) || (right && soon && apart <= wide * CHASED.by) ? apart : null;
 }
