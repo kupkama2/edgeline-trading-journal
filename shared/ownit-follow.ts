@@ -104,8 +104,8 @@ export interface FollowTrade {
   fill?: number;
   /** The last of its position as the page wrote it, kept past its end. */
   last?: { entry: Shown; size: number };
-  /** What of its order had not filled when it was last listed, and the readings since: a position grows by no more than that. */
-  waits?: { q: number; ago: number };
+  /** Readings in a row, once it is on, without its order, or all of it filled: past `gone` no order there is its own and its position only gets smaller. */
+  entered?: number;
   openedAt?: number;
   /** Readings in a row it was missing in. */
   gone?: number;
@@ -113,6 +113,8 @@ export interface FollowTrade {
   bare?: number;
   /** Its order was seen waiting on Ownit: what it fills at is then its own price. */
   seen?: true;
+  /** Readings in a row with something there that is not its own: one list may only be a moment behind the other. */
+  odd?: number;
   /** Readings in a row in which a position lay beside its order while none of that had filled: the owner's, whatever its price. */
   beside?: number;
   /** Its order was taken back by us: once it is off the list the trade is forgotten, and the same call may come again. */
@@ -221,20 +223,20 @@ interface Mine {
 function mineOf(t: FollowTrade, snap: OwnitSnap): Mine {
   const orders = ordersOf(snap, t.coin);
   const positions = positionsOf(snap, t.coin);
-  const isOrder = (o: OwnitOrder) => t.state !== "new" && o.kind === "limit" && o.long === t.long && sameName(o.coin, t.coin) && shows(o.price, t.entry) && o.size <= t.size * 1.001;
+  const isOrder = (o: OwnitOrder) => t.state !== "new" && !isEntered(t) && o.kind === "limit" && o.long === t.long && sameName(o.coin, t.coin) && shows(o.price, t.entry) && o.size <= t.size * 1.001;
   const its = orders.filter(isOrder);
-  // By its size among several. One alone of another size, none of it filled, is the owner's.
-  const exact = its.filter((o) => near(o.size, t.size, 1e-3));
-  const order = exact.length === 1 ? exact[0] : its.length === 1 && its[0].filled > 0 ? its[0] : undefined;
-  const waiting = order ? order.size * (1 - order.filled) : 0;
+  // By its size, whether the page lists the whole of it or what is left; one of another size is the owner's.
+  const isLeft = (o: OwnitOrder) => o.filled > 0 && Math.abs(o.size - t.size * (1 - o.filled)) <= t.size * 0.01;
+  const exact = its.filter((o) => near(o.size, t.size, 1e-3) || isLeft(o));
+  const order = exact.length === 1 ? exact[0] : undefined;
+  const waiting = order ? t.size * (1 - order.filled) : 0;
   const isPos = (p: OwnitPosition) => {
     if (t.state === "new" || (t.beside ?? 0) >= 2 || p.long !== t.long || !sameName(p.coin, t.coin) || p.size + waiting > t.size * (order ? 1.01 : 1.001)) return false;
     // No more than it was: the price it got in at does not move. Before that, never worse than its limit, and at it once that had waited.
     if (t.fill != null && t.left != null) {
       if (p.size <= t.left * 1.001) return entryIs(p.entry, t.fill);
-      // More than it was: only out of what still waited of ours.
-      if (p.size > t.left * 1.001 + (t.waits?.q ?? 0) + t.size * 0.01) return false;
-      if (!t.waits?.q) return false;
+      // More than it was: only while its own order may still be filling.
+      if (isEntered(t)) return false;
     }
     if (entryIs(p.entry, t.entry)) return true;
     const better = (Number(p.entry) - t.entry) * (t.long ? 1 : -1) < 0;
@@ -250,6 +252,7 @@ function mineOf(t: FollowTrade, snap: OwnitSnap): Mine {
     grown: !pos && positions.some((p) => p.long === t.long && p.size > (t.left ?? 0) * 1.001),
   };
 }
+const isEntered = (t: FollowTrade) => (t.entered ?? 0) >= FOLLOW.gone;
 const stopsOf = (t: FollowTrade, snap: OwnitSnap, kind: "stop" | "target") => ordersOf(snap, t.coin).filter((o) => o.kind === kind && o.long === t.long);
 
 /** Once for each trade and matter. */
@@ -266,7 +269,7 @@ function look(doc: OwnitLive, snap: OwnitSnap, now: number): void {
   // soon after, and not one we closed: anything else is a trade of the owner's own.
   for (const t of doc.trades) {
     if (t.state !== "done" || t.out || now - (t.doneAt ?? 0) > FOLLOW.back || running(doc).some((x) => sameCoin(x.coin, t.coin))) continue;
-    const { order, pos, mixed } = mineOf({ ...t, state: "open", left: t.last?.size, waits: undefined }, snap);
+    const { order, pos, mixed } = mineOf({ ...t, state: "open", left: t.last?.size, entered: t.last ? FOLLOW.gone : 0 }, snap);
     if (mixed) continue;
     if (pos && (t.last ? pos.entry === t.last.entry && near(pos.size, t.last.size) : near(pos.size, t.size, 1e-3))) Object.assign(t, { state: "open", left: pos.size });
     else if (order && !t.last) t.state = "resting";
@@ -278,10 +281,10 @@ function look(doc: OwnitLive, snap: OwnitSnap, now: number): void {
     const { order, pos, grown, unclear } = mineOf(t, snap);
     // The two lists are read a moment apart, so once says nothing.
     if (t.state === "resting" && order) t.beside = order.filled === 0 && positionsOf(snap, t.coin).some((x) => x.long === t.long && x.size > t.size * 0.01) ? (t.beside ?? 0) + 1 : 0;
-    t.waits = order ? { q: order.size * (1 - order.filled), ago: 0 } : t.waits && t.waits.ago < 1 ? { q: t.waits.q, ago: 1 } : undefined;
     if (pos) {
       if (t.state !== "open") Object.assign(t, { state: "open", openedAt: now });
       Object.assign(t, { left: pos.size, fill: Number(pos.entry), held: Math.max(t.held ?? 0, pos.size), last: { entry: pos.entry, size: pos.size }, gone: 0 });
+      if (!isEntered(t)) t.entered = near(pos.size, t.size) ? FOLLOW.gone : order ? 0 : (t.entered ?? 0) + 1;
       // What still waits brings its stop with it as it fills.
       t.bare = !order && pos.stop == null && !stopsOf(t, snap, "stop").length ? (t.bare ?? 0) + 1 : 0;
     } else if (order && t.state !== "open") {
@@ -289,7 +292,7 @@ function look(doc: OwnitLive, snap: OwnitSnap, now: number): void {
     } else if ((t.state === "open" && grown) || unclear) {
       // He added to it, or has the same order: not over, and not to be told from his any more.
       t.gone = 0;
-      tell(doc, t, "yours is on that market too, so this one is left to you");
+      if ((t.odd ?? 0) >= FOLLOW.gone) tell(doc, t, "yours is on that market too, so this one is left to you");
     } else {
       t.gone = (t.gone ?? 0) + 1;
       if (t.gone < FOLLOW.gone || order) continue;
@@ -337,12 +340,15 @@ function wants(t: FollowTrade, doc: OwnitLive, live: ProprLive, snap: OwnitSnap,
   const tooLate = !!p?.filledAt && now - p.filledAt > FOLLOW.late;
   const was = p && ownitTicket(p);
   const changed = p?.state === "resting" && !!was && !("t" in was && near(was.t.entry, t.entry) && near(was.t.size, t.size, 1e-3));
+  t.odd = mixed ? (t.odd ?? 0) + 1 : 0;
+  const his = t.odd >= FOLLOW.gone;
   // Beside something of the owner's it would fill into his: taken back too.
-  if (t.state === "resting") return t.pulled || mixed || tight || out || !doc.on || over || left < 0.999 || tooLate || changed || (was && !("t" in was)) ? cancel : exits();
+  if (t.state === "resting") return t.pulled || his || tight || out || !doc.on || over || left < 0.999 || tooLate || changed || (was && !("t" in was)) ? cancel : mixed ? [] : exits();
   if (t.state !== "open") return [];
 
   t.why = undefined;
   if (mixed) {
+    if (!his) return [];
     t.why = OWN;
     if (pos || grown) tell(doc, t, "yours is on that market too, so this one is left to you");
     return cancel;

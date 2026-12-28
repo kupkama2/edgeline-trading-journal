@@ -256,6 +256,7 @@ describe("while it is on", () => {
   it("takes back what is left of its order before it closes, and after", () => {
     snap.orders = [order({ filled: 0.4 })];
     snap.positions = [position({ size: 4 })];
+    doc.trades[0] = { ...doc.trades[0], left: 4, held: 4, entered: 0 };
     live.trades = [filled({ state: "done", closedAt: now, how: "the coach is out" })];
     const s = next();
     expect(s).toMatchObject({ do: "cancel", size: "10" });
@@ -407,7 +408,7 @@ describe("telling a trade of the owner's from ours after a while", () => {
   it("lets its own order go on filling", () => {
     snap.positions = [position({ size: 4 })];
     snap.orders = [order({ filled: 0.4 })];
-    doc.trades[0] = { ...doc.trades[0], left: 4, held: 4 };
+    doc.trades[0] = { ...doc.trades[0], left: 4, held: 4, entered: 0 };
     look();
     snap.positions = [position({ size: 10 })];
     snap.orders = [];
@@ -443,4 +444,24 @@ it("knows its position by an entry shown with fewer decimals", () => {
   snap.positions = [position({ size: 1000, entry: "0.123", stop: "0.111", target: "0.156" })];
   expect(next()).toBeNull();
   expect(doc.trades[0].state).toBe("open");
+});
+it("leaves an order of the owner's alone once its own has filled, the very same one too", () => {
+  on();
+  snap.orders = [order()];
+  expect(next()).toBeNull();
+  snap.orders = [order({ size: 3, filled: 0.5 })];
+  snap.positions = [position({ size: 11.5 })];
+  expect(next()).toBeNull();
+});
+it("follows a fill in parts whose position shows a reading late", () => {
+  placed();
+  live.trades = [filled({ filledAt: now })];
+  for (const [f, size] of [[0.48, 4.84], [0.79, 4.84], [null, 7.97], [null, 10]] as const) {
+    snap.orders = f == null ? [] : [order({ filled: f })];
+    snap.positions = [position({ size })];
+    expect(look(9_000)).toBeNull();
+  }
+  expect(doc.news ?? []).toHaveLength(0);
+  live.trades = [filled({ state: "done", closedAt: now, how: "the coach is out" })];
+  expect(next()).toMatchObject({ do: "close" });
 });
