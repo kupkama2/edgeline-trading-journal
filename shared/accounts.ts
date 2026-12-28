@@ -4,7 +4,7 @@
  */
 import { callLinks, type LinkState, type LiveRecord } from "./call-audit";
 import { PROPR_FEE } from "./propr";
-import type { HlCoachDoc } from "./coach-hl";
+import type { HlCoachDoc, HlTrade } from "./coach-hl";
 import { livePart, ownEntry, ownQty, type LivePosition, type LiveTrade, type ProprLive } from "./propr-live";
 
 /** In the order they are shown. One is shown once it has a record of its own. */
@@ -129,17 +129,24 @@ export function liveView(id: AccountId, doc: LiveRecord & Pick<ProprLive, "posit
   return { id, on: works, ...(doc.halted ? { halted: doc.halted } : {}), at, ...(extra ? { extra } : {}), rows, cells };
 }
 
+/** Whether a stop holds all of a trade that is on there. One comes with each order and works once that has filled whole; for the rest, and after, the sender puts one of its own. */
+function hlStopped(t: HlTrade, qty: number): boolean {
+  if (t.stopSent != null || (t.mine?.stop != null && t.hl.seen?.length)) return true;
+  // One of ours was taken before, and what was asked since was to move it.
+  if (t.stopQty != null && !((t.hl.no?.stop ?? 0) > 0)) return true;
+  const whole = (t.hl.end?.filled ? t.ticket.size : 0) + (t.rungs ?? []).reduce((x, r, i) => x + (t.hl.parts?.[r.id]?.filled ? t.ticket.rungs?.[i]?.size ?? 0 : 0), 0);
+  return whole > 0 && whole >= qty * (1 - 1e-9);
+}
 /** The coaches' sub-account on Hyperliquid. */
 export function hlView(doc: HlCoachDoc, enabled: boolean, now: number): AccountView {
   const trades = doc.trades.map((t) => ({
     ...t,
     // One the owner put on the book in Hyperliquid's own app is kept as his, beside the last that was sent.
     stop: t.mine?.stop ?? t.stop,
-    // Refused, and none on: tried again within seconds, and until then nothing holds it.
-    ...(t.state === "open" && t.stopSent == null && (t.hl.no?.stop ?? 0) > 0 ? { noStopTold: true as const } : {}),
+    ...(t.state === "open" && !hlStopped(t, partHeld(t, doc.positions ?? [])?.qty ?? 0) ? { noStopTold: true as const } : {}),
   }));
   // Off and with nothing on, the account is no longer read: what was there then says nothing of now.
-  const read = doc.on || trades.some((t) => t.state !== "done");
+  const read = (enabled && doc.on) || trades.some((t) => t.state !== "done");
   return liveView("hl", { ...doc, trades, positions: read ? doc.positions : [] }, enabled, doc.readAt ?? null, now);
 }
 
@@ -151,6 +158,8 @@ export interface Risk {
 export interface AccountSum extends Omit<AccountView, "rows" | "cells"> {
   open: number;
   waiting: number;
+  /** Trades that are on or have an order out. */
+  live: number;
   /** Trades that are on, and that this account's open risk leaves out as it is not known. */
   unknown: number;
 }
@@ -200,7 +209,7 @@ export function boardOf(views: AccountView[]): Board {
     waiting: sum("waiting"),
     accounts: views.map(({ rows: _, cells, ...v }) => {
       const here = rows.map((r) => cells[r.id]).filter((c): c is AccountCell => !!c && LIVE.includes(c.state));
-      return { ...v, open: cents(here.reduce((x, c) => x + loses(c), 0)), waiting: cents(here.reduce((x, c) => x + (c.rest ?? 0), 0)), unknown: here.filter((c) => c.open === null).length };
+      return { ...v, live: here.length, open: cents(here.reduce((x, c) => x + loses(c), 0)), waiting: cents(here.reduce((x, c) => x + (c.rest ?? 0), 0)), unknown: here.filter((c) => c.open === null).length };
     }),
     rows,
   };

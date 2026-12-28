@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CoachTrade } from "../shared/call-sheet-view";
+import { boardOf, hlView } from "../shared/accounts";
 import { hlLeverage, hlMissing, hlTarget, type HlTrade } from "../shared/coach-hl";
 import { hlAddressOf, signHlAction } from "../server/hl-sign";
 
@@ -458,6 +459,9 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     await begin();
     hl.part = 0.5;
     await inNow();
+    // The stop that came with the order holds it: nothing of its own was sent, and the board counts it so.
+    expect((await trade()).stopSent).toBeUndefined();
+    expect(boardOf([hlView(await doc(), true, Date.now())]).accounts[0]).toMatchObject({ live: 1, unknown: 0 });
     await tick();
     const q = hl.pos.ABC.q;
     expect(hl.on.map((r) => [r.trig, r.sz])).toEqual([[96, q], [115, q]]);
@@ -691,10 +695,14 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     for (let i = 0; i < 6; i++) await tick();
     const q = hl.pos.ABC.q;
     expect(hl.stops).toEqual([]);
+    const board = async () => boardOf([hlView(await doc(), true, Date.now())]).accounts[0];
+    expect(await board()).toMatchObject({ live: 1, open: 0, unknown: 1 });
     hl.busy = null;
     await tick();
     expect(hl.pos.ABC.q).toBe(q);
     expect(hl.stops).toEqual([95]);
+    expect((await board()).unknown).toBe(0);
+    expect((await board()).open).toBeCloseTo(q * (5 + 100 * 0.0015), 0);
     expect((await trade()).how).toBeUndefined();
   });
   it("does nothing more once the lock's connection is gone", async () => {

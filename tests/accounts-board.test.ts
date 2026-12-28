@@ -140,10 +140,26 @@ describe("the accounts' board", () => {
       expect(b.open.r).toBeCloseTo(1);
       expect(b.accounts.map((a) => [a.id, a.open])).toEqual([["propr", 103], ["hl", 499.55]]);
     });
-    it("goes by the stop the owner put there himself, and says when one was refused", () => {
+    it("goes by the stop the owner put there himself, from its own app", () => {
       expect(boardOf([hl([hlTrade("a", { mine: { stop: 98 } })])]).open.usd).toBeCloseTo(97 * 2 + 97 * 100 * 0.0015);
-      const bare = (no: number, stopSent?: number) => boardOf([hl([hlTrade("a", { stopSent, hl: { asset: 1, max: 10, no: { stop: no } } })])]).accounts[0].unknown;
-      expect([bare(1), bare(0), bare(1, 5)]).toEqual([1, 0, 0]);
+      expect(boardOf([hl([hlTrade("a", { stopSent: undefined, mine: { stop: 98 }, hl: { asset: 1, max: 10, seen: [7] } })])]).accounts[0].unknown).toBe(0);
+    });
+    it("tells a trade that no stop holds: the one that came with its order works only once all of that has filled", () => {
+      const none = (x: Partial<HlTrade>, more: Partial<HlTrade["hl"]> = {}) => boardOf([hl([hlTrade("a", { stopSent: undefined, ...x, hl: { asset: 1, max: 10, ...more } })])]).accounts[0];
+      expect(none({})).toMatchObject({ unknown: 1, open: 0, live: 1 });
+      expect(none({}, { end: { filled: false, cum: 40 } }).unknown).toBe(1);
+      expect(none({}, { end: { filled: true, cum: 97 } })).toMatchObject({ unknown: 0, open: 499.55 });
+      // Refused while a part was in, and then all of it filled.
+      expect(none({}, { end: { filled: true, cum: 97 }, no: { stop: 1 } }).unknown).toBe(0);
+      // More is on than came with a stop.
+      expect(none({ ticket: { ...hlTrade("a").ticket, size: 50 } }, { end: { filled: true, cum: 50 } }).unknown).toBe(1);
+      // A move that is on its way or was refused leaves the one before; one that is gone and refused is none.
+      expect(none({ stopQty: 97 }).unknown).toBe(0);
+      expect(none({ stopQty: 97 }, { no: { stop: 1 } }).unknown).toBe(1);
+    });
+    it("is not counted as read while the server has it off", () => {
+      expect(hlView({ ...emptyHlCoach(), on: true, readAt: 1, positions: [pos("ABC", 97)] }, false, NOW)).toMatchObject({ on: false });
+      expect(hlView({ ...emptyHlCoach(), on: true, readAt: 1, positions: [pos("ABC", 97)] }, false, NOW).extra).toBeUndefined();
     });
     it("says nothing of what was there when it was last read, once it is off and holds no trade", () => {
       expect(hl([], { on: false }).extra).toBeUndefined();

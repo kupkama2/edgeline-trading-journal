@@ -55,7 +55,8 @@ const sumGrid = "grid grid-cols-[minmax(0,1fr)_7rem_7rem] items-center gap-x-4 s
 
 function AccountLine({ a, late }: { a: AccountSum; late: boolean }) {
   // Off and with nothing on it, there is nothing for an old read to get wrong.
-  const old = (a.on || a.open + a.waiting + a.unknown > 0) && (late || a.at == null || Date.now() - a.at > 5 * 60_000);
+  // With nothing running an account is read every five minutes.
+  const old = (a.on || a.live > 0) && (late || a.at == null || Date.now() - a.at > 6 * 60_000);
   return (
     <div className={`${sumGrid} border-t border-border/60 py-2 text-right text-sm`} data-testid={`account-${a.id}`}>
       <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-left">
