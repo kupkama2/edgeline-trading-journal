@@ -1,5 +1,5 @@
 import { waitingPlans, waitingSetId } from "@/lib/waiting-plans";
-import { oneTrade, placeName, riskOf } from "@/lib/one-trade";
+import { oneTrade, placeName, riskOf, unguarded } from "@/lib/one-trade";
 import type { Board } from "@shared/accounts";
 import { usePositionBars, warmRow } from "@/lib/position-bars";
 import { TradeExpansion } from "@/components/trade-expansion";
@@ -55,7 +55,7 @@ const link = "inline-flex items-center gap-1.5 rounded-md border border-border p
 /** An open trade without a stop says so in red. Nothing is claimed while a source is missing or loading, for an order not yet filled, or with a trailing stop on. */
 function Risk({ row: r, partial }: { row: Row; partial: boolean }) {
   const risk = riskOf(r);
-  if (risk == null) return !r.stop && !r.entries && !r.guarded && !partial ? <span className="text-loss">No stop</span> : <>—</>;
+  if (risk == null) return unguarded(r) && !partial ? <span className="text-loss">No stop</span> : <>—</>;
   return <>{riskText(risk)}</>;
 }
 
@@ -283,7 +283,7 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
       const pos = own ?? desk.data.positions.find((p) => p.coin === o.coin && p.side === o.side && !!o.trade && p.trade === o.trade);
       const pending = o.kind === "entry";
       const exit = own && !pending;
-      orders.push({ parent: exit ? "p-" + own.id : undefined, groupId:o.groupId, tradeId:pending && o.trade ? JSON.stringify(["propr",o.trade]) : undefined, key:"o-"+o.id, href, market:o.coin, side:o.side, source:sourceOf(o.trade), price:o.price, size:o.qty, kind:o.kind,
+      orders.push({ refs:pending && o.trade ? [o.trade] : undefined, parent: exit ? "p-" + own.id : undefined, groupId:o.groupId, tradeId:pending && o.trade ? JSON.stringify(["propr",o.trade]) : undefined, key:"o-"+o.id, href, market:o.coin, side:o.side, source:sourceOf(o.trade), price:o.price, size:o.qty, kind:o.kind,
         pending, coin:!pos ? o.coin : undefined, entry:pending ? o.price : pos?.entry, mark:pos?.mark,
         stop:pending ? t?.mine?.stop ?? t?.stop : pos?.stop, target:pending ? t?.noTarget ? null : t?.mine?.target ?? t?.ticket.target : pos?.target });
     }
@@ -332,7 +332,7 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
       </div>
       {issues.length > 0 && <p role="status" className="text-xs text-amber-500">Data may be incomplete or out of date for {issues.join(", ")}.</p>}
       <BookRows rows={oneTrade<Row>(shown.map(p => ({ ...p, exits: exits.get(p.key) })), board.data)} {...props}/>
-      <BookRows rows={plans} orders {...props}/>
+      <BookRows rows={oneTrade<Row>(plans, board.data)} orders {...props}/>
       {!!unmatched.length && <details className={panel}>
         <summary className="cursor-pointer px-4 py-3 text-sm hover:bg-secondary">Unlinked orders ({unmatched.length})</summary>
         {unmatched.map(o => <Link key={o.key} className="flex flex-wrap gap-3 px-4 py-2 text-xs hover:bg-secondary" href={o.href}>

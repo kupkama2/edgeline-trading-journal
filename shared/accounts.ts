@@ -128,7 +128,7 @@ export function liveView(id: AccountId, doc: LiveRecord & Pick<ProprLive, "posit
     const open = t.state === "open";
     const pos = open ? partHeld(t, positions) : undefined;
     if (pos) mine.add(pos.id);
-    rows.push({ id: t.id, source: t.source, instrument: t.instrument, side: k.side, coin: k.coin, entry: open ? inAt(t, pos) : k.entry, stop: t.stop, target: t.mine?.target ?? (t.noTarget ? null : k.target), ...(t.gap ? { gap: t.gap } : {}), from: t.filledAt ?? t.at, riskUnit: k.risk / ((open && held(t, pos)) || wholeSize(k)), meant: { symbol: t.instrument, side: k.side, entry: t.fill ?? k.entry, stop: k.stop, target: k.target, at: t.filledAt ?? t.at } });
+    rows.push({ id: t.id, source: t.source, instrument: t.instrument, side: k.side, coin: k.coin, entry: open ? inAt(t, pos) : k.entry, stop: t.stop, target: t.mine?.target ?? (t.noTarget ? null : k.target), ...(t.gap ? { gap: t.gap } : {}), from: t.filledAt ?? t.at, riskUnit: k.risk / ((open && held(t, pos)) || wholeSize(k)), meant: { symbol: t.instrument, side: k.side, entry: t.fill ?? k.entry, stop: k.stop, target: k.target, at: t.at, to: t.filledAt ?? now, ...(t.mine || t.noTarget ? { moved: { stop: t.mine?.stop ?? t.stop, target: t.mine?.target ?? (t.noTarget ? null : k.target) } } : {}) } });
     cells[t.id] = {
       ...cells[t.id],
       refs: [{ id: t.id }],
@@ -208,8 +208,12 @@ const LIVE: LinkState[] = ["open", "order"];
 export interface HandTrade extends Meant {
   ref: string;
   account: AccountId;
+  /** Which of his accounts there. */
+  book: string;
   open: boolean;
+  /** What is on, or its order is for; and all of what it was, before any was taken off. */
   qty: number;
+  whole?: number;
   /** The stop now. */
   now: number | null;
   /** One way's cost, as a share. */
@@ -222,8 +226,6 @@ export interface Call extends Meant {
   id: string;
   source: string;
 }
-/** A call may be traded a day later at its own prices. */
-const CALL_LASTS = 24 * 3600_000;
 
 const RANK: LinkState[] = ["open", "order"];
 /** Two trades of one row on one account, as one. */
@@ -245,13 +247,14 @@ function both(a: AccountCell | undefined, b: AccountCell): AccountCell {
 /**
  * Puts what the owner placed himself with the call or the trade it is the same as: his trades on Propr that are named
  * for no call, and those the journal has of his own accounts. One of the journal's that belongs to none is not the
- * coaches': it is given back in `loose` and is in no figure.
+ * coaches': it is given back in `loose` and is in no figure. `before`: what was found by the prices earlier, which
+ * holds though the coach has changed his call since; `found` is that with what is new.
  */
-export function joinHand(views: AccountView[], hand: HandTrade[], calls: Call[], said: Said): { views: AccountView[]; loose: HandTrade[] } {
+export function joinHand(views: AccountView[], hand: HandTrade[], calls: Call[], said: Said, before: Record<string, string> = {}): { views: AccountView[]; loose: HandTrade[]; found: Record<string, string> } {
   const rows = views.flatMap((v) => v.rows.filter((r) => r.meant).map((r) => ({ id: r.id, meant: r.meant! })));
   const byHand = new Set([...rows.filter((r) => isHand(r.id)).map((r) => r.id), ...hand.map((h) => h.ref)]);
   // The journal's first: they go to a trade that is on the board, which keeps its name.
-  const all: { id: string; meant: Meant; own?: AccountId }[] = [...hand.map((h) => ({ id: h.ref, meant: h, own: h.account })), ...rows];
+  const all: { id: string; meant: Meant; own?: string }[] = [...hand.map((h) => ({ id: h.ref, meant: h, own: `${h.account} ${h.book}` })), ...rows];
   const known = new Set([...all.map((x) => x.id), ...calls.map((c) => c.id)]);
   const to = new Map<string, Ref & { row: string }>();
   const home = (id: string): string => {
@@ -266,12 +269,13 @@ export function joinHand(views: AccountView[], hand: HandTrade[], calls: Call[],
     if (home(row) !== id) to.set(id, { id, row, hand: how });
   };
   for (const x of all) if (byHand.has(x.id) && said[x.id] != null && known.has(said[x.id]!)) put(x.id, said[x.id]!, "said");
+  for (const x of all) if (byHand.has(x.id) && !to.has(x.id) && said[x.id] === undefined && calls.some((c) => c.id === before[x.id])) put(x.id, before[x.id], "guess");
   const free = (id: string) => byHand.has(id) && !to.has(id) && said[id] === undefined;
   const nearest = (list: { id: string; far: number | null }[]) => list.filter((x): x is { id: string; far: number } => x.far != null).sort((a, b) => a.far - b.far)[0]?.id;
   for (const x of all) {
     if (!free(x.id)) continue;
     // What a coach gave comes first, then a trade that is on or out somewhere. One that is to stand alone takes in no other.
-    const row = nearest(calls.map((c) => ({ id: c.id, far: sameTrade(c, x.meant, CALL_LASTS) }))) ?? nearest(all.filter((y) => y.id !== x.id && !(x.own && x.own === y.own) && said[y.id] !== null && home(y.id) !== x.id).map((y) => ({ id: y.id, far: sameTrade(y.meant, x.meant) })));
+    const row = nearest(calls.map((c) => ({ id: c.id, far: sameTrade(c, x.meant) }))) ?? nearest(all.filter((y) => y.id !== x.id && !(x.own && x.own === y.own) && said[y.id] !== null && home(y.id) !== x.id).map((y) => ({ id: y.id, far: sameTrade(y.meant, x.meant) })));
     if (row) put(x.id, home(row), "guess");
   }
   const out = views.map((v) => ({ ...v, rows: [] as AccountView["rows"], cells: { ...v.cells } }));
@@ -304,16 +308,17 @@ export function joinHand(views: AccountView[], hand: HandTrade[], calls: Call[],
     if (!view) out.push((view = { id: h.account, on: true, at: null, own: true, rows: [], cells: {} }));
     const dir = h.side === "short" ? -1 : 1;
     const cost = h.entry * 2 * h.fee;
-    const unit = (dir * (h.entry - h.stop!) + cost) * h.qty;
+    const each = Math.abs(h.entry - h.stop!) + cost;
+    const unit = each * Math.max(h.whole ?? 0, h.qty);
     const cell: AccountCell = {
       state: h.open ? "open" : "order", unit, refs: [{ id: h.ref, ...(to.get(h.ref)?.hand ? { hand: to.get(h.ref)!.hand } : {}) }],
-      ...(h.open ? { open: h.now == null ? null : (dir * (h.entry - h.now) + cost) * h.qty, at: { entry: h.entry, qty: dir * h.qty } } : { rest: unit }),
+      ...(h.open ? { open: h.now == null ? null : (dir * (h.entry - h.now) + cost) * h.qty, at: { entry: h.entry, qty: dir * h.qty } } : { rest: each * h.qty }),
     };
     view.cells[id] = both(view.cells[id], cell);
-    if (!view.rows.some((r) => r.id === id && r.coin)) view.rows = [...view.rows.filter((r) => r.id !== id), named({ id, source: "you", instrument: h.symbol, side: h.side, coin: h.symbol, entry: h.entry, stop: h.now, target: h.target, from: h.at, riskUnit: unit / h.qty, meant: h }, id)];
+    if (!view.rows.some((r) => r.id === id && r.coin)) view.rows = [...view.rows.filter((r) => r.id !== id), named({ id, source: "you", instrument: h.symbol, side: h.side, coin: h.symbol, entry: h.entry, stop: h.now, target: h.target, from: h.at, riskUnit: each, meant: h }, id)];
   }
   const order = Object.keys(ACCOUNTS);
-  return { views: out.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)), loose };
+  return { views: out.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)), loose, found: Object.fromEntries(Array.from(to.values()).filter((r) => r.hand === "guess" && calls.some((c) => c.id === home(r.row))).map((r) => [r.id, home(r.row)])) };
 }
 
 export function boardOf(views: AccountView[], loose: HandTrade[] = []): Board {

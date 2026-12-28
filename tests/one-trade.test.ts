@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { oneTrade, type Place } from "@/lib/one-trade";
+import { oneTrade, unguarded, type Place } from "@/lib/one-trade";
 
 const hl: Place = { key: "journal-7", refs: ["journal:7"], source: "Hyperliquid · Journal", side: "long", price: 100, size: 4, stop: 95, pnl: 40, r: 2 };
 const propr: Place = { key: "p-1", refs: ["me:1"], source: "Propr · Manual", side: "long", price: 101, size: 2, stop: 95, pnl: 18, r: 1.5, liveRisk: 12 };
@@ -20,6 +20,16 @@ describe("a trade that is on several accounts, on Home", () => {
     expect(oneTrade([hl, propr], board(["journal:7"], ["me:1"]))).toEqual([hl, propr]);
     const shares = { ...propr, refs: ["me:1", "c2"] };
     expect(oneTrade([hl, shares], board(["journal:7", "me:1"], ["c2"]))).toEqual([hl, shares]);
+  });
+  it("says No stop where one of its places has none", () => {
+    const [row] = oneTrade([hl, { ...propr, stop: null, liveRisk: null }], board(["journal:7", "me:1"]));
+    expect([unguarded(row), unguarded(oneTrade([hl, propr], board(["journal:7", "me:1"]))[0])]).toEqual([true, false]);
+  });
+  it("adds up plans that wait, each of all its orders", () => {
+    const leg = (price: number, size: number): Place => ({ key: `${price}`, source: "", side: "long", price, size, stop: 95 });
+    const plan = { ...hl, pnl: undefined, r: undefined, size: 1, average: 98.5, entries: [leg(100, 1), leg(98, 3)] };
+    const [row] = oneTrade([plan, { ...propr, liveRisk: undefined, pnl: undefined, r: undefined, price: 100, size: 2, entries: [leg(100, 2)] }], board(["journal:7", "me:1"]));
+    expect(row).toMatchObject({ size: 6, price: 99, liveRisk: 24 });
   });
   it("tells no risk or profit for the whole that is not known for each", () => {
     const [row] = oneTrade([hl, { ...propr, liveRisk: null, pnl: null }], board(["journal:7", "me:1"]));

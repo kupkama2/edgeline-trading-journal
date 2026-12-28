@@ -27,7 +27,7 @@ describe.skipIf(!process.env.DATABASE_URL)("the accounts' board, as the page ask
     const now = Date.now();
     const at = new Date(now - 60_000).toISOString();
     const log = (x: object) => mine.createTrade({ symbol: "ABC", direction: "long", size: 4, sizeUnit: "base", entryPrice: 100.2, initialStop: 95, initialTarget: 115, entryTime: at, status: "open", account: NAME, ...x } as never);
-    const [a, ...rest] = [await log({}), await log({ account: "Demo" }), await log({ symbol: "XYZ" })];
+    const [a, ...rest] = [await log({}), await log({ account: "Demo" }), await log({ symbol: "XYZ" }), await log({ symbol: "XYZ", status: "pending", entryPrice: 90, initialStop: 80, initialTarget: 120 })];
     ref = `journal:${a.id}`;
     await store.set("trades", "c1", JSON.stringify({ id: "c1", source: "coach-a", instrument: "ABC", status: "open", side: "long", entry: 100, stop: 95, target: 115, postedAt: at }), at);
     await store.set("meta", "proprLive", JSON.stringify({
@@ -50,7 +50,12 @@ describe.skipIf(!process.env.DATABASE_URL)("the accounts' board, as the page ask
     expect(b.rows.map((r) => [r.id, r.source])).toEqual([["c1", "coach-a"]]);
     expect(b.accounts.map((a) => [a.id, a.live])).toEqual([["propr", 1], ["hl", 1]]);
     // His other trade there is told apart; one on an account without a wallet is none of it.
-    expect(b.loose.map((h) => h.symbol)).toEqual(["XYZ"]);
+    expect(b.loose.map((h) => h.symbol)).toEqual(["XYZ", "XYZ"]);
+  });
+  it("keeps what it found though the coach changes his call", async () => {
+    const row = (await store.get("trades", "c1", true))!;
+    await store.set("trades", "c1", JSON.stringify({ ...JSON.parse(row.body), target: 140 }), new Date().toISOString());
+    expect((await board()).rows.map((r) => [r.id, r.cells.hl?.state])).toEqual([["c1", "open"]]);
   });
   it("takes his word for it, and lets it go again", async () => {
     expect((await put({ ref, to: null })).status).toBe(200);

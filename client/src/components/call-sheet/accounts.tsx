@@ -6,6 +6,7 @@ import { ACCOUNTS, type AccountCell, type AccountId, type AccountSum, type Board
 import { coachName, lastPrice } from "@shared/call-sheet-view";
 import { fmtAmount, fmtMoney } from "@shared/metrics";
 import { isHand } from "@shared/propr-desk";
+import { keptNumberFormat } from "@shared/kept-format";
 import { riskText } from "@/lib/propr-position";
 import { downColor, upColor } from "@/lib/chart-theme";
 import { useOrderMids } from "@/lib/order-mids";
@@ -27,6 +28,7 @@ export const ACCOUNTS_BOARD = ["/api/call-sheet/accounts"];
 const SHORT: Partial<Record<AccountId, string>> = { hl: "HL" };
 const heading = "text-[11px] font-semibold uppercase tracking-wider text-muted-foreground";
 const link = "text-sky-400 underline-offset-2 hover:underline";
+const priceText = keptNumberFormat("en-US", (digits) => ({ maximumSignificantDigits: digits }));
 /** Dollars at work on one account: a dash for none. */
 const usd = (n: number) => (n > 0 ? fmtAmount(n) : "—");
 export const rCount = (r: number): string => `${r.toFixed(1)}R`;
@@ -57,7 +59,7 @@ const Total = ({ name, risk, unknown, extra }: { name: string; risk: Risk; unkno
 );
 const sumGrid = "grid grid-cols-[minmax(0,1fr)_7rem_7rem] items-center gap-x-4 sm:grid-cols-[minmax(0,1fr)_9rem_9rem]";
 
-function AccountLine({ a, late }: { a: AccountSum; late: boolean }) {
+function AccountLine({ a, late, own }: { a: AccountSum; late: boolean; own: number }) {
   // Off and with nothing on it, there is nothing for an old read to get wrong.
   // With nothing running an account is read every five minutes.
   const old = !a.own && (a.on || a.live > 0 || !!a.extra) && (late || a.at == null || Date.now() - a.at > 6 * 60_000);
@@ -68,6 +70,7 @@ function AccountLine({ a, late }: { a: AccountSum; late: boolean }) {
         {!a.on && <span className={`text-xs ${a.halted ? "text-loss" : "text-muted-foreground"}`}>{a.halted ?? "off"}</span>}
         {old && <span className="text-xs text-amber-500" title="These figures may be out of date">{a.at == null ? "not read since the server started" : `read ${fmtCallTime(a.at / 1000)}`}</span>}
         {!!a.extra && <span className="text-xs text-muted-foreground" title="On the account, but not followed by Edgeline: not in these figures">{a.extra} not followed</span>}
+        {own > 0 && <span className="text-xs text-muted-foreground" title="Your own trades that are no coach's: not in these figures">{own} of your own</span>}
       </span>
       <span>{usd(a.open)}{a.unknown > 0 && <span className="text-loss"> +?</span>}</span>
       <span>{usd(a.waiting)}</span>
@@ -79,7 +82,7 @@ function AccountLine({ a, late }: { a: AccountSum; late: boolean }) {
 function mayJoin(b: Board, row: BoardRow): { ref: string; says: string }[] {
   const name = (s: string) => s.replace(/^[a-z]+:/, "").toUpperCase();
   const fits = (s: string, side: string) => name(s) === name(row.instrument) && side === row.side;
-  const says = (id: AccountId, entry: number) => `${ACCOUNTS[id]} · ${entry.toLocaleString("en-US", { maximumSignificantDigits: 7 })}`;
+  const says = (id: AccountId, entry: number) => `${ACCOUNTS[id]} · ${priceText(entry, 7)}`;
   return [
     ...b.loose.filter((h) => fits(h.symbol, h.side)).map((h) => ({ ref: h.ref, says: says(h.account, h.entry) })),
     ...b.rows.filter((r) => r.id !== row.id && isHand(r.id) && fits(r.instrument, r.side)).map((r) => ({ ref: r.id, says: says("propr", r.entry) })),
@@ -105,10 +108,9 @@ function Row({ row, ids, mark, sheet, go, others }: { others: { ref: string; say
     mutationFn: (x: { ref: string; to: string | null }) => apiRequest("POST", ACCOUNTS_BOARD[0], x),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ACCOUNTS_BOARD }),
   });
-  const several = ids.reduce((n, id) => n + (row.cells[id]?.refs?.length ?? 0), 0) > 1;
   const act = (id: AccountId, r: Ref) => (
     <span key={r.id} className="inline-flex items-center gap-3">
-      {several && r.hand && <button type="button" disabled={move.isPending} onClick={() => move.mutate({ ref: r.id, to: null })} className="text-muted-foreground hover:text-foreground hover:underline" title="Take it out of this trade">Not this trade</button>}
+      {r.hand && r.id !== row.id && <button type="button" disabled={move.isPending} onClick={() => move.mutate({ ref: r.id, to: null })} className="text-muted-foreground hover:text-foreground hover:underline" title="Take it out of this trade">Not this trade</button>}
       <a href={refHref(id, r.id)} className={link}>Manage</a>
     </span>
   );
@@ -219,7 +221,7 @@ export default function AccountsSection({ sheet, go }: SectionProps) {
           <Total name="Open" risk={b.open} unknown={b.accounts.reduce((n, a) => n + a.unknown, 0)} extra={b.extra} />
           <Total name="Waiting" risk={b.waiting} />
         </div>
-        {b.accounts.map((a) => <AccountLine key={a.id} a={a} late={late} />)}
+        {b.accounts.map((a) => <AccountLine key={a.id} a={a} late={late} own={b.loose.filter((h) => h.account === a.id).length} />)}
       </div>
       {group("Open", "open", "Total")}
       {group("Orders", "order", "Total")}
