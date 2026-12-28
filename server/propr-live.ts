@@ -199,7 +199,7 @@ async function holding(doc: ProprLive, account: string, t: LiveTrade, listing: P
   return { pos: partOf(t, whole), spent: ownQty(t) === 0 };
 }
 
-const coachTrade = (body: string, id: string): CoachTrade | null => {
+export const coachTrade = (body: string, id: string): CoachTrade | null => {
   try {
     return { ...(JSON.parse(body) as CoachTrade), id };
   } catch {
@@ -578,10 +578,11 @@ export async function placed(
   read: OtherReader,
   now: number,
   /** The account it is for: how its markets are read, and whether those beside crypto are on. Propr, unless said. */
-  on: { market: (coin: string, mid: (coin: string) => Promise<number>, fee?: number) => Promise<ProprMarket | null>; other: boolean } = { market: (coin, mid, fee) => marketOf(doc.account!, coin, mid, fee), other: otherOn(doc) },
+  on: { market: (coin: string, mid: (coin: string) => Promise<number>, fee?: number) => Promise<ProprMarket | null>; other: boolean; /** Pushed through by the owner: nothing is waited for. */ now?: true } = { market: (coin, mid, fee) => marketOf(doc.account!, coin, mid, fee), other: otherOn(doc) },
 ): Promise<{ c: CoachTrade; market: ProprMarket | null; gap?: number } | Waits> {
   /** Not yet: its own condition is unmet (and remembered once met), or price is far from the entry. `x` is the call in this market's prices. */
   const waits = async (x: CoachTrade, px: number, coin: string): Promise<Waits | null> => {
+    if (on.now) return null;
     if (proprHeld(c)) return { waits: true, cond: "held for your plan" };
     if (x.status === "planned" && x.condBad) return { waits: true, cond: "your condition does not read: say it again" };
     const f = x.status === "planned" ? firstOf(x) : null;
@@ -905,7 +906,7 @@ let aheadMs = 1_500;
 export const setAhead = (ms: number): void => void (aheadMs = ms);
 export const proprReadAt = (): number => readAt;
 /** A call without the target of the owner's that he has since taken away on its trade. */
-const untargeted = (doc: ProprLive, c: CoachTrade): CoachTrade => {
+export const untargeted = (doc: ProprLive, c: CoachTrade): CoachTrade => {
   const when = doc.untarget?.[c.id];
   const own = ownOf(c);
   return when != null && own.target != null && !(Date.parse(own.at?.target ?? "") > when) ? { ...c, own: { ...own, target: undefined } } : c;
@@ -1155,14 +1156,14 @@ async function pass(now: number): Promise<void> {
       const away = !hand && !level && px > 0 && !t.ticket.market && Math.abs(px - t.ticket.entry) > PROPR_LIMITS.leave * px ? AWAY : null;
       // The coach got in while ours waited, or an order at the price did not fill: looked at again, at the price now.
       // Not a zone worked in parts: its first order rests at the zone's edge whether or not he is in.
-      const late = t.state === "resting" && !level && !t.ticket.rungs && call?.status === "open" && now - t.at > 60_000 ? AGAIN[1] : null;
+      const late = t.state === "resting" && !level && !t.forced && !t.ticket.rungs && call?.status === "open" && now - t.at > 60_000 ? AGAIN[1] : null;
       // A breakout's order at the price of a minute ago that did not fill: looked at again, at the price now.
-      const unfilled = t.state === "resting" && !level && t.ticket.market && call?.status === "planned" && now - t.at > 60_000 ? "did not fill" : null;
+      const unfilled = t.state === "resting" && !level && t.ticket.market && (call?.status === "planned" || t.forced) && now - t.at > 60_000 ? "did not fill" : null;
       const full = crowded.has(t.id) ? FULL : null;
       // Another size by the owner's word, or for how clear the call reads now: that one only when it goes straight out again.
       // Not for a new size of its coach: that counts from the next call on.
-      const resized = t.state === "resting" && !level && !hand && ((doc.scale?.[t.id] ?? 1) !== (t.scale ?? 1) || (t.ticket.coin.includes(":") && call != null && clearCall(call) !== !!t.clear && (await otherSize(t, call)))) ? AGAIN[4] : null;
-      const early = t.state === "resting" && !level && unsure(call) ? AGAIN[2] : null;
+      const resized = t.state === "resting" && !level && !hand && !t.forced && ((doc.scale?.[t.id] ?? 1) !== (t.scale ?? 1) || (t.ticket.coin.includes(":") && call != null && clearCall(call) !== !!t.clear && (await otherSize(t, call)))) ? AGAIN[4] : null;
+      const early = t.state === "resting" && !level && !t.forced && unsure(call) ? AGAIN[2] : null;
       const listing = await listed.of(t.ticket.coin).catch((err) => {
         sight.unread = err;
         throw err;
@@ -1305,9 +1306,12 @@ async function pass(now: number): Promise<void> {
     (doc.taken ??= {})[t.id] = { openedAt: String(calls.get(t.id)!.openedAt), was: { id: t.id, at: new Date(now).toISOString(), source: t.source, instrument: t.instrument, side: t.ticket.side, ticket: null, why: TIMED_OUT } };
   }
   if (back.size) {
-    for (const t of doc.trades) if (back.has(t.id) && t.how === "did not fill") (doc.unfilled ??= {})[t.id] = (doc.unfilled[t.id] ?? 0) + 1;
+    // Pushed through by the owner and not filled: what had been decided on the call stands again.
+    const again = doc.trades.flatMap((t) => (back.has(t.id) && t.forced?.was ? [t.forced.was] : []));
+    for (const t of doc.trades) if (back.has(t.id) && t.forced) tell(`${t.ticket.coin} ${t.ticket.side}, sent by you, is off: ${t.how}`);
+    for (const t of doc.trades) if (back.has(t.id) && !t.forced && t.how === "did not fill") (doc.unfilled ??= {})[t.id] = (doc.unfilled[t.id] ?? 0) + 1;
     doc.trades = doc.trades.filter((t) => !back.has(t.id));
-    doc.decisions = doc.decisions.filter((d) => !back.has(d.id));
+    doc.decisions = [...again, ...doc.decisions.filter((d) => !back.has(d.id))];
   }
   // Put aside as a breakout before those were traded: looked at again. How it stood then is not known, so it is
   // not taken as one that was seen short of its entry.

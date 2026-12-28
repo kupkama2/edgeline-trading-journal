@@ -178,6 +178,8 @@ export interface LiveTrade {
   cancelOnly?: true;
   /** That happened: what had filled stays on, and nothing more of the trade goes out. */
   noMore?: true;
+  /** Pushed through by the owner, whatever kept it out: the press it came from, and what had been decided on the call, which stands again if this does not fill. */
+  forced?: { key: string; was?: ProprDecision };
   /** Why it is being closed or cancelled, and in the end why it ended. */
   how?: string;
   /** Dollars, fees taken off, once done. */
@@ -727,7 +729,7 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
     else if (over || !c) drop = "the coach is out";
     // Once some of a zone is on, the price written for his entry may be his fill: only the side says it is another trade.
     else if (!plan || plan.side !== t.ticket.side || (entry && isLive(entry) && (plan.entry !== t.plan.entry || (filled === 0 && plan.stop !== t.plan.stop && c?.status === "planned")))) drop = "the coach changed it";
-    else if (tooOld(c, t.posted, nowMs, inAt) || ranOut(c, nowMs, inAt)) drop = TIMED_OUT;
+    else if (!t.forced && (tooOld(c, t.posted, nowMs, inAt) || ranOut(c, nowMs, inAt))) drop = TIMED_OUT;
     // Some came off at his first target: what has not filled by now would fill at the stop.
     else if (t.took.includes(AT_FIRST)) drop = "past his first target";
     // A zone still waiting whole while the coach, in, takes some off or moves his stop: no longer the trade he entered.

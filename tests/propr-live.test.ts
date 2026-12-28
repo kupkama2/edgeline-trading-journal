@@ -5769,6 +5769,86 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       expect(fake.on).toEqual([]);
     });
 
+    it("pushes a skipped call through at the owner's dollars, once, and follows the coach from there", async () => {
+      await begin();
+      // Three quarters of the way from the coach's entry to his stop: skipped.
+      mids.ABC = "101.2";
+      await put(fresh({ status: "open", entry: 104, stop: 100, target: 115 }));
+      await tick();
+      expect((await doc()).decisions[0]).toMatchObject({ id: "t1", ticket: null, why: expect.stringMatching(/stop/) });
+      const act = { do: "take", id: "t1", risk: 25 } as const;
+      expect((await desk.deskCheck(act)).line).toMatch(/^ABC long [\d.]+ at the market · stop 100 · target 115 · risk \$(24\.\d\d|25\.00)$/);
+      expect(fake.orders).toEqual([]);
+      await expect(desk.deskCheck({ ...act, risk: 5 })).rejects.toThrow(/risk can be/);
+      await expect(desk.deskCheck({ ...act, id: "nope" })).rejects.toThrow(/not a coach's call/);
+      const one = nonce();
+      expect(await desk.deskDo(act, one)).toBe("Sent.");
+      expect(await desk.deskDo(act, one)).toBe("Already sent.");
+      await expect(desk.deskDo(act, nonce())).rejects.toThrow(/on already|out already/);
+      expect(fake.entries).toHaveLength(1);
+      await tick();
+      await tick();
+      const t = (await doc()).trades[0];
+      expect(t).toMatchObject({ id: "t1", source: "coach-a", state: "open", stop: 100 });
+      expect(t.ticket.risk).toBeLessThanOrEqual(25);
+      expect((await doc()).trades).toHaveLength(1);
+      // The coach is out, and so is it.
+      await put(fresh({ status: "closed", entry: 104, stop: 100, target: 115 }));
+      for (let i = 0; i < 5; i++) await tick();
+      expect((await doc()).trades[0]).toMatchObject({ state: "done", how: "the coach is out" });
+      await expect(desk.deskDo(act, nonce())).rejects.toThrow(/traded already/);
+    });
+
+    it("pushes a call through whose condition is not met or that is held, and keeps it on", async () => {
+      await begin();
+      await put(fresh({ entry: 99, triggerPrice: 110, triggerDir: "above", hold: true } as never));
+      await tick();
+      expect((await doc()).waiting).toHaveLength(1);
+      expect(await desk.deskDo({ do: "take", id: "t1", risk: 25 }, nonce())).toBe("Sent.");
+      for (let i = 0; i < 4; i++) await tick();
+      expect((await doc()).trades[0]).toMatchObject({ id: "t1", state: "open", stop: 95 });
+      expect((await doc()).trades[0].how).toBeUndefined();
+      expect(fake.positions).toHaveLength(1);
+    });
+
+    it("refuses a push where price is past the stop or target, there is no stop, or the coin is taken the other way", async () => {
+      await begin();
+      const take = async (x: object) => {
+        await put(fresh({ hold: true, ...x } as never));
+        return desk.deskDo({ do: "take", id: "t1", risk: 25 }, nonce());
+      };
+      await expect(take({ entry: 110, stop: 105, target: 120 })).rejects.toThrow(/past the stop/);
+      await expect(take({ entry: 95, stop: 90, target: 100 })).rejects.toThrow(/past the target/);
+      await expect(take({ stop: undefined })).rejects.toThrow(/no usable entry and stop/);
+      await expect(take({ status: "closed" })).rejects.toThrow(/coach is out/);
+      // His stop, moved past the price since, would close it at once.
+      await expect(take({ status: "open", entry: 100, stop: 95, events: [{ at: iso(Date.now() - 1000), kind: "stop", price: 104 }] })).rejects.toThrow(/past the stop/);
+      expect(fake.orders).toEqual([]);
+      expect(await desk.deskDo({ do: "open", market: "ABC", side: "long", stop: 95 }, nonce())).toBe("Sent.");
+      await tick();
+      await expect(take({ side: "short", entry: 102, stop: 110, target: 80 })).rejects.toThrow(/opposes the long/);
+      await press("stop");
+      await expect(take({})).rejects.toThrow(/Propr is off/);
+    });
+
+    it("puts the call back as it was when a push does not fill in a minute", async () => {
+      await begin();
+      mids.ABC = "101.2";
+      await put(fresh({ status: "open", entry: 104, stop: 100, target: 115 }));
+      await tick();
+      const why = (await doc()).decisions[0].why;
+      // Nobody sells at that price.
+      fake.mark = 200;
+      expect(await desk.deskDo({ do: "take", id: "t1", risk: 25 }, nonce())).toBe("Sent.");
+      await tick();
+      expect(fake.on.length).toBeGreaterThan(0);
+      await m.proprLiveTick(now() + 90_000);
+      await m.proprLiveTick(now() + 110_000);
+      expect((await doc()).trades).toEqual([]);
+      expect((await doc()).decisions[0]).toMatchObject({ id: "t1", ticket: null, why });
+      expect(fake.on).toEqual([]);
+    });
+
     it("goes in at the market with its stop, and refuses what the rules refuse", async () => {
       await begin();
       const at = (x: object) => desk.deskCheck({ do: "open", market: "ABC", side: "long", stop: 95, ...x } as never);

@@ -636,6 +636,45 @@ function laddered(t: CoachTrade, plan: { side: "long" | "short"; entry: number; 
   return { ticket: { coin: m.coin, side: plan.side, entry: z.entry, stop: z.stop, target: z.target, ...(two ? { part: hlPrice(two.first, m.szDecimals) } : {}), size: z.size, risk: Math.round(loss * 100) / 100, ...(share === 1 ? {} : { share }), ...(inside ? { market: true as const } : {}), rungs }, why: null };
 }
 
+/** The least the owner may push a call through with, in dollars. */
+export const TAKE_MIN = 10;
+/**
+ * A call the owner pushes through himself, whatever kept it out (price near the stop, a condition not met, held, seen
+ * late): in at the price now, for `risk` dollars at the stop, fees in and out included. What stays are the things no
+ * wish changes: a stop on the losing side of price, a target still ahead, and a coin the account can take it on.
+ * `room`: the most dollars the position may come to; a larger one is cut to that.
+ */
+export function takeNow(t: CoachTrade, m: ProprMarket | null, risk: number, book: ProprBook, nowMs: number, room = Infinity): { ticket: ProprTicket | null; why: string | null } {
+  const plan = pilotPlan(t);
+  if (!plan) return no(NO_PLAN);
+  if (t.status !== "planned" && t.status !== "open") return no("the coach is out");
+  if (saidSec(t) == null) return no("no time on the call");
+  if (!m || (HL_TRADFI[t.instrument] && !m.other)) return no("not a market it trades");
+  if (!(m.mid > 0)) return no("no live price");
+  const long = plan.side === "long";
+  const dir = long ? 1 : -1;
+  // Where he has moved his stop since, that is the one it would be closed at.
+  const his = t.stopBy === "you" ? null : stopAt(stopPath({ ...t, own: undefined }), nowMs / 1000);
+  const moved = his != null && his > 0 && dir * (his - plan.stop) > 0;
+  const stop = moved ? his : plan.stop;
+  if (dir * (m.mid - stop) <= 0) return no("price is past the stop");
+  if (plan.target != null && dir * (m.mid - plan.target) >= 0) return no("price is past the target");
+  const taken = sideTaken(book, m.coin, plan.side, t, plan);
+  if (taken) return no(taken);
+
+  const entry = hlPrice(m.mid * (1 + dir * PROPR_LIMITS.cross), m.szDecimals);
+  if (m.other && Math.abs(entry - stop) / entry > 0.8 / (m.leverage ?? 1)) return no("the stop is past where it would be closed for want of margin");
+  // Out on a candle's close, the stop on the book is the wider one: the dollars are what is lost there.
+  const soft = m.other || moved || t.stopBy === "you" ? null : closeStop(t);
+  const last = soft ? hlPrice(soft.hard, m.szDecimals) : hlPrice(stop, m.szDecimals);
+  const per = Math.abs(entry - last) + entry * 2 * (m.other?.fee ?? PROPR_FEE);
+  const size = Math.min(risk / per, Math.max(0, room) / entry);
+  const two = twoTargets(t);
+  const z = sizeHlPlan({ asset: 0, szDecimals: m.szDecimals, long, entry, stop, target: two?.last ?? plan.target, risk: size * Math.abs(entry - hlPrice(stop, m.szDecimals)) });
+  if (z.problems.length) return no(room < HL_MIN_NOTIONAL ? "needs too much margin" : z.problems[0]);
+  return { ticket: { coin: m.coin, side: plan.side, entry: z.entry, stop: z.stop, target: z.target, ...(two ? { part: hlPrice(two.first, m.szDecimals) } : {}), size: z.size, risk: Math.round(z.size * per * 100) / 100, market: true }, why: null };
+}
+
 /* -------------------------------- the orders ------------------------------- */
 
 export interface ProprOrder {
