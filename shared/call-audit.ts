@@ -82,7 +82,9 @@ export function pilotOutcome(id: string, t: CoachTrade | undefined, doc: PilotDo
   return { state: "none", status: "No record", detail };
 }
 
-export function proprOutcome(id: string, t: CoachTrade | undefined, doc: ProprLive | null, enabled: boolean, now: number): Outcome {
+/** What is read of the record of an account that Edgeline sends to: Propr's, or one kept in the same words. */
+export type LiveRecord = Pick<ProprLive, "on" | "halted" | "trades" | "decisions" | "waiting">;
+export function proprOutcome(id: string, t: CoachTrade | undefined, doc: LiveRecord | null, enabled: boolean, now: number): Outcome {
   const trade = doc?.trades?.find(x => x.id === id);
   const d = doc?.decisions?.find(x => x.id === id);
   const w = doc?.waiting?.find(x => x.id === id);
@@ -119,7 +121,7 @@ export type CallLink = { state: LinkState; why?: string; /** Of a paper trade: i
 /** By the call's id. A record that is not kept at all is null: nothing can be said of any call then. */
 export type CallLinks = { pilot: Record<string, CallLink> | null; propr: Record<string, CallLink> | null };
 
-export function callLinks(pilot: PilotDoc | null, live: ProprLive | null, on: { pilot: boolean; propr: boolean }, now: number): CallLinks {
+export function callLinks(pilot: PilotDoc | null, live: LiveRecord | null, on: { pilot: boolean; propr: boolean }, now: number): CallLinks {
   const all = <T extends { id: string }>(lists: (T[] | undefined)[], one: (id: string) => CallLink) => {
     const out: Record<string, CallLink> = {};
     for (const { id } of lists.flatMap((l) => l ?? [])) out[id] ??= one(id);

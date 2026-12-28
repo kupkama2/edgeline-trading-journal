@@ -42,7 +42,7 @@ import { accounts, callSheetStore, storageFor } from "./storage";
 import { sendTelegram } from "./telegram";
 
 const LOCK = 7_205_513;
-const enabled = () => process.env.COACH_HL !== "off";
+export const coachHlOn = () => process.env.COACH_HL !== "off";
 const said = (err: unknown) => String((err as Error)?.message ?? err).slice(0, 200);
 const usd = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(n).toFixed(2)}`;
 const tell = (text: string): void => void sendTelegram(`Hyperliquid coaches: ${text}`).catch(() => false);
@@ -1077,7 +1077,7 @@ let busy = false;
 let failing = 0;
 /** One pass. True when it was made, false when another server was in one. */
 export async function coachHlTick(now = Date.now()): Promise<boolean> {
-  if (!enabled()) return false;
+  if (!coachHlOn()) return false;
   again = soonAgain = false;
   return (await alone(async () => (await pass(now), true))) === true;
 }
@@ -1275,12 +1275,12 @@ export function registerCoachHlRoutes(app: Express): void {
   app.get("/api/call-sheet/hl-coach", async (_req: Request, res: Response) => {
     res.setHeader("Cache-Control", "private, no-cache");
     const d = (await readHl()) ?? emptyHlCoach();
-    res.json({ enabled: enabled(), on: d.on, test: d.test ?? null, other: !!d.other, equity: d.equity ?? null, at: d.readAt ?? null, risk: { ...HL_COACHES, ...d.risk }, positions: d.trades.some((t) => t.state === "open") ? d.positions ?? [] : [], trades: d.trades, decisions: d.decisions.filter((x) => !x.ticket), waiting: d.on ? d.waiting ?? [] : [] });
+    res.json({ enabled: coachHlOn(), on: d.on, test: d.test ?? null, other: !!d.other, equity: d.equity ?? null, at: d.readAt ?? null, risk: { ...HL_COACHES, ...d.risk }, positions: d.trades.some((t) => t.state === "open") ? d.positions ?? [] : [], trades: d.trades, decisions: d.decisions.filter((x) => !x.ticket), waiting: d.on ? d.waiting ?? [] : [] });
   });
   app.post("/api/call-sheet/hl-coach", async (req: Request, res: Response) => {
     const want = press.safeParse(req.body);
     if (!want.success) return res.status(400).json({ message: "That cannot be read." });
-    if (!enabled()) return res.status(409).json({ message: "Switched off on the server." });
+    if (!coachHlOn()) return res.status(409).json({ message: "Switched off on the server." });
     try {
       const done = await until(() => alone(() => pressed(want.data)));
       if (!done) return res.status(409).json({ message: "Busy. Try again." });
