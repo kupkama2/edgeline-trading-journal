@@ -4522,6 +4522,27 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     }
     expect(crashed).toEqual([]);
   });
+  it("does not begin what had asked before the work whose lock dropped was under way", async () => {
+    const { sql } = await import("../server/db");
+    // One connection left, so that the second waits for it past its first look.
+    const kept = await Promise.all(Array.from({ length: sql.options.max - 1 }, () => sql.reserve()));
+    let end = () => {};
+    try {
+      const held = new Promise<void>((r) => (end = r));
+      let begun = false;
+      const first = m.alone(async () => ((begun = true), await held, "first"));
+      const second = m.alone(async () => "beside it");
+      await vi.waitFor(() => expect(begun).toBe(true));
+      await kept[0]`SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND objid = 7205512`;
+      expect(await second).toBeNull();
+      end();
+      expect(await first).toBe("first");
+    } finally {
+      end();
+      kept.forEach((c) => c.release());
+    }
+    expect(await m.alone(async () => "after it")).toBe("after it");
+  });
   it("keeps a part that fills while an older ladder is taken back for its wider stop", async () => {
     await begin();
     await put(fresh({ id: "cs", source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115, invalidation: "H4 close below 92" } as never));

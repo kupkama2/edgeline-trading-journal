@@ -126,7 +126,8 @@ describe.skipIf(!DB)("a cut database connection", () => {
       Object.assign(w, { cutOn: what === "lock" ? "pg_try_advisory_xact_lock" : "cut every wire", cutAll: true, gently });
       return run("lock-cut-child", through(w.port), what);
     };
-    const ends = await Promise.all([cut("lock", false), cut("lock", true), cut("work", false), cut("work", true)]);
+    // One after another: they ask for the same lock.
+    const ends = [await cut("lock", false), await cut("lock", true), await cut("work", false), await cut("work", true)];
     const [lock, work] = ["rejected", "ended: done"].map((x) => ({ code: 0, out: `${x}\nalive\n` }));
     expect(ends).toEqual([lock, lock, work, work]);
   }, 30_000);
