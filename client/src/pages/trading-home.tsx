@@ -306,7 +306,7 @@ function bookOf(shown: Row[], waiting: Row[], board?: Board) {
 }
 
 /** On the Terminal: the trade it was opened with, as its row stands now. Null once it is no longer there. */
-export function HomeTradeFeed({ trade, onView }: { trade: Pick<TradeView, "key" | "refs">; onView: (v: TradeView | null) => void }) {
+export function HomeTradeFeed({ trade, onView }: { trade: Pick<TradeView, "key" | "refs" | "market" | "gap">; onView: (v: TradeView | null) => void }) {
   const { board, isPublic, positions, orders, loading, issues } = useHomeRows(true);
   const book = bookOf(positions, orders, board);
   const view = isPublic ? null : viewOf(trade, book.open, book.waiting, issues) ?? (loading ? undefined : null);

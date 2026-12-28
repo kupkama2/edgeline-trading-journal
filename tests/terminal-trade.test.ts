@@ -58,6 +58,22 @@ it("follows a waiting trade to its position when it fills", () => {
   expect(viewOf(was, [], [plan], [])?.position?.ahead).toBe(true);
   expect(viewOf(was, [row({})], [], [])).toMatchObject({ key: "p-1", position: { ahead: false } });
 });
+it("keeps the chart's own prices when the row changes its market", () => {
+  const x = { side: "long", price: 6000, stop: 5980, target: 6100 };
+  const was = tradeView(row({ ...x, key: "plan", market: "xyz:SP500", pending: true }), true);
+  const filled = row({ ...x, market: "ES", gap: 42 });
+  const now = viewOf(was, [filled], [], [])!;
+  expect(now).toMatchObject({ market: "xyz:SP500", position: { entry: 6000, stop: 5980, target: 6100 }, parts: [{ entry: 6000, stop: 5980 }] });
+  expect(now.levels.map((l) => l.price)).toEqual([6000, 5980, 6100]);
+  // And on: asked again from there, still the same.
+  expect(viewOf(now, [filled], [], [])?.position?.stop).toBe(5980);
+  // Opened on the future's chart it stays in the future's prices.
+  expect(viewOf(tradeView(filled, false), [filled], [], [])?.position?.stop).toBe(6022);
+});
+it("knows the Terminal's own box while its stop is being moved", () => {
+  const moving = { side: "short", entry: 820, stop: 850, was: { entry: 820, stop: 865 } };
+  expect(beside(short, [], [moving]).position).toBeNull();
+});
 it("says when an account it is on did not answer", () => {
   const was = { key: "p-1", refs: ["a"] };
   expect(viewOf(was, [row({})], [], ["Propr"])?.stale).toBe(true);

@@ -12,6 +12,9 @@ export type TradeView = {
   key: string;
   /** What its accounts call it, to know it again when its row changes. */
   refs?: string[];
+  /** The market its prices are in, and what those are above its account's own. */
+  market?: string;
+  gap?: number;
   /** Its entry and stop on each account it is on. */
   parts?: { entry: number; stop: number | null }[];
   side: string; source: string; r?: number | null; /** Its account did not answer: as last read. */ stale?: boolean; position: ChartPosition | null; levels: ChartLevel[];
@@ -37,9 +40,10 @@ export function ownLines(levels: ChartLevel[], position: ChartPosition | null): 
 
 const same = (a: number, b: number) => Math.abs(a - b) <= Math.abs(b) * 1e-6;
 /** What the Terminal adds for the trade: nothing it already draws itself, as it does for its own positions. */
-export function beside(trade: TradeView, lines: readonly { price: number }[], boxes: readonly { side: string; entry: number; stop: number }[]) {
+export function beside(trade: TradeView, lines: readonly { price: number }[], boxes: readonly { side: string; entry: number; stop: number; was?: { entry: number; stop: number } | null }[]) {
   const { position } = trade;
-  const drawn = boxes.some((b) => b.side === trade.side && trade.parts?.some((p) => same(b.entry, p.entry) && p.stop != null && same(b.stop, p.stop)));
+  // A box with a change waiting is known by what its account still holds.
+  const drawn = boxes.some((b) => b.side === trade.side && [b, b.was].some((x) => x && trade.parts?.some((p) => same(x.entry, p.entry) && p.stop != null && same(x.stop, p.stop))));
   if (drawn) return { lines: [], position: null };
   return {
     lines: ownLines(trade.levels, position).filter((l) => !lines.some((x) => same(x.price, l.price))).map((l) => ({ ...l, guest: true })),

@@ -19,7 +19,7 @@ export function tradeView(r: Row, orders: boolean): TradeView {
   const c = onChart(r);
   const box = homePosition(c, orders);
   return {
-    key: r.key, refs: refsOf(r),
+    key: r.key, refs: refsOf(r), market: r.market, gap: r.gap,
     parts: (r.places ?? r.entries ?? [r]).map(onChart).flatMap(p => p.price == null ? [] : [{ entry:p.price, stop:p.stop ?? null }]),
     side: r.side === "buy" ? "long" : r.side === "sell" ? "short" : r.side, source: r.source, r: r.r,
     position: box && r.initialRisk && r.size ? {...box, riskUnit:r.initialRisk/r.size} : box,
@@ -33,11 +33,18 @@ export function tradeView(r: Row, orders: boolean): TradeView {
   };
 }
 
+/** The row in the prices of the chart it was opened on. An order waits under its own market, and its position is named by the coach's future, a gap away. */
+function pricedAs(r: Row, was: Pick<TradeView, "market" | "gap">): Row {
+  if (was.market == null || r.market === was.market) return r;
+  const as = (x: Row): Row => ({ ...x, market: was.market!, gap: was.gap });
+  return { ...as(r), places: r.places?.map(as), entries: r.entries?.map(as) };
+}
+
 /**
  * A trade opened earlier, as it stands now: by its row, or by its own name where the row became another, as when it
  * filled. `stale` when an account it is on did not answer.
  */
-export function viewOf(was: Pick<TradeView, "key" | "refs">, open: Row[], waiting: Row[], issues: string[]): TradeView | null {
+export function viewOf(was: Pick<TradeView, "key" | "refs" | "market" | "gap">, open: Row[], waiting: Row[], issues: string[]): TradeView | null {
   const named = (r: Row) => refsOf(r).some(x => was.refs?.includes(x));
   const find = (is: (r: Row) => boolean) => {
     const on = open.find(is);
@@ -47,5 +54,5 @@ export function viewOf(was: Pick<TradeView, "key" | "refs">, open: Row[], waitin
   const { row, waits } = byKey.row ? byKey : find(named);
   if (!row) return null;
   const stale = (row.places ?? [row]).some(p => issues.some(i => p.source.startsWith(i) || p.source.endsWith(i)));
-  return { ...tradeView(row, waits), stale };
+  return { ...tradeView(pricedAs(row, was), waits), stale };
 }
