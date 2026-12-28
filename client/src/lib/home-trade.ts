@@ -1,12 +1,14 @@
 /** A row of Home: an open or waiting trade, and how a chart draws it, there and on the Terminal. */
 import { downColor, upColor } from "./chart-theme";
 import { homePosition } from "./home-position";
+import { gapOn, placeName } from "./one-trade";
+import type { ChartLevel } from "@/components/call-sheet/call-chart";
 import type { Opener } from "@shared/opened-by";
 import type { Venue } from "./open-risk";
 import type { ManagedPosition } from "./propr-position";
 import type { DeskPick, TradeView } from "./terminal-trade";
 
-export type Row = { /** Whose money it is, and where. */ venue?: Venue; /** What it was sent to risk: its 1R. */ unit?: number; /** What closing it costs, as a share of what it is worth. */ fee?: number; /** Its price is not of now. */ old?: boolean; /** The Terminal's own trade it is. */ desk?: DeskPick; refs?: string[]; /** Who opened it, as its own account tells; not said: the owner. */ by?: Opener[]; places?: Row[]; management?: ManagedPosition; liveRisk?:number|null; initialRisk?:number; guarded?: boolean; extraTargets?: number[]; average?: number; entries?: Row[]; multiplier?: number; tradeId?: string; groupId?: string; gap?: number; parent?: string; exits?: Row[]; pending?: boolean; ticker?: string; coin?: string; short?: boolean; entry?: number | null; r?: number | null; stop?: number | null; target?: number | null; key: string; market: string; side: string; source: string; price: number | null; size: number | null; href: string; pnl?: number | null; mark?: number; kind?: string };
+export type Row = { /** Whose money it is, and where. */ venue?: Venue; /** What it was sent to risk: its 1R. */ unit?: number; /** What closing it costs, as a share of what it is worth. */ fee?: number; /** Its price is not of now. */ old?: boolean; /** Of its places, the one whose result and prices it shows. */ lead?: string; /** The Terminal's own trade it is. */ desk?: DeskPick; refs?: string[]; /** Who opened it, as its own account tells; not said: the owner. */ by?: Opener[]; places?: Row[]; management?: ManagedPosition; liveRisk?:number|null; initialRisk?:number; guarded?: boolean; extraTargets?: number[]; average?: number; entries?: Row[]; multiplier?: number; tradeId?: string; groupId?: string; gap?: number; parent?: string; exits?: Row[]; pending?: boolean; ticker?: string; coin?: string; short?: boolean; entry?: number | null; r?: number | null; stop?: number | null; target?: number | null; key: string; market: string; side: string; source: string; price: number | null; size: number | null; href: string; pnl?: number | null; mark?: number; kind?: string };
 export const orderName = (kind = "order") => kind.includes("limit") ? "Limit" : kind[0].toUpperCase() + kind.slice(1);
 /** The row in its chart's prices: a coach quotes the future, a gap away from the market the trade is in. */
 export const onChart = <R extends Row>(r: R): R => {
@@ -16,22 +18,53 @@ export const onChart = <R extends Row>(r: R): R => {
 };
 export const isStop = (kind?: string) => !!kind?.includes("stop");
 const refsOf = (r: Row) => (r.places ?? r.entries ?? [r]).flatMap(p => p.refs ?? []);
+/** The lines of a trade on one account, in the chart's prices. */
+function linesOf(r: Row, orders: boolean): ChartLevel[] {
+  const c = onChart(r);
+  return [
+    ...(r.entries ?? [r]).map(e => onChart({ ...e, gap: r.gap })).flatMap((e,i) => e.price == null ? [] : [{price:e.price, title:(r.entries?.length ?? 0) > 1 ? "Entry " + (i+1) : "Entry", color:"#94a3b8", keep:true}]),
+    ...(r.extraTargets ?? []).map((price,i) => ({price, title:"TP " + (i+2), color:upColor(), keep:true})),
+    ...(r.exits ?? []).filter(e => e.price !== r.stop && e.price !== r.target && e.price != null).map(e => ({price:e.price! + (r.gap ?? 0), title:orderName(e.kind), color:isStop(e.kind) ? downColor() : upColor(), keep:true})),
+    ...(c.stop == null || (orders && c.price === c.stop) ? [] : [{price:c.stop, title:"SL", color:downColor(), keep:true}]),
+    ...(c.target == null || (orders && c.price === c.target) ? [] : [{price:c.target, title:"TP", color:upColor(), keep:true}]),
+  ];
+}
+/** The accounts in as few words as tell them apart: a line's label has little room. */
+function namesOf(places: Row[]): string[] {
+  const short = places.map(p => placeName(p.source).replace(/^Hyperliquid Coaches$/, "Coaches"));
+  const names = short.map((x, i) => (short.indexOf(x) === short.lastIndexOf(x) ? x : places[i].source));
+  return names.map((x, i) => (names.indexOf(x) === names.lastIndexOf(x) ? x : `${x} ${names.slice(0, i + 1).filter(y => y === x).length}`));
+}
+/** Every account's own lines, each named by its accounts; what is the same on all of them needs no name. */
+function linesPerPlace(places: Row[], orders: boolean): ChartLevel[] {
+  const lines: (ChartLevel & { on: string[] })[] = [];
+  const names = namesOf(places);
+  places.forEach((p, i) => {
+    const its = linesOf(p, orders);
+    // A stop moved to the entry is one line, not two on top of each other.
+    const even = its.find(l => l.title === "SL" && its.some(e => e.title === "Entry" && e.price === l.price));
+    for (const l of its) {
+      if (even && l.title === "Entry") continue;
+      const title = l === even ? "Entry · BE" : l.title;
+      const same = lines.find(x => x.title === title && Math.abs(x.price - l.price) <= Math.abs(l.price) * 1e-4);
+      if (same) same.on.push(names[i]);
+      else lines.push({ ...l, title, on: [names[i]] });
+    }
+  });
+  return lines.map(({ on, ...l }) => (new Set(on).size === places.length ? l : { ...l, title: `${l.title} · ${Array.from(new Set(on)).join(" + ")}` }));
+}
 /** The row as a chart draws it, here and on the Terminal. */
 export function tradeView(r: Row, orders: boolean): TradeView {
   const c = onChart(r);
   const box = homePosition(c, orders);
+  const places = r.places?.map(p => ({ ...p, gap: gapOn(p, r) }));
+  const lead = r.places?.find(p => p.key === r.lead) ?? r;
   return {
     key: r.key, refs: refsOf(r), market: r.market, gap: r.gap,
-    parts: (r.places ?? r.entries ?? [r]).map(onChart).flatMap(p => p.price == null ? [] : [{ entry:p.price, stop:p.stop ?? null }]),
+    parts: (places ?? r.entries ?? [r]).map(onChart).flatMap(p => p.price == null ? [] : [{ entry:p.price, stop:p.stop ?? null }]),
     side: r.side === "buy" ? "long" : r.side === "sell" ? "short" : r.side, source: r.source, r: r.r,
-    position: box && r.initialRisk && r.size ? {...box, riskUnit:r.initialRisk/r.size} : box,
-    levels: [
-      ...(r.entries ?? [r]).map(onChart).flatMap((e,i) => e.price == null ? [] : [{price:e.price, title:(r.entries?.length ?? 0) > 1 ? "Entry " + (i+1) : "Entry", color:"#94a3b8", keep:true}]),
-      ...(r.extraTargets ?? []).map((price,i) => ({price, title:"TP " + (i+2), color:upColor(), keep:true})),
-      ...(r.exits ?? []).filter(e => e.price !== r.stop && e.price !== r.target && e.price != null).map(e => ({price:e.price! + (r.gap ?? 0), title:orderName(e.kind), color:isStop(e.kind) ? downColor() : upColor(), keep:true})),
-      ...(c.stop == null || (orders && c.price === c.stop) ? [] : [{price:c.stop, title:"SL", color:downColor(), keep:true}]),
-      ...(c.target == null || (orders && c.price === c.target) ? [] : [{price:c.target, title:"TP", color:upColor(), keep:true}]),
-    ],
+    position: box && lead.initialRisk && lead.size ? {...box, riskUnit:lead.initialRisk/lead.size} : box,
+    levels: places ? linesPerPlace(places, orders) : linesOf(r, orders),
   };
 }
 
