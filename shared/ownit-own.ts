@@ -96,7 +96,10 @@ export function seeOwn(doc: OwnitLive, snap: OwnitSnap, now: number): void {
       continue;
     }
     const order = known(t, (x) => filledFrom(x, t));
-    if (order) keep(Object.assign(order, { filled: now }), t);
+    if (order) {
+      grown[grown.length - 1].by -= order.size;
+      keep(Object.assign(order, { filled: now }), t);
+    }
     else add(t, list.find((x) => filledFrom(x, t)));
   }
   // Beside its filled part, an order is only for what is left.

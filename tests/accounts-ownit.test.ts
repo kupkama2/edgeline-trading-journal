@@ -118,6 +118,11 @@ describe("Ownit on the accounts' board", () => {
       seeOwn(doc, snap([{ size: 8, entry: "49.5" }]), NOW - 40_000);
       seeOwn(doc, snap([{ size: 8, entry: "49.5" }], [{ price: "48" }]), NOW - 20_000);
       expect(doc.own!.list.map((t) => t.ref)).toEqual([refs[1], refs[2]]);
+      const first = follow();
+      seeOwn(first, snap([], [{ price: "50" }, { price: "47" }]), NOW);
+      const was = first.own!.list.map((t) => t.ref);
+      seeOwn(first, snap([{}]), NOW + 20_000);
+      expect(first.own!.list.map((t) => t.ref)).toEqual(was);
       // Added to with the browser closed: his exits tell it.
       seeOwn(doc, snap([{ size: 12, entry: "49" }]), NOW + HOUR);
       expect(doc.own!.list[0].ref).toBe(refs[2]);

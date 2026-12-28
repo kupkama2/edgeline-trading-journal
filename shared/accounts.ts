@@ -283,7 +283,7 @@ function both(a: AccountCell | undefined, b: AccountCell): AccountCell {
  * holds though the coach has changed his call since, or one of two filled hours after the other; `found` is that with what is new.
  */
 export function joinHand(views: AccountView[], hand: HandTrade[], calls: Call[], said: Said, before: Record<string, string> = {}): { views: AccountView[]; loose: HandTrade[]; found: Record<string, string> } {
-  const rows = views.flatMap((v) => v.rows.filter((r) => r.meant).map((r) => ({ id: r.id, meant: r.meant! })));
+  const rows = views.flatMap((v) => v.rows.filter((r) => r.meant).map((r) => ({ id: r.id, meant: r.meant!, ...(isHand(r.id) ? { own: v.id } : {}) })));
   const byHand = new Set([...rows.filter((r) => isHand(r.id)).map((r) => r.id), ...hand.map((h) => h.ref)]);
   // The journal's first: they go to a trade that is on the board, which keeps its name.
   const all: { id: string; meant: Meant; own?: string }[] = [...hand.map((h) => ({ id: h.ref, meant: h, own: `${h.account} ${h.book}` })), ...rows];

@@ -12,7 +12,7 @@ export interface Meant {
   entry: number;
   stop?: number | null;
   target?: number | null;
-  /** When it was given, sent or opened (ms), and until when it could be got into: its fill, or now for one that waits. */
+  /** When it was given, sent or opened (ms), 0 where only the latest it can have been is known, and until when it could be got into: its fill, or now for one that waits. */
   at: number;
   to?: number;
   /** The stop and target it has now, where they are not those. */
@@ -39,5 +39,5 @@ export function sameTrade(a: Meant, b: Meant): number | null {
   if (!same("stop") || !same("target")) return null;
   const apart = Math.abs(a.entry - b.entry);
   const right = (a.entry - a.stop) * (b.entry - b.stop) > 0;
-  return apart <= Math.max(a.entry * 0.005, wide / 4) || (right && later <= CHASED.within && apart <= wide * CHASED.by) ? apart : null;
+  return apart <= Math.max(a.entry * 0.005, wide / 4) || (right && (!a.at || !b.at || Math.abs(a.at - b.at) <= CHASED.within) && apart <= wide * CHASED.by) ? apart : null;
 }
