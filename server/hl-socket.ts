@@ -54,6 +54,8 @@ interface Entry {
   handlers: Set<Handler>;
   /** A frame has arrived for it since the socket last opened. */
   live: boolean;
+  /** When the first of those came, and the last. */
+  since: number;
   lastAt: number;
 }
 
@@ -78,7 +80,7 @@ export class HlSocket {
     let e = this.subs.get(key);
     if (!e) {
       if (this.subs.size >= MAX_SUBS) return () => {};
-      e = { sub, handlers: new Set(), live: false, lastAt: 0 };
+      e = { sub, handlers: new Set(), live: false, since: 0, lastAt: 0 };
       this.subs.set(key, e);
       this.idleSince = null;
       if (this.ws?.readyState === OPEN) this.send({ method: "subscribe", subscription: wire(sub) });
@@ -102,6 +104,12 @@ export class HlSocket {
   /** Whether frames for this subscription are arriving on an open socket. */
   isLive(sub: HlSub): boolean {
     return this.ws?.readyState === OPEN && this.subs.get(subKey(sub))?.live === true;
+  }
+
+  /** Since when frames for this subscription have been arriving without a break, and when the last came. Null: not live. */
+  heard(sub: HlSub): { since: number; lastAt: number } | null {
+    const e = this.isLive(sub) ? this.subs.get(subKey(sub)) : undefined;
+    return e ? { since: e.since, lastAt: e.lastAt } : null;
   }
 
   get size(): number {
@@ -212,8 +220,9 @@ export class HlSocket {
     if (!key) return;
     const e = this.subs.get(key);
     if (!e) return;
-    e.live = true;
     e.lastAt = this.now();
+    if (!e.live) e.since = e.lastAt;
+    e.live = true;
     for (const h of Array.from(e.handlers)) {
       try {
         h(data);
