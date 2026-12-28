@@ -13,7 +13,7 @@ import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { callConfidence, pilotPlan } from "@shared/pilot";
 import { OTHER, otherMarket } from "@shared/propr-other";
 import { COACH_MAX, COACH_MIN, PROPR_FEE, PROPR_LIMITS, coachShare, SCALE_MAX, SCALE_MIN, proprJudge, proprLeverage, proprOrders, proprCall, saidSec, TAKE_MIN, takeNow, withDecision, type ProprBook, type ProprMarket, type ProprTicket } from "@shared/propr";
-import { dayHolds, isLive, liveBook, markShared, mineProblem, num, outOrder, sideOn, stopOrder, targetOrder, type LiveOrder, type LiveTrade, type ProprLive, type PxPosition } from "@shared/propr-live";
+import { standing, dayHolds, isLive, liveBook, markShared, mineProblem, num, outOrder, sideOn, stopOrder, targetOrder, type LiveOrder, type LiveTrade, type ProprLive, type PxPosition } from "@shared/propr-live";
 import { cameWith, waitingOn, waitsFor, deskAct, deskNonce, deskOf, exitsOf, handId, kindOf, opens, orderSays, shortCoin, sideOf, type Desk, type DeskAct, type DeskCheck, type DeskPx } from "@shared/propr-desk";
 import { fetchAllMidsNow } from "./hyperliquid";
 import { hlMarket, HlExchangeError } from "./hl-trade";
@@ -405,13 +405,14 @@ async function carry(a: DeskAct, nonce: string, at?: number): Promise<string> {
     // The same press again, after an answer that was lost.
     const had = doc.trades.find((t) => t.forced?.key === nonce);
     if (had) return had.sends[0]?.refused ? no(`Propr refused it: ${had.sends[0].refused}`) : had.state === "done" && !had.filledAt ? no(`That order is off: ${had.how ?? ""}`) : "Already sent.";
+    const spent = doc.spent?.find((x) => x.key === nonce);
+    if (spent) no(`That order is off (${spent.how}), and that press is too old now. Press again.`);
     const { his, call, ticket, market, gap, wide } = await takenNow(n, a, false);
     const plan = pilotPlan(call)!;
-    const was = doc.decisions.find((d) => d.id === a.id && !d.ticket) ?? doc.trades.find((x) => x.id === a.id)?.forced?.was;
     const sent = Date.now();
     const { orderGroupId, orders } = proprOrders(account, wide ? { ...ticket, stop: wide.hard } : ticket, (part) => idOf(account, sent, a.id, part));
     const source = String(his.source ?? "");
-    const t: LiveTrade = { id: a.id, source, instrument: his.instrument, ticket, leverage: market.leverage ?? 1, sz: market.szDecimals, ...(gap ? { gap } : {}), at: sent, posted: saidSec(his)! * 1000, plan: { entry: plan.entry, stop: plan.stop }, conf: callConfidence(call), state: "resting", stop: wide ? wide.hard : ticket.stop, ...(wide ? { soft: wide } : {}), took: [], sends: [{ orderGroupId, orders, sent: 0, woken: true }], n: 0, forced: { key: nonce, ...(was ? { was } : {}) } };
+    const t: LiveTrade = { id: a.id, source, instrument: his.instrument, ticket, leverage: market.leverage ?? 1, sz: market.szDecimals, ...(gap ? { gap } : {}), at: sent, posted: saidSec(his)! * 1000, plan: { entry: plan.entry, stop: plan.stop }, conf: callConfidence(call), state: "resting", stop: wide ? wide.hard : ticket.stop, ...(wide ? { soft: wide } : {}), took: [], sends: [{ orderGroupId, orders, sent: 0, woken: true }], n: 0, forced: { key: nonce, ...standing(doc, a.id) } };
     // His own stop or target stands on it, as on any call sent with one.
     const mine = { ...(his.stopBy === "you" ? { stop: ticket.stop } : {}), ...(his.targetBy === "you" && ticket.target != null ? { target: ticket.target } : {}) };
     if (Object.keys(mine).length) t.mine = mine;

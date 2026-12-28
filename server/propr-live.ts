@@ -22,7 +22,7 @@ import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
 import { BAND_BARS, CLOSE_FROM, CLOSE_MS, COACH_MAX, COACH_MIN, NO_PLAN, RAN, clearCall, coachShare, closesTf, endedSince, gotInAt, hisEntry, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, ladderZone, movedClose, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, tooOld, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprBook, type ProprMarket, type ProprTicket } from "@shared/propr";
-import { AT_FIRST, FIRST_TRIES, LIVE_LIMITS, ROOM_TRIES, TIMED_OUT, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, noRoom, num, orderSide, outOrder, partRisk, partsAgain, results, stopOrder, targetOrder, wantedStop, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder, zoneWorked } from "@shared/propr-live";
+import { putBack, AT_FIRST, FIRST_TRIES, LIVE_LIMITS, ROOM_TRIES, TIMED_OUT, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, noRoom, num, orderSide, outOrder, partRisk, partsAgain, results, stopOrder, targetOrder, wantedStop, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder, zoneWorked } from "@shared/propr-live";
 import { deskNonce, handCall, isHand } from "@shared/propr-desk";
 import { callConfidence, firstOf, pilotPlan, voidOf, wasFilled, type PilotDoc } from "@shared/pilot";
 import { callSheetStore } from "./storage";
@@ -1296,8 +1296,10 @@ async function pass(now: number): Promise<void> {
   }
 
   // Taken back only because price left: the call still stands, and goes out again when price is near.
-  const back = new Set(doc.trades.filter((t) => t.state === "done" && AGAIN.includes(t.how ?? "") && !t.filledAt && !t.quit && !isHand(t.id)).map((t) => t.id));
-  if (now - began > LOST_MS) for (const t of doc.trades) if (t.state === "done" && t.how === "cancelled" && !t.filledAt && LOST[t.id] === t.at) back.add(t.id);
+  const lost = (t: LiveTrade) => now - began > LOST_MS && t.how === "cancelled" && LOST[t.id] === t.at;
+  for (const t of putBack(doc, (t) => AGAIN.includes(t.how ?? "") || lost(t))) tell(`${t.ticket.coin} ${t.ticket.side}, sent by you, is off: ${t.how}`);
+  const back = new Set(doc.trades.filter((t) => t.state === "done" && !t.forced && AGAIN.includes(t.how ?? "") && !t.filledAt && !t.quit && !isHand(t.id)).map((t) => t.id));
+  for (const t of doc.trades) if (t.state === "done" && !t.forced && !t.filledAt && lost(t)) back.add(t.id);
   // Taken back for its age, and still good by its own time: the coach gave it longer since, or it went by its age alone.
   for (const t of doc.trades) if (t.state === "done" && t.how === TIMED_OUT && !t.filledAt && !t.quit && calls.get(t.id)?.status === "planned" && !tooOld(calls.get(t.id)!, t.posted, now)) back.add(t.id);
   // Or the coach got in after its time was up.
@@ -1306,12 +1308,9 @@ async function pass(now: number): Promise<void> {
     (doc.taken ??= {})[t.id] = { openedAt: String(calls.get(t.id)!.openedAt), was: { id: t.id, at: new Date(now).toISOString(), source: t.source, instrument: t.instrument, side: t.ticket.side, ticket: null, why: TIMED_OUT } };
   }
   if (back.size) {
-    // Pushed through by the owner and not filled: what had been decided on the call stands again.
-    const again = doc.trades.flatMap((t) => (back.has(t.id) && t.forced?.was ? [t.forced.was] : []));
-    for (const t of doc.trades) if (back.has(t.id) && t.forced) tell(`${t.ticket.coin} ${t.ticket.side}, sent by you, is off: ${t.how}`);
-    for (const t of doc.trades) if (back.has(t.id) && !t.forced && t.how === "did not fill") (doc.unfilled ??= {})[t.id] = (doc.unfilled[t.id] ?? 0) + 1;
+    for (const t of doc.trades) if (back.has(t.id) && t.how === "did not fill") (doc.unfilled ??= {})[t.id] = (doc.unfilled[t.id] ?? 0) + 1;
     doc.trades = doc.trades.filter((t) => !back.has(t.id));
-    doc.decisions = [...again, ...doc.decisions.filter((d) => !back.has(d.id))];
+    doc.decisions = doc.decisions.filter((d) => !back.has(d.id));
   }
   // Put aside as a breakout before those were traded: looked at again. How it stood then is not known, so it is
   // not taken as one that was seen short of its entry.

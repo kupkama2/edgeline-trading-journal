@@ -1,14 +1,14 @@
 /** A coach's call pushed through by the owner, whatever kept the bot out: his dollars, one press for each account. */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { CoachTrade } from "@shared/call-sheet-view";
-import { HL_RISK_MAX, HL_RISK_MIN, type HlTrade } from "@shared/coach-hl";
+import { HL_COACHES, HL_RISK_MAX, HL_RISK_MIN, type HlTrade } from "@shared/coach-hl";
 import { parseTypedNumber } from "@shared/loose-number";
 import { fmtAmount } from "@shared/metrics";
 import { COACH_MAX, PROPR_LIMITS, TAKE_MIN, coachShare } from "@shared/propr";
 import type { DeskAct } from "@shared/propr-desk";
 import type { LiveTrade } from "@shared/propr-live";
-import { HL_COACH, PROPR_LIVE, ProprAct } from "@/components/propr-act";
+import { HL_COACH, PROPR_LIVE, ProprAct, clearSaidOf } from "@/components/propr-act";
 import { usePublicMode } from "@/lib/public-mode";
 import type { LiveData } from "./propr";
 
@@ -31,7 +31,7 @@ export function takeable(t: CoachTrade, propr: LiveData | undefined, hl: HlRead 
     const usual = propr.size * PROPR_LIMITS.risk;
     out.push({ id: "propr", name: "Propr", usual: usual * coachShare(propr.coach, source, propr.size), min: TAKE_MIN, max: usual * COACH_MAX });
   }
-  if (hl?.enabled && hl.on && !had(hl.trades, t.id)) out.push({ id: "hl", name: "Hyperliquid", usual: hl.risk[source] || 100, min: HL_RISK_MIN, max: HL_RISK_MAX });
+  if (hl?.enabled && hl.on && !had(hl.trades, t.id)) out.push({ id: "hl", name: "Hyperliquid", usual: hl.risk[source] || HL_COACHES[source] || 100, min: HL_RISK_MIN, max: HL_RISK_MAX });
   return out;
 }
 
@@ -68,6 +68,13 @@ export function TakeNow({ t }: { t: CoachTrade }) {
   // Those it could go to as it was opened: the answer to a press stays where it was made.
   const [shown, setShown] = useState<Venue[] | null>(null);
   const now = live ? takeable(t, propr, hl) : [];
+  // Sent, and off again without a fill: the answer to that press goes, so that it can be pressed again.
+  const open = now.map((v) => v.id).join();
+  const before = useRef("");
+  useEffect(() => {
+    for (const id of open.split(",")) if (id && !before.current.split(",").includes(id)) clearSaidOf(`take ${id} ${t.id} `);
+    before.current = open;
+  }, [open, t.id]);
   if (!shown && !now.length) return null;
   return (
     <div className="mt-3 space-y-2" data-testid={`take-now-${t.id}`}>

@@ -29,7 +29,7 @@ import { parseClearinghouseState, type HlOpenOrder } from "@shared/hyperliquid";
 import type { DeskAct, DeskCheck } from "@shared/propr-desk";
 import { shiftCall, OTHER } from "@shared/propr-other";
 import { CLOSE_MS, closeStop, closesTf, ladderZone, movedClose, twoTargets, type CloseTf, NO_PLAN, PROPR_FEE, PROPR_LIMITS, RAN, clearCall, endedSince, gotInAt, hisEntry, proprCall, proprHeld, proprJudge, proprLater, saidSec, takeNow, takeSide, tooOld, triggerOf, waitsFar, withDecision, type ProprBook, type ProprMarket, type ProprTicket } from "@shared/propr";
-import { FIRST_TRIES, cutWaits, livePositions, liveSteps, mineProblem, num, partRisk, stopRisk, zoneWorked, type LiveTest, type PxOrder, type PxPosition } from "@shared/propr-live";
+import { putBack, standing, FIRST_TRIES, cutWaits, livePositions, liveSteps, mineProblem, num, partRisk, stopRisk, zoneWorked, type LiveTest, type PxOrder, type PxPosition } from "@shared/propr-live";
 import { firstOf, pilotPlan } from "@shared/pilot";
 import { sql } from "./db";
 import { fetchAllMidsNow, fetchFrontendOpenOrders, fetchUserFillsSince, hlInfo } from "./hyperliquid";
@@ -686,7 +686,7 @@ async function judge(x: Ctx, his: CoachTrade, c: CoachTrade, m: ProprMarket | nu
 }
 
 /** What the trades on or waiting hold of the money a market draws on. */
-const heldBy = (x: Ctx, coin: string) =>
+const heldBy = (x: Pick<Ctx, "doc" | "acct">, coin: string) =>
   x.doc.trades
     .filter((t) => t.state !== "done" && (x.acct.equity.one || besideCrypto(t.ticket.coin) === besideCrypto(coin)))
     .map((t) => {
@@ -695,6 +695,27 @@ const heldBy = (x: Ctx, coin: string) =>
       const now = (on || t.ticket.size) * t.ticket.entry;
       return t.state === "open" ? heldOf(t, stopRisk(t, on || null) + (t.rest ?? 0), t.rest ? Math.max(now, wholeOf(t.ticket)) : now) : heldOf(t, t.ticket.risk, wholeOf(t.ticket));
     });
+
+/** Whether a market is taken on the margin all trades share. */
+const sharedOn = (doc: HlCoachDoc, venue: { onlyIsolated?: boolean }, coin: string, now: number): boolean => !venue.onlyIsolated && !(now - (doc.alone?.[coin] ?? 0) < 7 * 86_400_000);
+/** The largest part of a trade the money covers, no less than half of it; null when not even that. */
+async function cutToFit<T extends { ticket: ProprTicket | null }>(equity: number, held: HlHeld[], asks: (k: ProprTicket) => HlHeld, ticket: ProprTicket, size: (of: number) => T | Promise<T>): Promise<T | null> {
+  for (let of = Math.round(hlFits(equity, held, asks(ticket)) * 100); of >= HL_LEAST * 100; of--) {
+    const at = await size(of / 100);
+    // Few lots, rounded down: under the least it is taken at. A cent is the rounding of the dollars.
+    if (!at.ticket || at.ticket.risk < ticket.risk * HL_LEAST - 0.01) return null;
+    if (hlMissing(equity, held, asks(at.ticket)) === 0) return at;
+  }
+  return null;
+}
+/** What is on or rests on each coin, whoever put it there: one trade a coin. */
+function takenOn(x: Pick<Ctx, "doc" | "acct">): ProprBook {
+  const book: ProprBook = { openRisk: 0, margin: 0, day: 0, sides: new Map() };
+  for (const p of x.acct.positions) takeSide(book, p.base, p.positionSide === "short" ? "short" : "long");
+  for (const o of x.acct.orders) if (!o.reduceOnly) takeSide(book, o.coin, o.side === "B" ? "long" : "short");
+  for (const t of x.doc.trades) if (t.state !== "done") takeSide(book, t.ticket.coin, t.ticket.side);
+  return book;
+}
 
 let again = false;
 /** A position has no stop that is known to be on: looked at again in seconds, a few times in a row, then at the loop's pace. */
@@ -771,13 +792,12 @@ async function pass(now: number, force?: Forced): Promise<void> {
     await keep();
   }
   // Taken back for a reason that passes: the call is looked at afresh.
-  const back = doc.trades.filter((t) => t.state === "done" && !t.filledAt && !t.quit && AGAIN.includes(t.how ?? ""));
-  // Pushed through by the owner and not filled: what had been decided on the call stands again.
-  const stands = back.flatMap((t) => (t.forced?.was ? [t.forced.was] : []));
-  for (const t of back) if (t.how === UNFILLED && !t.forced) (doc.unfilled ??= {})[t.id] = (doc.unfilled[t.id] ?? 0) + 1;
+  putBack(doc, (t) => AGAIN.includes(t.how ?? ""));
+  const back = doc.trades.filter((t) => t.state === "done" && !t.forced && !t.filledAt && !t.quit && AGAIN.includes(t.how ?? ""));
+  for (const t of back) if (t.how === UNFILLED) (doc.unfilled ??= {})[t.id] = (doc.unfilled[t.id] ?? 0) + 1;
   if (back.length) {
     doc.trades = doc.trades.filter((t) => !back.includes(t));
-    doc.decisions = [...stands, ...doc.decisions.filter((d) => !back.some((t) => t.id === d.id))];
+    doc.decisions = doc.decisions.filter((d) => !back.some((t) => t.id === d.id));
   }
   if (doc.on) await take(x, calls, mid, read, keep, async () => {
       // As read for this pass, unless something was sent since.
@@ -797,6 +817,15 @@ interface Forced {
   key: string;
   no?: string;
 }
+/** The farthest a call may go in from the stop the book will hold, as a share of the price: `from` its entries, or those given. */
+function stopAway(his: CoachTrade, from?: number[]): number {
+  const plan = pilotPlan(his)!;
+  const hard = closeStop(his)?.hard ?? plan.stop;
+  return Math.max(...(from ?? [plan.entry, ladderZone(his)?.near ?? plan.entry]).map((p) => Math.abs(p - hard) / p));
+}
+/** The same for one pushed through at the price now. */
+const takeAway = (his: CoachTrade, mid: number) => (mid > 0 ? Math.max(stopAway(his), stopAway(his, [mid])) : stopAway(his));
+
 /** The new calls: each sent, put aside with its reason, or left waiting. With `force` that one call and no other. */
 async function take(x: Ctx, calls: Map<string, CoachTrade>, mid: (coin: string) => Promise<number>, read: ReturnType<typeof otherReader>, keep: () => Promise<void>, account: () => Promise<void>, force?: Forced): Promise<void> {
   const { doc, now } = x;
@@ -839,15 +868,13 @@ async function take(x: Ctx, calls: Map<string, CoachTrade>, mid: (coin: string) 
         continue;
       }
       // From the first price it may be in at to the stop the book will hold.
-      const hard = closeStop(his)?.hard ?? plan0.stop;
-      const away = Math.max(...[plan0.entry, ladderZone(his)?.near ?? plan0.entry].map((p) => Math.abs(p - hard) / p));
+      const away = stopAway(his);
       const market = async (coin: string, price: (coin: string) => Promise<number>, fee?: number): Promise<ProprMarket | null> => {
         try {
           const m = await hlMarket(coin);
           const mid = await price(m.coin);
           // Pushed through, it goes in at the price now, which may be farther from the stop than any entry of his.
-          const far = force && mid > 0 ? Math.max(away, Math.abs(mid - hard) / mid) : away;
-          return { coin: m.coin, szDecimals: m.szDecimals, mid, leverage: hlLeverage(m.maxLeverage, far), ...(fee == null ? {} : { other: { fee } }) };
+          return { coin: m.coin, szDecimals: m.szDecimals, mid, leverage: hlLeverage(m.maxLeverage, force ? takeAway(his, mid) : away), ...(fee == null ? {} : { other: { fee } }) };
         } catch (err) {
           if (err instanceof HlExchangeError) return null;
           throw err;
@@ -871,10 +898,7 @@ async function take(x: Ctx, calls: Map<string, CoachTrade>, mid: (coin: string) 
         return j.ticket && m && !m.other ? { ...j, wide: wideStop(c, j.ticket, gap, m.szDecimals) } : j;
       };
       // One trade a coin: whatever is on or rests there keeps another out, whoever put it there.
-      const book: ProprBook = { openRisk: 0, margin: 0, day: 0, sides: new Map() };
-      for (const p of x.acct.positions) takeSide(book, p.base, p.positionSide === "short" ? "short" : "long");
-      for (const o of x.acct.orders) if (!o.reduceOnly) takeSide(book, o.coin, o.side === "B" ? "long" : "short");
-      for (const t of doc.trades) if (t.state !== "done") takeSide(book, t.ticket.coin, t.ticket.side);
+      const book = takenOn(x);
       const full = await size();
       const { why } = full;
       let { ticket, wide } = full;
@@ -899,14 +923,15 @@ async function take(x: Ctx, calls: Map<string, CoachTrade>, mid: (coin: string) 
       }
       const midnight = Math.floor(now / 86_400_000) * 86_400_000;
       const lost = doc.trades.reduce((v, t) => v + (t.state === "done" && (t.closedAt ?? 0) >= midnight ? t.pnl ?? 0 : 0), 0);
-      if (lost <= -HL_DAY_LOSSES * Math.max(...Object.values(doc.risk))) {
+      // With every coach at nothing a call still goes by the owner's own press: the usual sizes say what a day may lose.
+      if (lost <= -HL_DAY_LOSSES * (Math.max(0, ...Object.values(doc.risk)) || Math.max(...Object.values(HL_COACHES)))) {
         wait(`${usd(lost)} today: nothing new until midnight UTC`);
         continue;
       }
       const venue = await hlMarket(m.coin);
       // Shared margin at the most the market gives, so that little is tied up: what stands behind a position is the whole
       // balance, and that every stop can be hit is reckoned below. On its own margin it has to reach its own stop.
-      const cross = !venue.onlyIsolated && !(now - (doc.alone?.[m.coin] ?? 0) < 7 * 86_400_000);
+      const cross = sharedOn(doc, venue, m.coin, now);
       const levered = () => (cross ? venue.maxLeverage : m.leverage ?? 1);
       const equity = besideCrypto(m.coin) ? x.acct.equity.other : x.acct.equity.crypto;
       const held = heldBy(x, m.coin);
@@ -916,13 +941,7 @@ async function take(x: Ctx, calls: Map<string, CoachTrade>, mid: (coin: string) 
       if (missing > 0) {
         // The size that fits, by the owner's choice: a smaller trade now, not a full one that is missed. Rounded to the
         // market's lots it can come out a little over its share: a hundredth less then.
-        let fits: Awaited<ReturnType<typeof judge>> | null = null;
-        for (let of = Math.round(hlFits(equity, held, asks(ticket)) * 100); !fits && of >= HL_LEAST * 100; of--) {
-          const at = await size(of / 100);
-          // Few lots, rounded down: under the least it is taken at. A cent is the rounding of the dollars.
-          if (!at.ticket || at.ticket.risk < ticket.risk * HL_LEAST - 0.01) break;
-          if (hlMissing(equity, held, asks(at.ticket)) === 0) fits = at;
-        }
+        const fits = await cutToFit(equity, held, asks, ticket, size);
         if (!fits?.ticket) {
           // A lot and a hundredth over half: rounded down it has to be half still, so that what is told is enough.
           const lot = 10 ** -venue.szDecimals / Math.min(ticket.size, ...(ticket.rungs ?? []).map((r) => r.size));
@@ -948,7 +967,7 @@ async function take(x: Ctx, calls: Map<string, CoachTrade>, mid: (coin: string) 
         if (cross && /cross|isolated/i.test(said(err))) {
           (doc.alone ??= {})[m.coin] = now;
           again = true;
-          wait("its margin is its own");
+          wait(force ? "its margin is its own. Press again" : "its margin is its own");
           continue;
         }
         // No word on the trade itself: asked again on the next pass.
@@ -962,8 +981,7 @@ async function take(x: Ctx, calls: Map<string, CoachTrade>, mid: (coin: string) 
       const mine = { ...(his.stopBy === "you" ? { stop: ticket.stop } : {}), ...(his.targetBy === "you" && ticket.target != null ? { target: ticket.target } : {}) };
       if (Object.keys(mine).length) t.mine = mine;
       if (force) {
-        const was = doc.decisions.find((d) => d.id === his.id && !d.ticket) ?? doc.trades.find((v) => v.id === his.id)?.forced?.was;
-        t.forced = { key: force.key, ...(was ? { was } : {}) };
+        t.forced = { key: force.key, ...standing(doc, his.id) };
         // An order of it that never filled gives way: one record a call.
         doc.trades = doc.trades.filter((v) => v.id !== his.id);
         if (doc.waiting) doc.waiting = doc.waiting.filter((w) => w.id !== his.id);
@@ -1235,6 +1253,8 @@ async function takeOne(doc: HlCoachDoc, p: z.infer<typeof press>): Promise<{ mes
   // The same press again, after an answer that was lost.
   const had = doc.trades.find((t) => t.forced?.key === p.key);
   if (had) return end(had);
+  const spent = doc.spent?.find((v) => v.key === p.key);
+  if (spent) return { message: `That order is off (${spent.how}), and that press is too old now. Press again.` };
   const c = await takeable(doc, p.id);
   if (typeof c === "string") return { message: c };
   const risk = takeRisk(doc, c, p.risk);
@@ -1335,6 +1355,7 @@ export async function hlCheck(a: Extract<DeskAct, { do: "hl" }>): Promise<DeskCh
     if (!id) return "Say which call.";
     const his = await takeable(d, id);
     if (typeof his === "string") return his;
+    if (!pilotPlan(his)) return `Not sent: ${NO_PLAN}.`;
     const dollars = takeRisk(d, his, risk);
     if (typeof dollars === "string") return dollars;
     const now = Date.now();
@@ -1343,7 +1364,8 @@ export async function hlCheck(a: Extract<DeskAct, { do: "hl" }>): Promise<DeskCh
     const market = async (coin: string, price: (coin: string) => Promise<number>, fee?: number): Promise<ProprMarket | null> => {
       try {
         const m = await hlMarket(coin);
-        return { coin: m.coin, szDecimals: m.szDecimals, mid: await price(m.coin), ...(fee == null ? {} : { other: { fee } }) };
+        const mid = await price(m.coin);
+        return { coin: m.coin, szDecimals: m.szDecimals, mid, leverage: hlLeverage(m.maxLeverage, takeAway(his, mid)), ...(fee == null ? {} : { other: { fee } }) };
       } catch (err) {
         if (err instanceof HlExchangeError) return null;
         throw err;
@@ -1351,11 +1373,23 @@ export async function hlCheck(a: Extract<DeskAct, { do: "hl" }>): Promise<DeskCh
     };
     const on = await placed(d, his, async (coin) => (await all)[coin], otherReader(now), now, { market, other: !!d.other, now: true });
     if ("waits" in on) return d.other ? `There is no live price for ${his.instrument}.` : "Its market is not switched on.";
-    const book: ProprBook = { openRisk: 0, margin: 0, day: 0, sides: new Map() };
-    for (const x of d.trades) if (x.state !== "done") takeSide(book, x.ticket.coin, x.ticket.side);
-    const { ticket: k, why } = takeNow(on.c, on.market, dollars, book, now);
-    if (!k || !on.market) return `Not sent: ${why}.`;
-    const stop = (on.market.other ? null : wideStop(on.c, k, on.gap, on.market.szDecimals))?.hard ?? k.stop;
+    const m = on.market;
+    const x = { doc: d, acct: await readAccount(d.sub!) };
+    const book = takenOn(x);
+    const size = (of: number) => takeNow(on.c, m, dollars * of, book, now);
+    let { ticket: k, why } = size(1);
+    if (!k || !m) return `Not sent: ${why}.`;
+    // The line says what the money covers, as the press would send it.
+    const venue = await hlMarket(m.coin);
+    const cross = sharedOn(d, venue, m.coin, now);
+    const asks = (v: ProprTicket): HlHeld => ({ coin: m.coin, notional: wholeOf(v), risk: v.risk, leverage: cross ? venue.maxLeverage : m.leverage ?? 1, max: venue.maxLeverage, own: !cross });
+    const [equity, held] = [besideCrypto(m.coin) ? x.acct.equity.other : x.acct.equity.crypto, heldBy(x, m.coin)];
+    const missing = hlMissing(equity, held, asks(k));
+    if (missing > 0) {
+      k = (await cutToFit(equity, held, asks, k, size))?.ticket ?? null;
+      if (!k) return `Not sent: needs $${missing} more in Coaches.`;
+    }
+    const stop = (m.other ? null : wideStop(on.c, k, on.gap, m.szDecimals))?.hard ?? k.stop;
     return { line: `${k.coin.replace(/^[a-z]+:/, "")} ${k.side} ${hlWire(k.size)} at the market · stop ${hlWire(stop)}${k.target == null ? "" : ` · target ${hlWire(k.target)}`} · risk ${usd(k.risk)}`, button: "Take now", hl: { do: "take", id, risk: dollars } };
   }
   const t = d.trades.find((x) => x.id === id && x.state !== "done");

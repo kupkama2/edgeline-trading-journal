@@ -40,6 +40,8 @@ export const clearSaid = (card: string) => {
   said.delete(card);
   watching.forEach((f) => f());
 };
+/** The same for every card whose name begins so. */
+export const clearSaidOf = (start: string) => Array.from(said.keys()).filter((card) => card.startsWith(start)).forEach(clearSaid);
 const watching = new Set<() => void>();
 const watch = (f: () => void) => (watching.add(f), () => void watching.delete(f));
 /** The presses that got no answer, by where they were made and what they do: each may have been carried out. */

@@ -178,8 +178,8 @@ export interface LiveTrade {
   cancelOnly?: true;
   /** That happened: what had filled stays on, and nothing more of the trade goes out. */
   noMore?: true;
-  /** Pushed through by the owner, whatever kept it out: the press it came from, and what had been decided on the call, which stands again if this does not fill. */
-  forced?: { key: string; was?: ProprDecision };
+  /** Pushed through by the owner, whatever kept it out: the press it came from, and what stood on the call until then, its decision and its earlier order, which stand again if this does not fill. */
+  forced?: { key: string; was?: ProprDecision; had?: LiveTrade };
   /** Why it is being closed or cancelled, and in the end why it ended. */
   how?: string;
   /** Dollars, fees taken off, once done. */
@@ -237,6 +237,8 @@ export interface ProprLive {
   broke?: Record<string, { side: string; entry: number }>;
   /** Orders for a breakout that did not fill, by call. */
   unfilled?: Record<string, number>;
+  /** The owner's last presses that sent a call through and came to nothing: each stays used. */
+  spent?: { key: string; how: string }[];
   /** Waiting calls whose own condition price has since been reached: when (ms). */
   triggered?: Record<string, number>;
   /** The condition each of those was met as: one the coach changes since is checked anew. */
@@ -679,6 +681,26 @@ const worked = (t: LiveTrade, c: CoachTrade | null, stop: number, szDecimals: nu
 /** How many times the parts of a zone go out again after being taken back for want of room. */
 export const ROOM_TRIES = 5;
 /** Why an order that waited too long is taken back. */
+type Pushed = { trades: LiveTrade[]; decisions: ProprDecision[]; spent?: ProprLive["spent"] };
+/** What stands on a call the owner is about to push through: kept with the press. */
+export function standing(doc: Pick<Pushed, "trades" | "decisions">, id: string): Pick<NonNullable<LiveTrade["forced"]>, "was" | "had"> {
+  const had = doc.trades.find((t) => t.id === id);
+  // Pushed through a moment ago and come to nothing: what stood before that.
+  if (had?.forced && !had.quit) return { ...(had.forced.was ? { was: had.forced.was } : {}), ...(had.forced.had ? { had: had.forced.had } : {}) };
+  const was = doc.decisions.find((d) => d.id === id);
+  // Only the last one: a chain of them would grow with every press.
+  return { ...(was ? { was } : {}), ...(had ? { had: had.forced ? { ...had, forced: { key: had.forced.key } } : had } : {}) };
+}
+/** Pushed-through orders that came to nothing give the call back as it was: its decision, its earlier order, or neither. */
+export function putBack(doc: Pushed, again: (t: LiveTrade) => boolean): LiveTrade[] {
+  const off = doc.trades.filter((t) => t.forced && t.state === "done" && !t.filledAt && !t.quit && (again(t) || /^(refused: |never reached Propr$)/.test(t.how ?? "")));
+  if (!off.length) return off;
+  const ids = new Set(off.map((t) => t.id));
+  doc.trades = [...off.flatMap((t) => t.forced!.had ?? []), ...doc.trades.filter((t) => !off.includes(t))];
+  doc.decisions = [...off.flatMap((t) => t.forced!.was ?? []), ...doc.decisions.filter((d) => !ids.has(d.id))];
+  doc.spent = [...off.map((t) => ({ key: t.forced!.key, how: t.how! })), ...(doc.spent ?? [])].slice(0, 50);
+  return off;
+}
 export const TIMED_OUT = "not filled in time";
 /** What part `i` of a zone would lose, stopped where the stop is now, fees included. */
 export const partRisk = (t: LiveTrade, i: number): number => t.ticket.rungs![i].size * (Math.abs(t.ticket.rungs![i].entry - t.stop) + t.ticket.rungs![i].entry * 2 * PROPR_FEE);
