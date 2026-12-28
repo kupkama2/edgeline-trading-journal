@@ -42,7 +42,7 @@ import { accounts, callSheetStore, storageFor } from "./storage";
 import { sendTelegram } from "./telegram";
 
 const LOCK = 7_205_513;
-const enabled = () => process.env.COACH_HL !== "off";
+export const coachHlOn = () => process.env.COACH_HL !== "off";
 const said = (err: unknown) => String((err as Error)?.message ?? err).slice(0, 200);
 const usd = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(n).toFixed(2)}`;
 const tell = (text: string): void => void sendTelegram(`Hyperliquid coaches: ${text}`).catch(() => false);
@@ -229,7 +229,7 @@ function settle(x: Ctx, t: HlTrade, ok: boolean, why = ""): void {
       const how = /immediately match|iocCancel/i.test(why) ? UNFILLED : `refused: ${why}`;
       Object.assign(t, { state: "done", how, closedAt: now, pnl: 0 });
       if (how !== UNFILLED) tell(`${name} was refused: ${why}`);
-    }
+    } else if (t.hl.full) tell(`${name} goes out at ${usd(t.ticket.risk)} risk, not ${usd(t.hl.full)}: the money in Coaches covers no more.`);
     return;
   }
   if (op.kind === "part") {
@@ -884,26 +884,27 @@ async function take(x: Ctx, calls: Map<string, CoachTrade>, mid: (coin: string) 
       const held = heldBy(x, m.coin);
       const asks = (k: ProprTicket): HlHeld => ({ coin: m.coin, notional: wholeOf(k), risk: k.risk, leverage: levered(), max: venue.maxLeverage, own: !cross });
       const missing = hlMissing(equity, held, asks(ticket));
-      let less: string | null = null;
+      let whole: number | undefined;
       if (missing > 0) {
         // The size that fits, by the owner's choice: a smaller trade now, not a full one that is missed. Rounded to the
         // market's lots it can come out a little over its share: a hundredth less then.
         let fits: Awaited<ReturnType<typeof judge>> | null = null;
         for (let of = Math.round(hlFits(equity, held, asks(ticket)) * 100); !fits && of >= HL_LEAST * 100; of--) {
           const at = await judge(x, his, c, m, book, gap, of / 100);
-          if (!at.ticket) break;
+          // Few lots, rounded down: under the least it is taken at. A cent is the rounding of the dollars.
+          if (!at.ticket || at.ticket.risk < ticket.risk * HL_LEAST - 0.01) break;
           if (hlMissing(equity, held, asks(at.ticket)) === 0) fits = at;
         }
         if (!fits?.ticket) {
           const least = hlMissing(equity, held, { ...asks(ticket), notional: wholeOf(ticket) * HL_LEAST, risk: ticket.risk * HL_LEAST });
-          wait(`needs $${least || missing} more in Coaches`);
+          wait(`needs $${missing} more in Coaches${least ? `, $${least} for half` : ""}`);
           if (!doc.short?.includes(his.id)) {
             doc.short = [his.id, ...(doc.short ?? [])].slice(0, 50);
             tell(`${ticket.coin} ${ticket.side} waits: it needs $${missing} more in the sub-account Coaches${least ? `, or $${least} for half of it` : ""}.`);
           }
           continue;
         }
-        less = `${ticket.coin} ${ticket.side} goes out at ${usd(fits.ticket.risk)} risk, not ${usd(ticket.risk)}: the money in Coaches covers no more.`;
+        whole = ticket.risk;
         ticket = fits.ticket;
         wide = fits.wide;
       }
@@ -926,7 +927,7 @@ async function take(x: Ctx, calls: Map<string, CoachTrade>, mid: (coin: string) 
       }
       const at = Date.now();
       const id = (part: string) => cloidOf(x.sub, his.id, at, part);
-      const t: HlTrade = { id: his.id, source: String(his.source ?? ""), instrument: his.instrument, ticket, leverage: levered(), sz: m.szDecimals, ...(gap ? { gap } : {}), at, posted: saidSec(his)! * 1000, plan: { entry: pilotPlan(c)!.entry, stop: pilotPlan(c)!.stop }, state: "resting", stop: wide ? wide.hard : ticket.stop, ...(wide ? { soft: wide } : {}), took: [], sends: [], n: 0, hl: { asset: venue.asset, max: venue.maxLeverage, ...(cross ? {} : { own: true as const }) } };
+      const t: HlTrade = { id: his.id, source: String(his.source ?? ""), instrument: his.instrument, ticket, leverage: levered(), sz: m.szDecimals, ...(gap ? { gap } : {}), at, posted: saidSec(his)! * 1000, plan: { entry: pilotPlan(c)!.entry, stop: pilotPlan(c)!.stop }, state: "resting", stop: wide ? wide.hard : ticket.stop, ...(wide ? { soft: wide } : {}), took: [], sends: [], n: 0, hl: { asset: venue.asset, max: venue.maxLeverage, ...(cross ? {} : { own: true as const }), ...(whole ? { full: whole } : {}) } };
       const mine = { ...(his.stopBy === "you" ? { stop: ticket.stop } : {}), ...(his.targetBy === "you" && ticket.target != null ? { target: ticket.target } : {}) };
       if (Object.keys(mine).length) t.mine = mine;
       const wires = hlPlanOrders(venue.asset, ticket.side === "long", { ...ticket, stop: t.stop });
@@ -938,17 +939,11 @@ async function take(x: Ctx, calls: Map<string, CoachTrade>, mid: (coin: string) 
       await go(x, t, { cloid: id("entry"), kind: "entry" }, wires.map((o, i) => named(o, id(parts[i]))), "normalTpsl");
       // Looked at again in a moment: one that filled in part has no stop until then.
       if (ticket.market) again = true;
-      // Said once the venue has it, not before: the order may still be refused.
-      if (less && t.state !== "done" && !t.hl.op && !doc.less?.includes(his.id)) {
-        doc.less = [his.id, ...(doc.less ?? [])].slice(0, 50);
-        tell(less);
-      }
     } catch (err) {
       console.error(`[coach-hl] ${his.instrument}: ${said(err)}`);
     }
   }
   if (doc.short) doc.short = doc.short.filter((id) => calls.has(id));
-  if (doc.less) doc.less = doc.less.filter((id) => calls.has(id));
   await keep();
 }
 
@@ -1103,7 +1098,7 @@ let busy = false;
 let failing = 0;
 /** One pass. True when it was made, false when another server was in one. */
 export async function coachHlTick(now = Date.now()): Promise<boolean> {
-  if (!enabled()) return false;
+  if (!coachHlOn()) return false;
   again = soonAgain = false;
   return (await alone(async () => (await pass(now), true))) === true;
 }
@@ -1301,12 +1296,12 @@ export function registerCoachHlRoutes(app: Express): void {
   app.get("/api/call-sheet/hl-coach", async (_req: Request, res: Response) => {
     res.setHeader("Cache-Control", "private, no-cache");
     const d = (await readHl()) ?? emptyHlCoach();
-    res.json({ enabled: enabled(), on: d.on, test: d.test ?? null, other: !!d.other, equity: d.equity ?? null, at: d.readAt ?? null, risk: { ...HL_COACHES, ...d.risk }, positions: d.trades.some((t) => t.state === "open") ? d.positions ?? [] : [], trades: d.trades, decisions: d.decisions.filter((x) => !x.ticket), waiting: d.on ? d.waiting ?? [] : [] });
+    res.json({ enabled: coachHlOn(), on: d.on, test: d.test ?? null, other: !!d.other, equity: d.equity ?? null, at: d.readAt ?? null, risk: { ...HL_COACHES, ...d.risk }, positions: d.trades.some((t) => t.state === "open") ? d.positions ?? [] : [], trades: d.trades, decisions: d.decisions.filter((x) => !x.ticket), waiting: d.on ? d.waiting ?? [] : [] });
   });
   app.post("/api/call-sheet/hl-coach", async (req: Request, res: Response) => {
     const want = press.safeParse(req.body);
     if (!want.success) return res.status(400).json({ message: "That cannot be read." });
-    if (!enabled()) return res.status(409).json({ message: "Switched off on the server." });
+    if (!coachHlOn()) return res.status(409).json({ message: "Switched off on the server." });
     try {
       const done = await until(() => alone(() => pressed(want.data)));
       if (!done) return res.status(409).json({ message: "Busy. Try again." });

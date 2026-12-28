@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CoachTrade } from "../shared/call-sheet-view";
+import { boardOf, hlView } from "../shared/accounts";
 import { hlFits, hlLeverage, hlMissing, hlTarget, type HlTrade } from "../shared/coach-hl";
 import { hlAddressOf, signHlAction } from "../server/hl-sign";
 
@@ -487,6 +488,9 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     await inNow();
     const size = hl.pos.ABC.q;
     const t = await trade();
+    // The stop that came with the order holds it: none of its own was sent, and the board counts it so.
+    expect(t.stopSent).toBeUndefined();
+    expect(boardOf([hlView(await doc(), true, Date.now())]).accounts[0]).toMatchObject({ live: 1, unknown: 0 });
     const soon = (s: number) => iso(t.filledAt! + s * 1000);
     const on = call({ status: "open", entry: 101, stop: 96, target: 115, events: [{ at: soon(1), kind: "stop", price: 99 }, { at: soon(2), kind: "tp", price: 108, pct: 50 }] } as never);
     await put(on);
@@ -565,7 +569,7 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     await put(call({ id: "t3", source: "rp-tims", instrument: "DEF", entry: 49.8, stop: 49, target: 60 }));
     await tick();
     await tick();
-    expect((await doc()).waiting!.find((w) => w.id === "t3")!.cond).toMatch(/^needs \$\d+ more in Coaches$/);
+    expect((await doc()).waiting!.find((w) => w.id === "t3")!.cond).toMatch(/^needs \$\d+ more in Coaches, \$\d+ for half$/);
     expect(hl.told.filter((x) => /needs/.test(x))).toHaveLength(1);
     expect(hl.sent.filter((a) => a.type === "order")).toHaveLength(1);
   });
@@ -588,7 +592,7 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     await tick();
     await tick();
     expect((await doc()).waiting).toMatchObject([{ id: "t2" }]);
-    expect((await doc()).waiting![0].cond).toMatch(/^needs \$\d+ more in Coaches$/);
+    expect((await doc()).waiting![0].cond).toMatch(/^needs \$\d+ more in Coaches, \$\d+ for half$/);
     expect(hl.on.some((r) => r.coin === "DEF")).toBe(false);
   });
   it("takes a lot less where rounding puts the size that fits over the money", async () => {
@@ -632,6 +636,38 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     await tick();
     expect(hl.told.filter((x) => /ABC long waits/.test(x))).toHaveLength(1);
     expect(hl.told.filter((x) => /covers no more/.test(x))).toEqual([]);
+  });
+  it("tells of the smaller trade though the answer to its order was lost", async () => {
+    await begin();
+    hl.money.main = 550;
+    hl.lose = (a) => (a.type === "order" ? "after" : null);
+    await put(call({ status: "open", entry: 101, stop: 96, target: 115 }));
+    await tick();
+    expect(hl.told.filter((x) => /covers no more/.test(x))).toEqual([]);
+    await tick();
+    await tick();
+    const t = await trade();
+    expect(hl.told.filter((x) => /covers no more/.test(x))).toEqual([expect.stringContaining(`goes out at $${t.ticket.risk.toFixed(2)} risk, not $${t.hl.full!.toFixed(2)}:`)]);
+    expect(t.hl.full).toBeGreaterThan(490);
+  });
+  it("says how much is missing for all of it and for half", async () => {
+    await begin();
+    hl.money.main = 100;
+    await put(call({ instrument: "BIG", entry: 49, stop: 42, target: 90 }));
+    await tick();
+    // 70 coins at 49, 495.15 to lose, and 1.5 times 3,430 / 40 to hold them: 623.78 for all, 311.89 for half.
+    expect((await doc()).waiting![0].cond).toBe("needs $524 more in Coaches, $212 for half");
+    expect(hl.told.some((x) => x.includes("needs $524 more in the sub-account Coaches, or $212 for half of it."))).toBe(true);
+  });
+  it("waits where whole lots alone would leave less than half", async () => {
+    await begin();
+    await press("size", { id: "haven-mayne", risk: 50 });
+    // Seven coins for the 50, and 34 carries three of them.
+    hl.money.main = 34;
+    await put(call({ instrument: "BIG", entry: 49, stop: 42, target: 90 }));
+    await tick();
+    expect(hl.on).toEqual([]);
+    expect((await doc()).waiting).toMatchObject([{ id: "t1" }]);
   });
   it("keeps the wider stop of a candle's close on a smaller trade", async () => {
     await begin();
@@ -796,10 +832,14 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     for (let i = 0; i < 6; i++) await tick();
     const q = hl.pos.ABC.q;
     expect(hl.stops).toEqual([]);
+    const board = async () => boardOf([hlView(await doc(), true, Date.now())]).accounts[0];
+    expect(await board()).toMatchObject({ live: 1, open: 0, unknown: 1 });
     hl.busy = null;
     await tick();
     expect(hl.pos.ABC.q).toBe(q);
     expect(hl.stops).toEqual([95]);
+    expect((await board()).unknown).toBe(0);
+    expect((await board()).open).toBeCloseTo(q * (5 + 100 * 0.0015), 0);
     expect((await trade()).how).toBeUndefined();
   });
   it("does nothing more once the lock's connection is gone", async () => {
