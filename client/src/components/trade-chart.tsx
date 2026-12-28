@@ -40,6 +40,7 @@ import { Card } from "@/components/ui/card";
 import { useTheme } from "@/lib/theme";
 import { fetchCandlePage, tradeCandlesPath, useTradeCandles } from "@/lib/data";
 import { followedMarket, useLiveBars } from "@/lib/terminal";
+import { queryClient } from "@/lib/queryClient";
 import { num } from "@/components/trade-shared";
 import type { TradeWithTags } from "@shared/schema";
 import { currentStop } from "@shared/stops";
@@ -249,6 +250,13 @@ export function TradeChart({
   // A trade still on is drawn live, as the Terminal draws its market.
   const market = isPlaceholderData ? null : followedMarket(trade.status, data, dataUpdatedAt);
   const live = useLiveBars(market?.symbol ?? null, data?.interval ?? "15m", data?.candles ?? NO_BARS, market?.feed ?? "binance", tradeCandlesPath(trade.id, tf === "auto" ? undefined : tf));
+  // Once it is closed the stream's bars are let go, so its last ones are read.
+  const on = trade.status === "open" || trade.status === "pending";
+  const wasOn = useRef(on);
+  useEffect(() => {
+    if (wasOn.current && !on) void queryClient.invalidateQueries({ predicate: (q) => String(q.queryKey[0] ?? "").startsWith(tradeCandlesPath(trade.id)) });
+    wasOn.current = on;
+  }, [on, trade.id]);
   const replay = useReplay(trade, data?.candles ?? []);
   const chartKeys = useMemo<ChartKeysOpts>(() => ({ timeframes: TIMEFRAMES.map((f) => f.id).filter((f) => f !== "auto"), onTimeframe: (f) => setTf(f as Timeframe) }), []);
 

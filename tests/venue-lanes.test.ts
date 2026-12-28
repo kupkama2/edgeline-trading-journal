@@ -26,6 +26,7 @@ vi.mock("../server/hyperliquid", async (real) => ({
     return { candles: [{ t: Math.ceil(from), o: 1, h: 1, l: 1, c: 1 }], coveredTo: to, source: "api" };
   },
 }));
+vi.mock("../server/bar-store", async (real) => ({ ...(await real<typeof import("../server/bar-store")>()) }));
 const HOUR = 3_600_000;
 const SOL = { symbol: "SOL", market: "futures" as const, venue: "hyperliquid" as const };
 const lanes = () => reads.map((r) => r.turn?.lane);
@@ -71,6 +72,13 @@ describe.skipIf(!process.env.DATABASE_URL)("whose place each read takes in the v
     it("goes by what the page says the read is for", async () => {
       for (const why of ["chart", "beside", "ahead", undefined, "now"]) expect((await ask(why)).status).toBe(200);
       expect(lanes()).toEqual(["chart", "beside", "ahead", "beside", "beside"]);
+    });
+
+    it("has its latest bars kept current by the venue's stream", async () => {
+      const seen = vi.spyOn(await import("../server/bar-store"), "liveBars");
+      await fetch(`http://127.0.0.1:${(server.address() as any).port}/api/terminal/candles?symbol=SOL&interval=15m&venue=hyperliquid`);
+      expect(seen.mock.calls[0][6]!.stream).toEqual({ type: "candle", coin: "SOL", interval: "15m" });
+      seen.mockRestore();
     });
 
     it("notices that the page has left", async () => {

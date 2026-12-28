@@ -53,6 +53,8 @@ export const FOLLOWED_MS = 30 * 60_000;
 const QUIET_MS = 5 * 60_000;
 /** A series nobody has asked for in this long lets its stream go. */
 const UNFOLLOW_MS = 15 * 60_000;
+/** Bars held back at most while a read is waited for: two hours of a 1m chart. */
+const HELD_MAX = 120;
 /** How many series follow a stream at once, within what one socket may subscribe to (MAX_SUBS, server/hl-socket.ts). */
 const FOLLOW_MAX = 100;
 export const PER_SERIES = 3_000;
@@ -74,7 +76,7 @@ interface Series {
   turn: Turn | null;
   /** The venue's stream it follows, and how to let that go. */
   follows: { sub: HlSub; release: () => void } | null;
-  /** The last bars the stream sent, and when: put on again after a read, which may be older than they are. */
+  /** The bars the stream sent last, and when: put on again after a read, which may be older than they are. All of them while a read is out, as it brings only those up to when it was asked for. */
   sent: { bar: Candle; at: number }[];
   /** When the stream last added to it with nothing missing. */
   toldAt: number;
@@ -99,6 +101,13 @@ function streamed(s: Series, now: number): boolean {
   return s.syncedAt >= heard.since && now - s.syncedAt < FOLLOWED_MS && now - heard.lastAt < QUIET_MS && s.bars[s.bars.length - 1].t + 2 * bar > now;
 }
 
+/** Whether a series follows a stream that began after its last read: one more read, and the stream says the rest. */
+export function readBeforeStream(key: string): boolean {
+  const s = store.get(key);
+  const heard = s?.follows && hlSocket()?.heard(s.follows.sub);
+  return !!s && !!heard && s.syncedAt < heard.since;
+}
+
 /** Follows the venue's stream for this series, from now until nobody asks for it. */
 function follow(s: Series, sub: HlSub, now: number): void {
   const sock = hlSocket();
@@ -110,10 +119,11 @@ function follow(s: Series, sub: HlSub, now: number): void {
     const [bar] = parseCandleSnapshot([data]);
     if (!bar) return;
     const at = Date.now();
-    s.sent = [...s.sent.filter((x) => x.bar.t !== bar.t), { bar, at }].slice(-3);
     // After a break the bars in between are still missing: held back until they have been read.
     const heard = sock.heard(sub);
-    if (!heard || !(s.syncedAt > 0) || s.syncedAt < heard.since) return;
+    const whole = !!heard && s.syncedAt > 0 && s.syncedAt >= heard.since;
+    s.sent = [...s.sent.filter((x) => x.bar.t !== bar.t), { bar, at }].slice(whole && !s.busy ? -3 : -HELD_MAX);
+    if (!whole) return;
     put(s, bar);
     s.toldAt = at;
   });
@@ -327,7 +337,10 @@ function run(key: string, s: Series, from: number, now: number, read: BarRead, a
 export interface SavedSeries {
   key: string;
   interval: Interval;
+  /** When the venue was last asked, which is what the settler goes by. */
   syncedAt: number;
+  /** Up to when the stream added to it since. */
+  toldAt?: number;
   bars: number[][];
 }
 /** The series read most recently, their latest `per` bars each: what a restart reloads. */
@@ -339,7 +352,8 @@ export function snapshotSeries(max = 30, per = 700): SavedSeries[] {
     .map(([key, s]) => ({
       key,
       interval: s.interval,
-      syncedAt: knownAt(s),
+      syncedAt: s.syncedAt,
+      ...(s.toldAt > s.syncedAt ? { toldAt: s.toldAt } : {}),
       bars: s.bars.slice(-per).map((k) => {
         const row = [k.t, k.o, k.h, k.l, k.c];
         if (k.v != null || k.tb != null) row.push(k.v ?? 0);
@@ -350,7 +364,7 @@ export function snapshotSeries(max = 30, per = 700): SavedSeries[] {
 }
 /**
  * Series saved before a restart, put back where none is held yet. Kept as synced when they were saved: a chart
- * asked for soon after is drawn from them at once and the bars since are read behind it; an older one reads only
+ * asked for soon after is drawn from them at once and the bars since the last read are read behind it; an older one reads only
  * the bars it is missing, never the whole window again.
  */
 export function restoreSeries(list: SavedSeries[], now = Date.now()): number {
@@ -361,7 +375,9 @@ export function restoreSeries(list: SavedSeries[], now = Date.now()): number {
       .filter((r) => Array.isArray(r) && r.length >= 5 && r.every((v) => typeof v === "number" && Number.isFinite(v)))
       .map((r) => ({ t: r[0], o: r[1], h: r[2], l: r[3], c: r[4], ...(r.length > 5 ? { v: r[5] } : {}), ...(r.length > 6 ? { tb: r[6] } : {}) }));
     if (!bars.length) continue;
-    const s: Series = { interval: x.interval, bars: [], from: bars[0].t, syncedAt: Math.min(Number(x.syncedAt) || 0, now), usedAt: Math.min(Number(x.syncedAt) || 0, now), busy: null, turn: null, follows: null, sent: [], toldAt: 0 };
+    const syncedAt = Math.min(Number(x.syncedAt) || 0, now);
+    const toldAt = Math.min(Number(x.toldAt) || 0, now);
+    const s: Series = { interval: x.interval, bars: [], from: bars[0].t, syncedAt, usedAt: Math.max(syncedAt, toldAt), busy: null, turn: null, follows: null, sent: [], toldAt };
     if (!s.syncedAt) continue;
     store.set(x.key, s);
     setBars(s, bars);

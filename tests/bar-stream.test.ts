@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { FOLLOWED_MS, forgetBars, liveBars, snapshotSeries, type BarRead } from "../server/bar-store";
+import { FOLLOWED_MS, forgetBars, liveBars, restoreSeries, snapshotSeries, type BarRead } from "../server/bar-store";
 import type { CandleRead, Interval } from "../server/binance";
 import { startHlSocket, stopHlSocket, type HlSub, type SocketLike } from "../server/hl-socket";
 import { Turn } from "../server/read-turn";
@@ -123,6 +123,65 @@ describe("a chart's bars from the venue's stream", () => {
     expect(r!.candles.slice(-6).map((k) => k.t)).toEqual([0, 1, 2, 3, 4, 5].map((m) => T0 + m * MIN));
   });
 
+  it("are read again after a break too short to miss a bar: the one it broke in may have moved", async () => {
+    await current();
+    made[0].close();
+    await later(MIN);
+    made.at(-1)!.open();
+    made.at(-1)!.bar(T0 + MIN, 9);
+    price = 4;
+    await ask();
+    await later(0);
+    expect(asked).toHaveLength(1);
+    expect((await ask())!.candles.slice(-2).map((k) => k.c)).toEqual([4, 9]);
+  });
+
+  it("miss nothing when the read after a break waits long in the queue", async () => {
+    await current();
+    made[0].close();
+    await later(2 * MIN);
+    made.at(-1)!.open();
+    made.at(-1)!.bar(T0 + 2 * MIN, 9);
+    let go = () => {};
+    const slow: BarRead = async (...a) => {
+      const r = await read(...a);
+      await new Promise<void>((done) => (go = done));
+      return r;
+    };
+    await liveBars("SOL", "1m", FROM, Date.now(), 1200, slow, { staleOk: true, stream: SOL });
+    for (let m = 3; m <= 8; m++) {
+      await later(MIN);
+      made.at(-1)!.bar(T0 + m * MIN, 9);
+    }
+    go();
+    await later(0);
+    expect((await ask())!.candles.slice(-9).map((k) => (k.t - T0) / MIN)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+  });
+
+  it("are read from the venue by the settler after a restart, those only the stream had said", async () => {
+    await current();
+    for (let m = 1; m <= 20; m++) {
+      await later(MIN);
+      made[0].bar(T0 + m * MIN, 2);
+    }
+    const saved = JSON.parse(JSON.stringify(snapshotSeries()));
+    expect(saved[0]).toMatchObject({ syncedAt: T0, toldAt: Date.now() });
+    forgetBars();
+    expect(restoreSeries(saved)).toBe(1);
+    // A chart is drawn at once all the same.
+    let go = () => {};
+    const slow: BarRead = (...a) => new Promise<void>((done) => (go = done)).then(() => read(...a));
+    expect(last(await liveBars("SOL", "1m", FROM, Date.now(), 1200, slow, { staleOk: true })).c).toBe(2);
+    price = 9;
+    go();
+    await later(0);
+    forgetBars();
+    restoreSeries(saved);
+    const r = await liveBars("SOL", "1m", FROM, Date.now(), 1200, read);
+    expect(asked.at(-1)).toEqual({ from: T0, to: Date.now() });
+    expect(r!.candles.find((k) => k.t === T0 + 5 * MIN)!.h).toBe(9);
+  });
+
   it("are not put back by a read that was answered before the stream's last word", async () => {
     await current();
     await later(10_000);
@@ -147,13 +206,12 @@ describe("a chart's bars from the venue's stream", () => {
     expect(asked).toHaveLength(2);
   });
 
-  it("are drawn at once when the stream breaks long after the last read, and after a restart", async () => {
+  it("are drawn at once when the stream breaks long after the last read", async () => {
     await current();
     for (let m = 1; m <= 20; m++) {
       await later(MIN);
       made[0].bar(T0 + m * MIN, 2);
     }
-    expect(snapshotSeries()[0].syncedAt).toBe(Date.now());
     made[0].close();
     let hold = () => {};
     const slow: BarRead = (...a) => new Promise<void>((r) => (hold = r)).then(() => read(...a));

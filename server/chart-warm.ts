@@ -43,7 +43,8 @@ import { readHl } from "./coach-hl";
 import { candleStore, db, storageFor } from "./storage";
 import { ensureCatalogue } from "./outcomes";
 import { hyperliquidAssets } from "./hyperliquid";
-import { pairForTradeAt, readCandlesAt } from "./candles";
+import { readBeforeStream } from "./bar-store";
+import { pairForTradeAt, readCandlesAt, seriesKey } from "./candles";
 import { Turn } from "./read-turn";
 import { chartWindow } from "./chart-window";
 import { listeningUsers } from "./events";
@@ -121,9 +122,10 @@ export async function tradedCoins(): Promise<string[]> {
   const on: string[] = [];
   const waiting: string[] = [];
   for (const t of rows) {
-    if (t.scalp || venueOfAccount(t.account) !== "hyperliquid") continue;
-    const pair = pairForTradeAt(t, [], names);
-    if (pair?.venue === "hyperliquid") (t.status === "open" ? on : waiting).push(pair.symbol);
+    if (t.scalp) continue;
+    // A pair picked by hand may be Hyperliquid's whatever the account is.
+    const pair = pairForTradeAt(t, [], venueOfAccount(t.account) === "hyperliquid" ? names : []);
+    if (pair?.venue === "hyperliquid" && pair.market === "futures") (t.status === "open" ? on : waiting).push(pair.symbol);
   }
   for (const doc of await Promise.all([readLive().catch(() => null), readHl().catch(() => null)]))
     for (const t of doc?.trades ?? []) if (t.state !== "done") (t.state === "open" ? on : waiting).push(t.ticket.coin);
@@ -131,26 +133,30 @@ export async function tradedCoins(): Promise<string[]> {
 }
 
 /** Every traded market on every timeframe of the Terminal, read once and then kept current by the venue's stream. Nothing without the stream. */
-export async function followTraded(now = Date.now()): Promise<void> {
+export async function followTraded(): Promise<void> {
   if (!hlSocket() || following) return;
   following = true;
   try {
-    await followAll(now);
+    await followAll();
   } finally {
     following = false;
   }
 }
 let following = false;
-async function followAll(now: number): Promise<void> {
+async function followAll(): Promise<void> {
   const coins = await tradedCoins();
   const keep = new Set<string>();
   for (const coin of coins)
     for (const tf of TRADED_TFS) {
-      const key = `${coin}:${tf}`;
+      const pair = { symbol: coin, market: "futures" as const, venue: "hyperliquid" as const };
+      const key = seriesKey(pair, tf);
       keep.add(key);
-      if (now - (tradedAt.get(key) ?? 0) < TRADED_EVERY_MS) continue;
+      // The time of each read, not of the tick: after a deploy they wait for one another, and a window that ended a minute ago is not followed.
+      const now = Date.now();
+      // The read that starts a stream comes before its first word, so it takes a second one before the stream is enough.
+      if (now - (tradedAt.get(key) ?? 0) < TRADED_EVERY_MS && !readBeforeStream(key)) continue;
       tradedAt.set(key, now);
-      await readCandlesAt({ symbol: coin, market: "futures", venue: "hyperliquid" }, tf, now - BAR_MS[tf] * TERMINAL_BARS, now, 1200, true, true, new Turn("ahead")).catch(() => tradedAt.delete(key));
+      await readCandlesAt(pair, tf, now - BAR_MS[tf] * TERMINAL_BARS, now, 1200, true, true, new Turn("ahead")).catch(() => tradedAt.delete(key));
     }
   Array.from(tradedAt.keys()).forEach((k) => keep.has(k) || tradedAt.delete(k));
 }
@@ -208,7 +214,7 @@ export function startChartWarm(every = Number(process.env.CHART_WARM_MS ?? "6000
       // Open and waiting trades, for everyone, every tick: the first chart of a visit is then already read.
       await warmCharts(now, undefined, "live").catch((err: any) => console.error("[charts] warm live:", String(err?.message ?? err).slice(0, 200)));
       // Not waited for: after a deploy it has every one of them to read, behind the charts.
-      void followTraded(now).catch((err: any) => console.error("[charts] follow:", String(err?.message ?? err).slice(0, 200)));
+      void followTraded().catch((err: any) => console.error("[charts] follow:", String(err?.message ?? err).slice(0, 200)));
       // The day's closed ones too, for whoever is there.
       const users = Array.from(there);
       for (let i = 0; i < users.length; i++) await warmFor(users[i], now);
