@@ -222,11 +222,11 @@ export function pilotTakes(t: CoachTrade, from: number, nowMs: number): boolean 
 /**
  * Whether a trade the pilot let go unfilled is one the coach has got into since: he says he is in, and that counts over
  * the plan having run out or price having left it. His post may be read after the plan ran out here: he need only have got
- * in after it was seen. Not one marked open by a price replay: that is not his word.
+ * in after it was seen, and within the last day. Not one marked open by a price replay: that is not his word.
  */
-export function gotInSince(p: PilotPos, t: CoachTrade): boolean {
+export function gotInSince(p: PilotPos, t: CoachTrade, nowMs: number): boolean {
   const openedAt = secOf(t.openedAt);
-  return p.state === "done" && !wasFilled(p) && t.status === "open" && t.resolvedBy !== "price" && openedAt != null && openedAt > (p.how === "expired" ? p.seenAt : p.closedAt ?? Infinity);
+  return p.state === "done" && !wasFilled(p) && t.status === "open" && t.resolvedBy !== "price" && openedAt != null && openedAt > (p.how === "expired" ? p.seenAt : p.closedAt ?? Infinity) && nowMs / 1000 - openedAt < 86_400;
 }
 
 /** When the coach's post went up: its minute, or the time the scan gave it when it kept no other. */

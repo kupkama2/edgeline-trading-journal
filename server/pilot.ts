@@ -157,7 +157,7 @@ export async function runPilot(now = Date.now()): Promise<{ moved: number; faile
   let moved = 0;
   for (const t of trades) {
     const had = have.get(t.id) ?? null;
-    const pos = had && gotInSince(had, t) ? null : had;
+    const pos = had && gotInSince(had, t, now) ? null : had;
     if (pos ? pos.state === "done" : !pilotTakes(t, doc.from, now)) continue;
     const m = await prices(pricedAs(pos, t), true);
     if (!m.funding) continue;

@@ -164,6 +164,15 @@ export function saidSec(t: CoachTrade): number | null {
 }
 /** Past the time the call was good for, where it has one. */
 export const expired = (t: CoachTrade, nowMs: number): boolean => typeof t.expiresAt === "string" && Date.parse(t.expiresAt) < nowMs;
+/**
+ * When the coach got into a plan he gave before (ms), or null when the call does not say: it needs the time of the plan
+ * and a later one, to the minute, for his entry. A call updated without that keeps the plan's own time in both, or in one.
+ */
+export function gotInAt(t: CoachTrade): number | null {
+  const plan = typeof t.postedAt === "string" ? Date.parse(t.postedAt) : NaN;
+  const at = typeof t.openedAt === "string" && t.openedAt.length > 10 ? Date.parse(t.openedAt) : NaN;
+  return at >= Math.floor(plan / 60_000) * 60_000 + 60_000 ? at : null;
+}
 /** Out of time by its own word. Not where the coach got in after that (`inAt`): the time was the plan's, and he is in. */
 export const ranOut = (t: CoachTrade, nowMs: number, inAt = 0): boolean => expired(t, nowMs) && !(t.status === "open" && inAt > Date.parse(String(t.expiresAt)));
 /**

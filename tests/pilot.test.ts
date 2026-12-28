@@ -116,19 +116,20 @@ describe("pilot: one trade through the bars", () => {
     const gone = follow(trade(plan), [bar(5, 104, 105, 102, 103), bar(10, 103, 104, 102, 103)], FROM, NOW)!;
     expect(gone).toMatchObject({ state: "done", how: "expired" });
     const inNow = trade({ ...plan, status: "open", openedAt: iso(20) });
-    expect(gotInSince(gone, inNow)).toBe(true);
-    expect(gotInSince(gone, trade(plan))).toBe(false);
-    expect(gotInSince(gone, { ...inNow, openedAt: iso(0) })).toBe(false);
+    expect(gotInSince(gone, inNow, NOW)).toBe(true);
+    expect(gotInSince(gone, trade(plan), NOW)).toBe(false);
+    expect(gotInSince(gone, { ...inNow, openedAt: iso(0) }, NOW)).toBe(false);
     // In before the plan ran out, and read after.
-    expect(gotInSince(gone, { ...inNow, openedAt: iso(5) })).toBe(true);
-    expect(gotInSince(gone, { ...inNow, resolvedBy: "price" } as CoachTrade)).toBe(false);
+    expect(gotInSince(gone, { ...inNow, openedAt: iso(5) }, NOW)).toBe(true);
+    expect(gotInSince(gone, { ...inNow, resolvedBy: "price" } as CoachTrade, NOW)).toBe(false);
+    expect(gotInSince(gone, inNow, NOW + 86_400_000)).toBe(false);
     // Past his stop as it was joined: let go for good.
     const missed = follow(inNow, [bar(25, 94, 94, 93, 94)], FROM, NOW)!;
     expect(missed.how).toBe("missed");
-    expect(gotInSince(missed, inNow)).toBe(false);
+    expect(gotInSince(missed, inNow, NOW)).toBe(false);
     // One that was on and is over is over.
     const stopped = follow(trade(), [bar(5, 101, 101, 99, 100), bar(10, 100, 100, 94, 94)], FROM, NOW)!;
-    expect(gotInSince(stopped, inNow)).toBe(false);
+    expect(gotInSince(stopped, inNow, NOW)).toBe(false);
   });
   it("waits for the coach's trigger, then rests at his entry", () => {
     const t = trade({ entry: 100, stop: 95, triggerPrice: 104, triggerDir: "above" });

@@ -3598,6 +3598,19 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
         mids.ABC = "100.5";
       }
     }
+    // Put aside, and the call does not say when he got in: the plan's own time in both, in one, or only the day. It stays aside.
+    for (const [id, times] of [["same", { postedAt: iso(said), openedAt: iso(said) }], ["one", { postedAt: undefined, openedAt: iso(now() - 2 * 3600_000) }], ["none", { postedAt: iso(said) }], ["day", { postedAt: iso(said - 86_400_000), openedAt: iso(now()).slice(0, 10) }]] as const) {
+      const plan = { id, source: `coach-${id}`, postedAt: iso(said) };
+      mids.ABC = "94";
+      await put(fresh(id === "one" ? { ...plan, postedAt: undefined, openedAt: iso(said) } : plan));
+      await tick();
+      const why = { ticket: null, why: "price is past the stop" };
+      expect((await doc()).decisions.find((d) => d.id === id)).toMatchObject(why);
+      mids.ABC = "100.5";
+      await put(fresh({ ...plan, status: "open", ...times }));
+      await tick();
+      expect((await doc()).decisions.find((d) => d.id === id)).toMatchObject(why);
+    }
     expect(fake.entries).toEqual([]);
   });
   it("takes a plan whose time had run out once the coach is in, not one the owner took back", async () => {

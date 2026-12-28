@@ -21,7 +21,7 @@ import { ownOf, postedAtSec } from "@shared/call-sheet-trades";
 import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
-import { BAND_BARS, CLOSE_FROM, CLOSE_MS, COACH_MAX, COACH_MIN, NO_PLAN, RAN, clearCall, coachShare, closesTf, endedSince, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, ladderZone, movedClose, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, tooOld, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprBook, type ProprMarket, type ProprTicket } from "@shared/propr";
+import { BAND_BARS, CLOSE_FROM, CLOSE_MS, COACH_MAX, COACH_MIN, NO_PLAN, RAN, clearCall, coachShare, closesTf, endedSince, gotInAt, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, ladderZone, movedClose, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, tooOld, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprBook, type ProprMarket, type ProprTicket } from "@shared/propr";
 import { LIVE_LIMITS, ROOM_TRIES, TIMED_OUT, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, noRoom, num, orderSide, outOrder, partRisk, partsAgain, results, stopOrder, targetOrder, wantedStop, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder, zoneWorked } from "@shared/propr-live";
 import { deskNonce, handCall, isHand } from "@shared/propr-desk";
 import { callConfidence, firstOf, pilotPlan, wasFilled, type PilotDoc } from "@shared/pilot";
@@ -951,11 +951,12 @@ async function pass(now: number): Promise<void> {
   // Not after a while without a look: when he got in is not known then, and it counts from when he gave the plan.
   const watched = now - (doc.lookedAt ?? 0) < 15 * 60_000;
   if (calls.size) doc.lookedAt = Math.floor(now / 300_000) * 300_000;
-  // The coach got into a plan of his: that is his word over the conditions it was saved with. Not one a price replay marked open.
+  // The coach got into a plan of his: that is his word over the conditions it was saved with. Not one a price replay
+  // marked open, nor one that does not say when: price may have been to his stop since, and nothing here would know.
   const gotIn = new Set<string>();
   for (const id of calls.size ? Object.keys(doc.condAs ?? {}) : []) {
     if (calls.get(id)?.status === "planned") continue;
-    if (calls.get(id)?.status === "open" && calls.get(id)!.resolvedBy !== "price") gotIn.add(id);
+    if (calls.get(id)?.status === "open" && calls.get(id)!.resolvedBy !== "price" && gotInAt(calls.get(id)!) != null) gotIn.add(id);
     if (watched && calls.get(id)?.status === "open") (doc.inAt ??= {})[id] = now;
     delete doc.condAs![id];
     delete doc.planAs?.[id];
@@ -1314,10 +1315,8 @@ async function pass(now: number): Promise<void> {
         if (ticket && market && c.status === "open" && !level) {
           // From when he got in, where that was after he gave the plan; from the day after, where only the day is known.
           const gaveAt = postedAtSec(his) == null ? (posted + 86_400) * 1000 : posted * 1000;
-          // His post may be read long after it went up: his own time counts, not when it was seen here. One in the plan's
-          // own minute is the plan's time, not his.
-          const his0 = Date.parse(String(his.openedAt ?? "")) || 0;
-          const since = Math.min(now, his0 >= gaveAt + 60_000 ? his0 : Math.max(gaveAt, doc.inAt?.[his.id] ?? 0));
+          // His post may be read long after it went up: his own time counts, not when it was seen here.
+          const since = Math.min(now, gotInAt(his) ?? Math.max(gaveAt, Date.parse(String(his.openedAt ?? "")) || 0, doc.inAt?.[his.id] ?? 0));
           const [bars, plan] = [await barsSince(market.coin, since, now), pilotPlan(c)!];
           const long = plan.side === "long";
           const after = (bars ?? []).filter((b) => b.t > since);
