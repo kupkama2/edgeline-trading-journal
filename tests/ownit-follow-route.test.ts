@@ -1,7 +1,7 @@
 import express from "express";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 describe.skipIf(!process.env.DATABASE_URL)("the record of Propr's trades on Ownit", () => {
   let server: Server;
@@ -51,6 +51,34 @@ describe.skipIf(!process.env.DATABASE_URL)("the record of Propr's trades on Owni
     expect(steps).toHaveLength(1);
     expect(JSON.parse((await callSheetStore.get("meta", "ownitLive", true))!.body).step.id).toBe(steps[0].id);
     expect((await callSheetStore.get("meta", "proprLive", true))!.body).toBe(before!.body);
+  });
+  it("outlives a drop of the lock's connection, and tells what came of the work", async () => {
+    const { sql } = await import("../server/db");
+    const crashed: unknown[] = [];
+    const hear = (e: unknown) => void crashed.push(e);
+    process.on("uncaughtExceptionMonitor", hear);
+    try {
+      expect((await post({ do: "start", runner: "browser-1", snap })).status).toBe(200);
+      let stopped: ReturnType<typeof post> | undefined;
+      await sql.begin(async (tx) => {
+        // Holds the record, so the save under the lock waits while its connection is cut.
+        await tx`SELECT 1 FROM call_sheet_docs WHERE collection = 'meta' AND id = 'ownitLive' FOR UPDATE`;
+        stopped = post({ do: "stop", runner: "browser-1" });
+        await vi.waitFor(async () => {
+          expect((await sql`SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND objid = 7205514`).length).toBe(1);
+          expect((await sql`SELECT 1 FROM pg_locks WHERE NOT granted`).length).toBe(1);
+        });
+        await sql`SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND objid = 7205514`;
+        await new Promise((r) => setTimeout(r, 200));
+      });
+      expect((await stopped!).status).toBe(200);
+      await new Promise((r) => setTimeout(r, 200));
+      expect((await (await fetch(url)).json()).on).toBe(false);
+      expect((await post({ do: "start", runner: "browser-1", snap })).status).toBe(200);
+    } finally {
+      process.off("uncaughtExceptionMonitor", hear);
+    }
+    expect(crashed).toEqual([]);
   });
   it("is written by nobody else", async () => {
     const { applyCallWrites } = await import("../server/call-sheet-api");

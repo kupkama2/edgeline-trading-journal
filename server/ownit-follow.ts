@@ -24,11 +24,12 @@ async function readFollow(): Promise<OwnitLive> {
   if (!Array.isArray(d.trades)) throw new Error("meta/ownitLive is not readable");
   return d;
 }
+/** Work that has the lock, or had it until its connection dropped, has not ended. */
+let underWay = false;
 /** Read, change and save it as the only one doing so. Null when another is at it. */
 async function change<T>(fn: (d: OwnitLive) => Promise<T> | T, needed: (got: T) => boolean = () => true): Promise<T | null> {
-  const got = (await sql.begin(async (tx) => {
-    const [row] = await tx<{ got: boolean }[]>`SELECT pg_try_advisory_xact_lock(${LOCK}) AS got`;
-    if (!row?.got) return null;
+  if (underWay) return null;
+  const work = async () => {
     const d = await readFollow();
     const halted = d.halted;
     const out = await fn(d);
@@ -38,7 +39,34 @@ async function change<T>(fn: (d: OwnitLive) => Promise<T> | T, needed: (got: T) 
     await callSheetStore.set("meta", "ownitLive", JSON.stringify(d), new Date().toISOString());
     for (const x of news) void sendTelegram(`Ownit: ${x}`).catch(() => false);
     return { out };
-  })) as { out: T } | null;
+  };
+  let mine: Promise<{ out: T }> | null = null;
+  let dropped = false;
+  // As Propr's `alone`: the driver writes the end of this to its connection, and on one that has dropped that throws
+  // where nothing can catch it and ends the server. Such a one is never ended, and what the work gave is the answer.
+  const got = (await sql
+    .begin(async (tx) => {
+      try {
+        const [row] = await tx<{ got: boolean }[]>`SELECT pg_try_advisory_xact_lock(${LOCK}) AS got`;
+        if (!row?.got || underWay) return null;
+        underWay = true;
+        mine = work().finally(() => {
+          underWay = false;
+        });
+        return await mine;
+      } catch (err) {
+        // It may be the drop itself, heard here a moment before `dropped` is set.
+        await new Promise((r) => setTimeout(r, 100));
+        throw err;
+      } finally {
+        if (dropped) await new Promise(() => {});
+      }
+    })
+    .catch((err) => {
+      dropped = true;
+      if (mine) return mine;
+      throw err;
+    })) as { out: T } | null;
   return got && got.out;
 }
 
