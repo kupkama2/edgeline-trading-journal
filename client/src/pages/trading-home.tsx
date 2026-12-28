@@ -111,8 +111,8 @@ function BookRows({ rows, board, orders, picked, setPicked, first, loading, part
                           <span className={`text-xs capitalize ${r.side === "long" || r.side === "buy" ? "text-gain" : "text-loss"}`}>{r.side}</span>
                           <ChartCandlestick size={14} className="hidden text-muted-foreground sm:max-lg:block xl:block"/>
                         </span>
-                        <span className="block text-[11px] text-foreground/80">{by.who}</span>
-                        {by.where && <span className="block truncate text-[11px] text-muted-foreground" title={by.where}>{by.where}</span>}
+                        <span className="flex gap-1 text-[11px]"><span className={`text-foreground/80 ${by.where ? "shrink-0" : ""}`}>{by.who}</span>
+                          {by.where && <span className="truncate text-muted-foreground" title={by.where}>· {by.where}</span>}</span>
                       </span>
                     </span>
                     <span className="min-w-0 max-sm:order-last max-sm:col-span-full">

@@ -28,16 +28,15 @@ export interface HlOwn {
 }
 /** Around a fill or a close one of ours can look like nobody's (ms). */
 const SETTLES = 60_000;
+/** Not read for this long, another position may have its place (ms). */
+const GAP = 6 * 60_000;
 
-/** The positions no trade of ours is on, each known again from the reading before. */
-export function seeHlOwn(was: HlOwn[] | undefined, acct: { positions: PxPosition[]; orders: HlOpenOrder[] }, trades: HlTrade[], now: number): HlOwn[] {
+/** The positions no trade of ours is on, each known again from the reading before, made at `last`. */
+export function seeHlOwn(was: HlOwn[] | undefined, acct: { positions: PxPosition[]; orders: HlOpenOrder[] }, trades: HlTrade[], now: number, last = 0): HlOwn[] {
   return acct.positions.flatMap((p) => {
     const [coin, side, entry, qty] = [p.base, p.positionSide as HlOwn["side"], num(p.entryPrice), num(p.quantity)];
     const here = trades.filter((t) => t.ticket.coin === coin);
     if (!(qty > 0) || !(entry > 0) || here.some((t) => t.state === "open" && t.ticket.side === side)) return [];
-    // At another price it is the same one only if it was added to.
-    const old = was?.find((x) => x.coin === coin && x.side === side && (Math.abs(x.entry - entry) <= entry * 1e-6 || qty > x.qty));
-    if (!old && here.some((t) => t.state === "resting" || (t.state === "done" && now - (t.closedAt ?? 0) < SETTLES))) return [];
     const long = side === "long";
     const { master, partials } = splitStops(acct.orders, coin, long, qty);
     const prices = (list: HlOpenOrder[]) => list.flatMap((o) => (o.triggerPx ? [o.triggerPx] : []));
@@ -49,6 +48,10 @@ export function seeHlOwn(was: HlOwn[] | undefined, acct: { positions: PxPosition
     const stop = all.length ? nearest(all) : some.length && whole ? (long ? Math.min(...some) : Math.max(...some)) : null;
     const goals = [...prices(exitTriggersFor(acct.orders, coin, long, "tp")), ...acct.orders.flatMap((o) => (o.coin === coin && !o.isTrigger && o.reduceOnly && o.side === (long ? "A" : "B") && o.limitPx ? [o.limitPx] : []))];
     const target = goals.length ? (long ? Math.min(...goals) : Math.max(...goals)) : null;
+    // At another price it is the same one only if it was added to: seen a moment ago, or with the exits it had.
+    const added = (x: HlOwn) => qty > x.qty && (now - last < GAP || (stop != null && stop === x.stop && target === x.target));
+    const old = was?.find((x) => x.coin === coin && x.side === side && (Math.abs(x.entry - entry) <= entry * 1e-3 || added(x)));
+    if (!old && here.some((t) => t.state === "resting" || (t.state === "done" && now - (t.closedAt ?? 0) < SETTLES))) return [];
     return [{
       ref: old?.ref ?? `coaches:${coin}:${side}:${now}`, coin, side, entry, qty, whole: Math.max(old?.whole ?? 0, qty), stop, target, first: old?.first ?? stop, since: old?.since ?? now,
       ...(stop == null && some.length ? { part: true as const } : {}), ...(old?.before || !was ? { before: true as const } : {}),

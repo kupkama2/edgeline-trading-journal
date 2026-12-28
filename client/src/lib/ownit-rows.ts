@@ -32,7 +32,7 @@ export function ownitMarked(r: OpenRow, now?: number): OpenRow {
 }
 
 /** `propr`: its trades by the same id, for the name the coach gave the market. */
-export function ownitRows(d: OwnitShown, propr: Pick<LiveTrade, "id" | "instrument" | "gap">[] = []): { open: OpenRow[]; waiting: Row[] } {
+export function ownitRows(d: OwnitShown, propr: Pick<LiveTrade, "id" | "instrument" | "gap" | "forced">[] = []): { open: OpenRow[]; waiting: Row[] } {
   const open: OpenRow[] = [];
   const waiting: Row[] = [];
   if (!d.page) return { open, waiting };
@@ -47,7 +47,7 @@ export function ownitRows(d: OwnitShown, propr: Pick<LiveTrade, "id" | "instrume
   // The owner's own by the name the Accounts board has for it: there the same trade elsewhere is found.
   const own = (at: { coin: string; long: boolean }, open: boolean, entry: number | null) => (d.own?.list ?? []).find((t) => t.open === open && t.coin === at.coin && t.long === at.long && t.entry === entry);
   const its = (at: { long: boolean }) => ({ source: OWNIT, href: "/calls/propr", side: at.long ? "long" : "short" });
-  const by = (t?: FollowTrade): Opener[] => [t ? opener(t.source, isHand(t.id)) : { me: true }];
+  const by = (t?: FollowTrade): Opener[] => [t ? opener(t.source, isHand(t.id) || !!propr.find((x) => x.id === t.id)?.forced) : { me: true }];
   const used = new Map<string, number>();
   /** The same name in every reading; a second one just like it is counted. */
   const named = (o: OwnitOrder) => {

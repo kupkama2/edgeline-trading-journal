@@ -772,7 +772,7 @@ async function pass(now: number, force?: Forced): Promise<void> {
     x.acct = await readAccount(x.sub);
     readAs = writes;
     doc.positions = livePositions(x.acct.positions);
-    doc.own = seeHlOwn(doc.own, x.acct, doc.trades, now);
+    doc.own = seeHlOwn(doc.own, x.acct, doc.trades, now, doc.readAt);
     doc.equity = x.acct.equity;
     doc.readAt = now;
   };
@@ -1288,7 +1288,7 @@ async function pressed(p: z.infer<typeof press>): Promise<{ message?: string }> 
     if (!known.ok || (known.validUntil != null && known.validUntil <= Date.now())) return { message: "Hyperliquid no longer knows the trading key." };
     const a = await readAccount(sub);
     if (Math.max(a.equity.crypto, a.equity.other) < TEST_SIZE) return { message: "There is no money in Coaches." };
-    Object.assign(doc, { equity: a.equity, positions: livePositions(a.positions), own: seeHlOwn(doc.own, a, doc.trades, Date.now()), readAt: Date.now() });
+    Object.assign(doc, { equity: a.equity, positions: livePositions(a.positions), own: seeHlOwn(doc.own, a, doc.trades, Date.now(), doc.readAt), readAt: Date.now() });
     Object.assign(doc, { on: true, from: Math.floor(Date.now() / 1000) });
   } else if (p.do === "stop") {
     doc.on = false;

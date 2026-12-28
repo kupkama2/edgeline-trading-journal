@@ -19,7 +19,9 @@ export function openerText(who: Opener[], name: (coach: string) => string): stri
     const coach = o.coach && plainName(name(o.coach));
     return o.me ? (coach ? `Me, from ${coach}` : "Me") : coach ?? "Coach";
   };
-  return Array.from(new Set(who.map(say))).join(" + ");
+  // The coach is named once where his call was sent for the owner too.
+  const sent = who.flatMap((o) => (!o.me && o.coach ? [o.coach] : []));
+  return Array.from(new Set(who.map((o) => say(o.me && o.coach && sent.includes(o.coach) ? { me: true } : o)))).join(" + ");
 }
 /** In a few words for all the accounts it is on; where they differ, each account with its own. `where`: the accounts, when one word holds for all. */
 export function openedText(on: { where: string; who: Opener[] }[], name: (coach: string) => string): { who: string; where: string } {

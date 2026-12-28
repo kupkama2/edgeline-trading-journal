@@ -34,7 +34,7 @@ describe("who opened a trade", () => {
 });
 
 describe("what the owner opened on the coaches' account", () => {
-  const see = (positions: PxPosition[], orders: HlOpenOrder[] = [], trades: HlTrade[] = [], was?: Parameters<typeof seeHlOwn>[0], now = NOW) => seeHlOwn(was, { positions, orders }, trades, now);
+  const see = (positions: PxPosition[], orders: HlOpenOrder[] = [], trades: HlTrade[] = [], was?: Parameters<typeof seeHlOwn>[0], now = NOW, last = now - 60_000) => seeHlOwn(was, { positions, orders }, trades, now, last);
   it("is each position none of ours is on", () => {
     expect(see([pos("ABC", "long", 20, 100), pos("DEF", "long", 5, 50)], [], [trade("t")]).map((x) => x.coin)).toEqual(["DEF"]);
     expect(see([pos("ABC", "short", 20, 100)], [], [trade("t")])).toHaveLength(1);
@@ -70,6 +70,10 @@ describe("what the owner opened on the coaches' account", () => {
     expect(c[0]).toMatchObject({ first: 52, since: NOW + 2000 });
     expect(c[0].ref).not.toBe(a[0].ref);
     expect(c[0].before).toBeUndefined();
+    // A larger one after a while without a reading is another, unless it has the same exits.
+    const later = NOW + 3600_000;
+    expect(see([pos("DEF", "long", 12, 80)], stop(76), [], a, later, NOW)[0]).toMatchObject({ first: 76, since: later });
+    expect(see([pos("DEF", "long", 12, 52)], stop(45), [], a, later, NOW)[0].ref).toBe(a[0].ref);
   });
 });
 
@@ -100,6 +104,22 @@ describe("the same words on every list", () => {
     expect(openedOf(one, board)).toEqual({ who: "Ann on Propr · Me on Hyperliquid Coaches", where: "" });
     // Not on the board: by its own account's word; nothing said is the owner's.
     expect(openedOf(row("3", "x", "Binance", undefined), board)).toEqual({ who: "Me", where: "Binance" });
+  });
+  it("tells one call apart on two accounts, sent for him on one and by himself on the other", () => {
+    const t = { ...hl, own: [], trades: [trade("call", { forced: { key: "k" } })] };
+    const board = { ...boardOf([liveView("propr", propr, true, NOW, NOW), hlView(t, true, NOW)]), names: { a: "Ann" } };
+    const row = (key: string, source: string, by: Row["by"]): Row => ({ key, refs: ["call"], by, market: "DEF", side: "long", source, price: 50, size: 10, href: "" });
+    const [one] = oneTrade([row("1", "Propr · Auto", [{ coach: "a" }]), row("2", "Hyperliquid Coaches", [{ me: true, coach: "a" }])], board);
+    expect(openedOf(one, board).who).toBe("Ann on Propr · Me on Hyperliquid Coaches");
+    expect(openedOf(one.places![1], board).who).toBe("Me, from Ann");
+    // Both of a kind on one account: the coach is named once.
+    expect(openerText([opener("a"), opener("a", true)], name)).toBe("Ann + Me");
+  });
+  it("keeps the coach's name on a row drawn from the owner's own trade", () => {
+    const wait = { ...propr, positions: [], trades: [{ ...propr.trades[0], id: "lv:1", state: "resting" as const, positionId: undefined }] } as ProprLive;
+    const all = joinHand([liveView("propr", wait, true, NOW, NOW), hlView(hl, true, NOW)], hlHand(hl, true, NOW), [], { [own[0].ref]: "lv:1" });
+    const row = boardOf(all.views, all.loose).rows.find((r) => r.id === "lv:1")!;
+    expect([row.state, row.source]).toEqual(["open", "a"]);
   });
   it("tells a coach's call the owner sent off himself as his, from the coach", () => {
     const t = { ...hl, trades: [trade("t", { forced: { key: "k" } })] };

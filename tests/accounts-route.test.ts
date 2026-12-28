@@ -74,6 +74,11 @@ describe.skipIf(!process.env.DATABASE_URL)("the accounts' board, as the page ask
       await store.set("meta", "ownitLive", JSON.stringify({ on: false, from: 0, account: null, trades: [], n: 0 }), "now");
     }
   });
+  it("gives the coaches' names, and takes his word on what he opened on their account", async () => {
+    await store.set("meta", "sources", JSON.stringify({ sources: { "coach-a": { name: "Ann" }, other: { name: "Bob" } } }), "now");
+    expect((await board()).names).toEqual({ "coach-a": "Ann" });
+    expect((await put({ ref: "coaches:ABC:long:1", to: null })).status).toBe(200);
+  });
   it("takes his word for it, and lets it go again", async () => {
     expect((await put({ ref, to: null })).status).toBe(200);
     expect((await board()).accounts.map((a) => a.id)).toEqual(["propr"]);

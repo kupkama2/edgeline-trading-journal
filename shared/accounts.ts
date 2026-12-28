@@ -194,7 +194,7 @@ export function ownitView(doc: OwnitLive, now: number, propr?: Pick<ProprLive, "
     const p = propr?.trades.find((x) => x.id === t.id);
     const instrument = p?.instrument ?? t.coin.replace(/^.*:/, "");
     rows.push({ id: t.id, source: t.source, instrument, ...(p?.gap ? { gap: p.gap } : {}), side, coin: t.coin, entry, stop: t.stop, target: t.target, from: t.openedAt ?? t.at, riskUnit: t.risk / t.size, meant: { symbol: instrument, coin: t.coin, side, entry: t.entry, stop: t.stop, target: t.target, at: t.at, to: t.openedAt ?? now } });
-    cells[t.id] = { ...followed(t, entry), ...(rest ? { rest } : {}), refs: [{ id: t.id, ...(isHand(t.id) ? { mine: true as const } : {}) }], unit: t.risk };
+    cells[t.id] = { ...followed(t, entry), ...(rest ? { rest } : {}), refs: [{ id: t.id, ...(isHand(t.id) || p?.forced ? { mine: true as const } : {}) }], unit: t.risk };
   }
   return { id: "ownit", on: doc.on, ...(doc.halted ? { halted: doc.halted } : {}), at: Math.max(doc.readAt ?? 0, doc.own?.at ?? 0) || null, ...(ownitBeside(doc, now) ? { extra: ownitBeside(doc, now) } : {}), rows, cells };
 }
@@ -370,7 +370,9 @@ export function boardOf(views: AccountView[], loose: HandTrade[] = []): Board {
       const state = v.cells[r.id]?.state === "open" ? "open" : r.coin ? "order" : "waiting";
       const further = was && ["waiting", "order", "open"].indexOf(state) <= ["waiting", "order", "open"].indexOf(was.state);
       // Where accounts stand differently, the row is drawn from the one that is furthest along.
-      if (!further) byId.set(r.id, { ...r, cells: {}, state, open: { usd: 0, r: 0 }, waiting: { usd: 0, r: 0 } });
+      const source = was && r.source === "you" ? was.source : r.source;
+      if (further) was.source = was.source === "you" ? r.source : was.source;
+      else byId.set(r.id, { ...r, source, cells: {}, state, open: { usd: 0, r: 0 }, waiting: { usd: 0, r: 0 } });
     }
   const rows = Array.from(byId.values());
   for (const row of rows) {

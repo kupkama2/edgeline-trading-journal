@@ -16,13 +16,14 @@ export const accountsOf = (r: Row): string[] => Array.from(new Set(placesOf(r).m
 export function openedOf(r: Row, board?: Pick<Board, "rows" | "names">): { who: string; where: string } {
   return openedText(placesOf(r).map((p) => ({ where: accountOf(p.source), who: openersOf(p, board) })), (id) => board?.names?.[id] ?? "a coach");
 }
+/** Its own account says who opened it. The board adds the call one of the owner's own belongs to. */
 function openersOf(p: Row, board?: Pick<Board, "rows">): Opener[] {
-  const known = (p.refs ?? []).map((id) => {
-    for (const row of board?.rows ?? []) for (const c of Object.values(row.cells)) for (const ref of c.refs ?? []) if (ref.id === id) return opener(row.source, ref.mine);
-    return null;
+  const own = p.by ?? [{ me: true }];
+  if (!p.refs || (p.by && p.by.length !== p.refs.length)) return own;
+  return p.refs.map((id, i) => {
+    const row = board?.rows.find((r) => Object.values(r.cells).some((c) => c.refs?.some((x) => x.id === id && x.hand)));
+    return row ? opener(row.source, true) : own[i] ?? own[0];
   });
-  const all = known.filter((x): x is Opener => x != null);
-  return all.length && all.length === known.length ? all : p.by ?? [{ me: true }];
 }
 /** The accounts that have a trade on or waiting, in the order they come. */
 export const accountsIn = (rows: Row[]): string[] => Array.from(new Set(rows.flatMap(accountsOf)));
