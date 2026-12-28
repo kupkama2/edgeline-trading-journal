@@ -3566,6 +3566,28 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       else expect(after.why).toBe(id === "late" ? "price has left the entry" : "price has been to the target");
     }
   });
+  it("takes a plan whose time had run out once the coach is in, not one the owner took back", async () => {
+    await begin();
+    const plan = { postedAt: iso(now() - 3 * 3600_000), expiresAt: iso(now() + 3600_000), target: 120 };
+    bars.ABC = [{ t: now() - 3 * 3600_000, c: 103 }];
+    mids.ABC = "104";
+    await put(fresh(plan));
+    await tick();
+    const d = await doc();
+    expect(d.trades[0]).toMatchObject({ id: "t1", state: "resting" });
+    fake.orders = [];
+    const over = { ...plan, expiresAt: iso(now() - 60_000) };
+    mids.ABC = "101";
+    for (const quit of [true, false]) {
+      await store.set("meta", "proprLive", JSON.stringify({ ...d, trades: [{ ...d.trades[0], state: "done", how: "not filled in time", closedAt: now(), sends: [], ...(quit ? { quit } : {}) }] }), iso(now()));
+      await put(fresh(over));
+      await tick();
+      expect((await doc()).trades[0]).toMatchObject({ state: "done" });
+      await put(fresh({ ...over, status: "open", openedAt: iso(now()) }));
+      await tick();
+      expect((await doc()).trades[0]).toMatchObject(quit ? { state: "done", quit: true } : { id: "t1", state: "resting", ticket: { market: true } });
+    }
+  });
   it("does not join a trade the coach is in once price has been to its stop or target since", async () => {
     await begin();
     const said = now() - 30 * 3600_000;
