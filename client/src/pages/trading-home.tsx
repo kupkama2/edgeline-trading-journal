@@ -34,7 +34,8 @@ import { isHand, type Desk } from "@shared/propr-desk";
 import { COACHES_HL, coachRows, coachTrade, coachesStale, type HlCoachLive } from "@/lib/coach-rows";
 import { OWNIT, otherIssues, ownitAge, ownitListed, ownitMarked, ownitRows, ownitStale } from "@/lib/ownit-rows";
 import { useFollow } from "@/components/ownit-runner";
-import { openedOf } from "@/lib/trade-list";
+import { AccountLogo, type Venue } from "@/components/account-logo";
+import { openedOf, openedOn } from "@/lib/trade-list";
 import { opener } from "@shared/opened-by";
 import { HL_COACH, PROPR_DESK, PROPR_LIVE } from "@/components/propr-act";
 import { livePart } from "@shared/propr-live";
@@ -75,11 +76,10 @@ function useSort(id: string, allowed: SortBy[]) {
   return [sort, pick] as const;
 }
 
-/** One of the two lists. With a chart open it takes the full width; `first` puts it before the other one. */
-function BookRows({ rows: given, filter, board, orders, picked, setPicked, first, loading, partial, open }: { rows: Row[]; /** The accounts shown. */ filter: string; board?: Board; orders?: boolean; /** The row whose chart is open. */ picked?: string; setPicked: (key?: string) => void; first?: boolean; loading: boolean; partial: boolean; /** The Terminal, for who has it. */ open?: { account?: string } }) {
+/** One of the two lists. With a chart open, or the other list folded, it takes the full width; `first` puts it before the other one. */
+function BookRows({ rows: given, fold: [unfolded, toggle], alone, venueOf, filter, board, orders, picked, setPicked, first, loading, partial, open }: { rows: Row[]; fold: ReturnType<typeof useFold>; /** Of the two, only one is folded. */ alone: boolean; venueOf: (account: string) => Venue | null; /** The accounts shown. */ filter: string; board?: Board; orders?: boolean; /** The row whose chart is open. */ picked?: string; setPicked: (key?: string) => void; first?: boolean; loading: boolean; partial: boolean; /** The Terminal, for who has it. */ open?: { account?: string } }) {
   const [, navigate] = useLocation();
   const name = orders ? "Waiting to fill" : "Open trades";
-  const [unfolded, toggle] = useFold(orders ? "home-waiting" : "home-open");
   const sorts = orders ? WAITING_SORTS : OPEN_SORTS;
   const [sort, setSort] = useSort(orders ? "home-waiting" : "home-open", sorts);
   // While a chart is open its list keeps its order: a price that moves doesn't move the chart.
@@ -102,7 +102,7 @@ function BookRows({ rows: given, filter, board, orders, picked, setPicked, first
   const pairs = useTerminalSymbols(picked && open?.account || null).data;
   const layout = tradeGrid;
   return (
-    <section className={`${panel} ${wide ? "lg:col-span-full" : ""} ${first ? "lg:order-first" : ""}`} aria-label={name}>
+    <section className={`${panel} ${wide || alone ? "lg:col-span-full" : ""} ${first ? "lg:order-first" : ""}`} aria-label={name}>
       <div className="flex items-center justify-between">
         <h2 className="min-w-0 flex-1 text-sm font-semibold">
           <button type="button" data-fold aria-expanded={unfolded} onClick={() => { setPicked(undefined); toggle(); }} className="flex w-full items-center gap-1.5 px-4 py-3 text-left">
@@ -138,7 +138,6 @@ function BookRows({ rows: given, filter, board, orders, picked, setPicked, first
             {rows.map((r) => {
               const active = picked === r.key;
               const c = onChart(r);
-              const by = openedOf(r, board);
               const view = active ? tradeView(r, !!orders) : null;
               const box = view?.position;
               const size = r.entries ? r.entries.every(e => e.size != null) ? r.entries.reduce((n, e) => n + e.size!, 0) : null : r.size;
@@ -154,8 +153,12 @@ function BookRows({ rows: given, filter, board, orders, picked, setPicked, first
                           <span className={`text-xs capitalize ${r.side === "long" || r.side === "buy" ? "text-gain" : "text-loss"}`}>{r.side}</span>
                           <ChartCandlestick size={14} className="hidden text-muted-foreground sm:max-lg:block xl:block"/>
                         </span>
-                        <span className="flex gap-1 text-[11px]"><span className={`text-foreground/80 ${by.where ? "shrink-0" : ""}`}>{by.who}</span>
-                          {by.where && <span className="truncate text-muted-foreground" title={by.where}>· {by.where}</span>}</span>
+                        <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-[11px]">
+                          {openedOn(r, board).map((by) => <span key={by.who} className="flex min-w-0 items-center gap-1.5">
+                            <span className="text-foreground/80">{by.who}</span>
+                            <span className="flex min-w-0 items-center gap-1 text-muted-foreground">{by.where.map((name) => <AccountLogo key={name} name={name} venue={venueOf(name)}/>)}</span>
+                          </span>)}
+                        </span>
                       </span>
                     </span>
                     <span className="min-w-0 max-sm:order-last max-sm:col-span-full">
@@ -408,8 +411,11 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
   const [chosen, setFilter] = useState("All");
   const [openPicked, setOpenPicked] = useState<string>();
   const [waitingPicked, setWaitingPicked] = useState<string>();
-  // The list whose chart opened first stays on top until no chart is open: closing one of two never swaps the lists.
-  const [waitingLeads, setWaitingLeads] = useState(false);
+  const openFold = useFold("home-open");
+  const waitingFold = useFold("home-waiting");
+  const alone = openFold[0] !== waitingFold[0];
+  // The list clicked first is on top while they are not side by side, so what was clicked doesn't move away.
+  const [waitingLeads, setWaitingLeads] = useState(!waitingFold[0]);
   // An account that is not listed any more is not left chosen.
   const filter = filters.includes(chosen) ? chosen : "All";
   const personal = (journal.data ?? []).filter((t) => !t.paper && t.status === "closed");
@@ -421,13 +427,14 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
   const shown = visible(positions, personalOpen);
   const pendingOrders = visible(orders, personalOrders);
   const { open, plans, waiting, unmatched } = bookOf(shown, pendingOrders, board);
-  const openHas = open.some((r) => r.key === openPicked);
-  const waitingHas = waiting.some((r) => r.key === waitingPicked);
+  const charted = open.some((r) => r.key === openPicked) || waiting.some((r) => r.key === waitingPicked);
   usePositionBars(terminal && !isPublic, shown.map(onChart), plans.map(onChart));
   const partial = otherIssues(issues, !!ownit);
   const old = ownit && ownitAge(ownit);
   const unsure = old ? issues.filter((x) => x !== OWNIT) : issues;
-  const props = { filter, board, loading, partial, open: terminal ? { account: accounts[0]?.name } : undefined };
+  const venueOf = (account: string): Venue | null =>
+    account === "Propr" ? "propr" : account === OWNIT ? "ownit" : account === COACHES_HL || wallets.has(`${account} · Journal`) ? "hyperliquid" : null;
+  const props = { alone, venueOf, filter, board, loading, partial, open: terminal ? { account: accounts[0]?.name } : undefined };
   if (isPublic) return <div className="space-y-4"><h1>Home</h1><p>Account details are hidden in public mode.</p><Link className={link} href="/journal">Journal</Link></div>;
   return (
     <div className="space-y-4" data-testid="trading-home">
@@ -444,8 +451,8 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
       {old && <p role="status" className="text-xs text-amber-500" data-testid="ownit-age">{old}</p>}
       {unsure.length > 0 && <p role="status" className="text-xs text-amber-500">Data may be incomplete or out of date for {unsure.join(", ")}.</p>}
       <div className="grid items-start gap-4 lg:grid-cols-2">
-        <BookRows rows={open} picked={openPicked} setPicked={(key) => { if (!openHas && !waitingHas) setWaitingLeads(false); setOpenPicked(key); }} {...props}/>
-        <BookRows rows={waiting} orders picked={waitingPicked} setPicked={(key) => { if (!openHas && !waitingHas) setWaitingLeads(true); setWaitingPicked(key); }} first={waitingLeads && (openHas || waitingHas)} {...props}/>
+        <BookRows rows={open} fold={[openFold[0], () => { if (!charted) setWaitingLeads(false); openFold[1](); }]} picked={openPicked} setPicked={(key) => { if (!charted && !alone) setWaitingLeads(false); setOpenPicked(key); }} {...props}/>
+        <BookRows rows={waiting} orders fold={[waitingFold[0], () => { if (!charted) setWaitingLeads(true); waitingFold[1](); }]} picked={waitingPicked} setPicked={(key) => { if (!charted && !alone) setWaitingLeads(true); setWaitingPicked(key); }} first={waitingLeads && (charted || alone)} {...props}/>
       </div>
       {!!unmatched.length && <details className={panel}>
         <summary className="cursor-pointer px-4 py-3 text-sm hover:bg-secondary">Unlinked orders ({unmatched.length})</summary>

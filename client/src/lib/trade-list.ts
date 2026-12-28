@@ -1,6 +1,6 @@
 /** The trades of every account as the Terminal lists them, and what picking one does. */
 import type { Board } from "@shared/accounts";
-import { openedText, opener, type Opener } from "@shared/opened-by";
+import { openedParts, openedText, opener, type Opener } from "@shared/opened-by";
 import type { Feed } from "./terminal";
 import type { DeskPick } from "./terminal-trade";
 import { placeName } from "./one-trade";
@@ -14,8 +14,12 @@ const accountOf = (source: string) => placeName(source) + (source.endsWith(" · 
 export const accountsOf = (r: Row): string[] => Array.from(new Set(placesOf(r).map((p) => accountOf(p.source))));
 /** Who opened it and where, in the board's words: what the owner opened himself may be a coach's call there. */
 export function openedOf(r: Row, board?: Pick<Board, "rows" | "names">): { who: string; where: string } {
-  return openedText(placesOf(r).map((p) => ({ where: accountOf(p.source), who: openersOf(p, board) })), (id) => board?.names?.[id] ?? "a coach");
+  return openedText(...openedBy(r, board));
 }
+/** The same in parts, the accounts of each as a list. */
+export const openedOn = (r: Row, board?: Pick<Board, "rows" | "names">) => openedParts(...openedBy(r, board));
+const openedBy = (r: Row, board?: Pick<Board, "rows" | "names">): Parameters<typeof openedText> =>
+  [placesOf(r).map((p) => ({ where: accountOf(p.source), who: openersOf(p, board) })), (id) => board?.names?.[id] ?? "a coach"];
 /** Its own account says who opened it. The board adds the call one of the owner's own belongs to. */
 function openersOf(p: Row, board?: Pick<Board, "rows">): Opener[] {
   const own = p.by ?? [{ me: true }];

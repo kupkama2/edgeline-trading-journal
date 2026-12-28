@@ -7,7 +7,7 @@ import { cellOpeners, openedText, opener, openerText, plainName } from "@shared/
 import type { ProprLive, PxPosition } from "@shared/propr-live";
 import type { Row } from "../client/src/lib/home-trade";
 import { oneTrade } from "../client/src/lib/one-trade";
-import { openedOf } from "../client/src/lib/trade-list";
+import { openedOf, openedOn } from "../client/src/lib/trade-list";
 
 const NOW = 1_800_000_000_000;
 const name = (id: string) => ({ a: "Ann", b: "Bob (Room)" })[id] ?? id;
@@ -105,6 +105,7 @@ describe("the same words on every list", () => {
     const row = (key: string, ref: string, source: string, by: Row["by"]): Row => ({ key, refs: [ref], by, market: "DEF", side: "long", source, price: 50, size: 10, href: "" });
     const [one] = oneTrade([row("1", "call", "Propr · Auto", [{ coach: "a" }]), row("2", own[0].ref, "Hyperliquid Coaches", [{ me: true }])], board);
     expect(openedOf(one, board)).toEqual({ who: "Ann on Propr · Me on Hyperliquid Coaches", where: "" });
+    expect(openedOn(one, board)).toEqual([{ who: "Ann", where: ["Propr"] }, { who: "Me", where: ["Hyperliquid Coaches"] }]);
     // Not on the board: by its own account's word; nothing said is the owner's.
     expect(openedOf(row("3", "x", "Binance", undefined), board)).toEqual({ who: "Me", where: "Binance" });
   });
