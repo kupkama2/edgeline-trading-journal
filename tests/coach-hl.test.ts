@@ -222,6 +222,13 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
   const tick = () => m.coachHlTick(Date.now() + 2000 + (ahead += 11_000));
   const doc = async () => (await m.readHl())!;
   const trade = async (id = "t1") => (await doc()).trades.find((t) => t.id === id)!;
+  /** Drop the connection the lock hangs on. The database ends it in its own time, and until then the lock is held: waited for. */
+  const cutLock = async () => {
+    const { sql } = await import("../server/db");
+    const cut = await sql<{ pid: number }[]>`SELECT pid, pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND objid = 7205513 AND pid <> pg_backend_pid()`;
+    expect(cut).toHaveLength(1);
+    await vi.waitFor(async () => expect(await sql`SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = ${cut[0].pid}`).toHaveLength(0), { timeout: 3_000, interval: 20 });
+  };
   const why = async (id = "t1") => (await doc()).decisions.find((d) => d.id === id)?.why;
 
   beforeEach(async () => {
@@ -851,12 +858,10 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
   it("does nothing more once the lock's connection is gone", async () => {
     await begin();
     await put(call());
-    const { sql } = await import("../server/db");
     hl.onInfo = async (type) => {
       if (type !== "clearinghouseState") return;
       hl.onInfo = null;
-      await sql`SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND objid = 7205513 AND pid <> pg_backend_pid()`;
-      await new Promise((r) => setTimeout(r, 50));
+      await cutLock();
       await store.set("meta", "hlCoach", JSON.stringify({ ...(await doc()), account: "written meanwhile" }), iso(Date.now()));
     };
     await expect(tick()).rejects.toThrow();
@@ -1041,12 +1046,11 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
   it("keeps a Stop pressed while a pass whose lock is gone is still ending", async () => {
     await begin();
     await put(call());
-    const { sql } = await import("../server/db");
     let pressed: Promise<{ status: number }> | null = null;
     hl.onInfo = async (type) => {
       if (type !== "clearinghouseState") return;
       hl.onInfo = null;
-      await sql`SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND objid = 7205513 AND pid <> pg_backend_pid()`;
+      await cutLock();
       m.setTestWait(50);
       pressed = press("stop");
       await new Promise((r) => setTimeout(r, 150));
