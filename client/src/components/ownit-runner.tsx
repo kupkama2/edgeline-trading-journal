@@ -1,17 +1,14 @@
 /** Mounted once, in the app: passes Propr's trades on to Ownit in the browser that was started in. */
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
-import type { FollowTrade } from "@shared/ownit-follow";
 import { useOwnitBridge } from "@/lib/ownit-bridge";
+import type { OwnitPage } from "@/lib/ownit-rows";
 import { FOLLOW_URL, runFollow, runnerId } from "@/lib/ownit-runner";
 
-interface FollowData {
-  on: boolean;
+interface FollowData extends OwnitPage {
   halted: string | null;
   note: string | null;
   runner: string | null;
-  readAt: number | null;
-  trades: FollowTrade[];
 }
 export const useFollow = (enabled = true) => useQuery<FollowData>({ queryKey: [FOLLOW_URL], refetchInterval: 20_000, enabled });
 export const isRunning = (d?: FollowData) => !!d && (d.on || d.trades.some((t) => t.state !== "done"));

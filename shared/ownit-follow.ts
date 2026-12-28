@@ -157,6 +157,8 @@ export interface OwnitLive {
   readAt?: number;
   equity?: number;
   room?: number;
+  /** Everything that reading listed, the owner's own too: only to be shown. */
+  page?: Pick<OwnitSnap, "positions" | "orders">;
   n: number;
   /** Propr's trades that are on or waiting there and not here, and why. */
   /** Readings in a row with a loss limit near. */
@@ -168,7 +170,7 @@ export interface OwnitLive {
   skipped?: { id: string; at: number; source: string; coin: string; long: boolean; why: string }[];
 }
 export const emptyFollow = (): OwnitLive => ({ on: false, from: 0, account: null, size: 0, runner: null, trades: [], n: 0 });
-export const running = (d: OwnitLive) => d.trades.filter((t) => t.state !== "done");
+export const running = (d: Pick<OwnitLive, "trades">) => d.trades.filter((t) => t.state !== "done");
 
 const base = (coin: string) => coin.replace(/^.*:/, "").toUpperCase();
 /** The add-on finds a market's orders by their short name, so two that share it count as one here. */
@@ -474,7 +476,7 @@ export function followNext(doc: OwnitLive, live: ProprLive, snap: OwnitSnap, now
     doc.note = "Ownit shows another account";
     return null;
   }
-  Object.assign(doc, { readAt: now, equity: snap.equity, room: snap.room, note: undefined });
+  Object.assign(doc, { readAt: now, equity: snap.equity, room: snap.room, page: { positions: snap.positions, orders: snap.orders }, note: undefined });
   if (doc.step) {
     if (now - doc.step.at < FOLLOW.unanswered) return null;
     followResult(doc, doc.step.id, { ok: false, text: "No answer from the add-on." }, now);

@@ -114,7 +114,7 @@ export function registerOwnitFollowRoutes(app: Express): void {
     res.setHeader("Cache-Control", "private, no-cache");
     try {
       const d = await readFollow();
-      res.json({ on: d.on, halted: d.halted ?? null, note: d.note ?? null, runner: d.runner, readAt: d.readAt ?? null, equity: d.equity ?? null, room: d.room ?? null, trades: d.trades, skipped: d.on ? d.skipped ?? [] : [] });
+      res.json({ on: d.on, halted: d.halted ?? null, note: d.note ?? null, runner: d.runner, readAt: d.readAt ?? null, equity: d.equity ?? null, room: d.room ?? null, page: d.page ?? null, trades: d.trades, skipped: d.on ? d.skipped ?? [] : [] });
     } catch (err) {
       res.status(502).json({ message: said(err) });
     }

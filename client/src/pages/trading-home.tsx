@@ -28,6 +28,8 @@ import { parseTerminalRef, rAt } from "@shared/terminal";
 import { isReviewed } from "@shared/review";
 import { isHand, type Desk } from "@shared/propr-desk";
 import { COACHES_HL, coachRows, coachTrade, coachesStale, type HlCoachLive } from "@/lib/coach-rows";
+import { OWNIT, ownitRead, ownitRows, ownitStale } from "@/lib/ownit-rows";
+import { useFollow } from "@/components/ownit-runner";
 import { HL_COACH, PROPR_DESK, PROPR_LIVE } from "@/components/propr-act";
 import { livePart } from "@shared/propr-live";
 import { deskRisk, managedPosition, riskText, type ManagedPosition } from "@/lib/propr-position";
@@ -98,7 +100,7 @@ function BookRows({ rows, orders, loading, partial, open }: { rows: Row[]; order
                           <ChartCandlestick size={14} className="hidden text-muted-foreground sm:block"/>
                         </span>
                         <span className="text-[11px] text-muted-foreground">
-                          {!r.places && r.source.startsWith("Propr") ? <><span className="sm:hidden">Propr</span><span className="max-sm:hidden">{r.source}</span></> : r.places ? r.source : r.source === COACHES_HL ? COACHES_HL : r.source.endsWith("Testnet") ? "Testnet" : "Personal"}
+                          {!r.places && r.source.startsWith("Propr") ? <><span className="sm:hidden">Propr</span><span className="max-sm:hidden">{r.source}</span></> : r.places ? r.source : r.source === COACHES_HL || r.source === OWNIT ? r.source : r.source.endsWith("Testnet") ? "Testnet" : "Personal"}
                         </span>
                       </span>
                     </span>
@@ -138,10 +140,10 @@ function BookRows({ rows, orders, loading, partial, open }: { rows: Row[]; order
                         {r.average != null && <span title="Average entry if all of them fill">Avg {number(r.average)}</span>}
                         {!r.management && r.exits?.map(e => <span key={e.key}>{isStop(e.kind) ? "Stop" : "Target"} {distance(e.price, r.mark) ?? "—"}{!orders && e.size != null && r.size != null && e.size < r.size * (1 - 1e-9) ? ` · ${number(e.size)} of ${number(r.size)}` : ""}</span>)}
                         {r.initialRisk != null && <span title="Basis for R">Initial risk {fmtAmount(r.initialRisk)}</span>}
-                        {!r.places && !r.management && !orders && r.href === "/calls/propr" && <span>Read-only chart · manage in Propr</span>}
+                        {!r.places && !r.management && !orders && r.source.startsWith("Propr") && <span>Read-only chart · manage in Propr</span>}
                         {size != null && !r.initialRisk && <span>Size {number(size)}</span>}
                         <Link className={`${link} ml-auto text-foreground`} href={r.places ? "/calls/accounts" : r.href}>
-                          {r.places ? "Open Accounts" : r.href.startsWith("/terminal") ? "Open Terminal" : r.href === "/calls/propr" ? "Open Propr" : r.source === COACHES_HL ? "Open Hyperliquid" : "View trade"} <ArrowUpRight size={14}/>
+                          {r.places ? "Open Accounts" : r.href.startsWith("/terminal") ? "Open Terminal" : r.href === "/calls/propr" && r.source !== OWNIT ? "Open Propr" : r.source === COACHES_HL ? "Open Hyperliquid" : r.source === OWNIT ? "Open Ownit" : "View trade"} <ArrowUpRight size={14}/>
                         </Link>
                       </div>
                     </div>
@@ -171,6 +173,8 @@ export function useHomeRows(terminal: boolean) {
   const desk = useQuery<Desk>({ queryKey: PROPR_DESK, enabled: !!live && !isPublic, refetchInterval: 30000 });
   const hl = useQuery<HlCoachLive>({ queryKey: HL_COACH, enabled: !isPublic, refetchInterval: 15000 });
   const coaches = hl.data?.enabled ? hl.data : null;
+  const follow = useFollow(!isPublic);
+  const ownit = follow.data && ownitRead(follow.data) ? follow.data : null;
   const settings = useAccountSettings().data;
   // Which positions are one trade on several accounts.
   const board = useQuery<Board>({ queryKey: ["/api/call-sheet/accounts"], enabled: (!!live || !!coaches) && !isPublic, refetchInterval: 15000 });
@@ -255,6 +259,7 @@ export function useHomeRows(terminal: boolean) {
   const personalOrders = orders.length;
   const theirs = coaches ? coachRows(coaches) : null;
   if (hl.isError || (coaches && coachesStale(coaches))) issues.push(COACHES_HL);
+  if (follow.isError || (ownit && ownitStale(ownit))) issues.push(OWNIT);
   const sourceOf = (id?: string | null) => id ? isHand(id) ? "Propr · Manual" : "Propr · Auto" : "Propr";
   const href = "/calls/propr";
   if (live && desk.data?.positions && desk.data.orders) {
@@ -294,6 +299,11 @@ export function useHomeRows(terminal: boolean) {
     positions.push(...theirs.open);
     orders.push(...theirs.waiting);
   }
+  if (ownit) {
+    const its = ownitRows(ownit, live?.trades);
+    positions.push(...its.open);
+    orders.push(...its.waiting);
+  }
   const mids = useOrderMids(isPublic ? [] : orders.flatMap(r => r.coin ? [r.coin] : []));
   const tickers = isPublic ? [] : [...new Set(orders.flatMap(r => r.ticker ? [r.ticker] : []))];
   const quotes = useQueries({ queries: tickers.map(url => ({
@@ -307,8 +317,8 @@ export function useHomeRows(terminal: boolean) {
       if (q?.isSuccess && q.data != null && q.data > 0) row.mark = q.data;
     }
   }
-  const loading = all.isLoading || (terminal && status.isLoading) || books.some((b) => b.isLoading) || propr.isLoading || hl.isLoading || (!!live && desk.isLoading);
-  return { board: board.data, isPublic, accounts, journal, live, coaches, positions, orders, personalOpen, personalOrders, issues, loading };
+  const loading = all.isLoading || (terminal && status.isLoading) || books.some((b) => b.isLoading) || propr.isLoading || hl.isLoading || follow.isLoading || (!!live && desk.isLoading);
+  return { board: board.data, isPublic, accounts, journal, live, coaches, ownit, positions, orders, personalOpen, personalOrders, issues, loading };
 }
 
 /** The rows with their exits, the waiting ones as the trades they belong to, and a trade on several accounts as one. */
@@ -332,15 +342,15 @@ export function HomeTradeFeed({ trade, onView }: { trade: Pick<TradeView, "key" 
 }
 
 export default function TradingHome({ terminal }: { terminal: boolean }) {
-  const { board, isPublic, accounts, journal, live, coaches, positions, orders, personalOpen, personalOrders, issues, loading } = useHomeRows(terminal);
-  const [filter, setFilter] = useState<"All" | "Personal" | "Propr" | "Hyperliquid">("All");
+  const { board, isPublic, accounts, journal, live, coaches, ownit, positions, orders, personalOpen, personalOrders, issues, loading } = useHomeRows(terminal);
+  const [filter, setFilter] = useState<"All" | "Personal" | "Propr" | "Hyperliquid" | "Ownit">("All");
   const personal = (journal.data ?? []).filter((t) => !t.paper && t.status === "closed");
   const { data: settings = [] } = useAccountSettings();
   const fees = new Set(settings.filter((a) => a.makerFee > 0 || a.takerFee > 0).map((a) => a.name.trim().toLowerCase()));
   const gaps = journalHealth(personal, Date.now(), fees);
   const stats = aggregate(statTrades(personal));
   const missing = personal.filter((t) => !isReviewed(t));
-  const visible = (rows: Row[], n: number) => filter === "Personal" ? rows.slice(0,n) : filter === "All" ? rows : rows.slice(n).filter((r) => (r.source === COACHES_HL) === (filter === "Hyperliquid"));
+  const visible = (rows: Row[], n: number) => filter === "Personal" ? rows.slice(0,n) : filter === "All" ? rows : rows.slice(n).filter((r) => (r.source === COACHES_HL ? "Hyperliquid" : r.source === OWNIT ? "Ownit" : "Propr") === filter);
   const shown = visible(positions, personalOpen);
   const pendingOrders = visible(orders, personalOrders);
   const { open, plans, waiting, unmatched } = bookOf(shown, pendingOrders, board);
@@ -357,7 +367,7 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
         </div>
       </div>
       <div role="group" aria-label="Filter positions and orders" className="flex gap-1">
-        {(["All","Personal","Propr",...(coaches ? ["Hyperliquid" as const] : [])] as const).map((f) => <button key={f} type="button" aria-pressed={f === filter} onClick={() => setFilter(f)} className={`rounded-md px-3 py-1.5 text-xs font-medium ${f === filter ? "bg-secondary" : "text-muted-foreground hover:text-foreground"}`}>{f}</button>)}
+        {(["All","Personal","Propr",...(coaches ? ["Hyperliquid" as const] : []), ...(ownit ? ["Ownit" as const] : [])] as const).map((f) => <button key={f} type="button" aria-pressed={f === filter} onClick={() => setFilter(f)} className={`rounded-md px-3 py-1.5 text-xs font-medium ${f === filter ? "bg-secondary" : "text-muted-foreground hover:text-foreground"}`}>{f}</button>)}
       </div>
       {issues.length > 0 && <p role="status" className="text-xs text-amber-500">Data may be incomplete or out of date for {issues.join(", ")}.</p>}
       <BookRows rows={open} {...props}/>
