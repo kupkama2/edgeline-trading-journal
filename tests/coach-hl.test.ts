@@ -222,6 +222,13 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
   const tick = () => m.coachHlTick(Date.now() + 2000 + (ahead += 11_000));
   const doc = async () => (await m.readHl())!;
   const trade = async (id = "t1") => (await doc()).trades.find((t) => t.id === id)!;
+  /** Drop the connection the lock hangs on. The database ends it in its own time, and until then the lock is held: waited for. */
+  const cutLock = async () => {
+    const { sql } = await import("../server/db");
+    const cut = await sql<{ pid: number }[]>`SELECT pid, pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND objid = 7205513 AND pid <> pg_backend_pid()`;
+    expect(cut).toHaveLength(1);
+    await vi.waitFor(async () => expect(await sql`SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = ${cut[0].pid}`).toHaveLength(0), { timeout: 3_000, interval: 20 });
+  };
   const why = async (id = "t1") => (await doc()).decisions.find((d) => d.id === id)?.why;
 
   beforeEach(async () => {
@@ -851,12 +858,10 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
   it("does nothing more once the lock's connection is gone", async () => {
     await begin();
     await put(call());
-    const { sql } = await import("../server/db");
     hl.onInfo = async (type) => {
       if (type !== "clearinghouseState") return;
       hl.onInfo = null;
-      await sql`SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND objid = 7205513 AND pid <> pg_backend_pid()`;
-      await new Promise((r) => setTimeout(r, 50));
+      await cutLock();
       await store.set("meta", "hlCoach", JSON.stringify({ ...(await doc()), account: "written meanwhile" }), iso(Date.now()));
     };
     await expect(tick()).rejects.toThrow();
@@ -871,6 +876,7 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     // A third at the near edge, the rest on toward the far one, and nothing on yet.
     expect(hl.on.map((r) => r.px)).toEqual([100, 99, 98, 97]);
     expect(await trade()).toMatchObject({ state: "resting", rungs: [{}, {}, {}] });
+    expect((await trade()).hl.left).toEqual(hl.on.map((r, n) => ({ n, price: r.px, size: r.sz })));
     const all = hl.on.reduce((x, r) => x + r.sz * (r.px - 90), 0);
     expect(all).toBeGreaterThan(190);
     expect(all).toBeLessThanOrEqual(200);
@@ -884,6 +890,7 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     expect(hl.on.filter((r) => r.trig === 90)[0].sz).toBe(q);
     expect(hl.on.filter((r) => r.trig == null).map((r) => r.px)).toEqual([98, 97]);
     expect(await trade()).toMatchObject({ state: "open", added: 1 });
+    expect((await trade()).hl.left!.map((o) => [o.n, o.price])).toEqual([[2, 98], [3, 97]]);
     // At the target: sold whole, and what still waited goes with it.
     hl.move("ABC", 115);
     for (let i = 0; i < 5; i++) await tick();
@@ -1041,12 +1048,11 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
   it("keeps a Stop pressed while a pass whose lock is gone is still ending", async () => {
     await begin();
     await put(call());
-    const { sql } = await import("../server/db");
     let pressed: Promise<{ status: number }> | null = null;
     hl.onInfo = async (type) => {
       if (type !== "clearinghouseState") return;
       hl.onInfo = null;
-      await sql`SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND objid = 7205513 AND pid <> pg_backend_pid()`;
+      await cutLock();
       m.setTestWait(50);
       pressed = press("stop");
       await new Promise((r) => setTimeout(r, 150));

@@ -6,6 +6,8 @@ import { callLinks, type LinkState, type LiveRecord } from "./call-audit";
 import { PROPR_FEE } from "./propr";
 import type { HlCoachDoc, HlTrade } from "./coach-hl";
 import { isHand } from "./propr-desk";
+import { ownitBeside } from "./ownit-own";
+import { FOLLOW, isEntered, pendingRisk, running, type FollowTrade, type OwnitLive } from "./ownit-follow";
 import { sameTrade, type Meant } from "./same-trade";
 import { livePart, ownEntry, ownQty, type LivePosition, type LiveTrade, type ProprLive } from "./propr-live";
 
@@ -128,7 +130,7 @@ export function liveView(id: AccountId, doc: LiveRecord & Pick<ProprLive, "posit
     const open = t.state === "open";
     const pos = open ? partHeld(t, positions) : undefined;
     if (pos) mine.add(pos.id);
-    rows.push({ id: t.id, source: t.source, instrument: t.instrument, side: k.side, coin: k.coin, entry: open ? inAt(t, pos) : k.entry, stop: t.stop, target: t.mine?.target ?? (t.noTarget ? null : k.target), ...(t.gap ? { gap: t.gap } : {}), from: t.filledAt ?? t.at, riskUnit: k.risk / ((open && held(t, pos)) || wholeSize(k)), meant: { symbol: t.instrument, side: k.side, entry: t.fill ?? k.entry, stop: k.stop, target: k.target, at: t.at, to: t.filledAt ?? now, ...(t.mine || t.noTarget ? { moved: { stop: t.mine?.stop ?? t.stop, target: t.mine?.target ?? (t.noTarget ? null : k.target) } } : {}) } });
+    rows.push({ id: t.id, source: t.source, instrument: t.instrument, side: k.side, coin: k.coin, entry: open ? inAt(t, pos) : k.entry, stop: t.stop, target: t.mine?.target ?? (t.noTarget ? null : k.target), ...(t.gap ? { gap: t.gap } : {}), from: t.filledAt ?? t.at, riskUnit: k.risk / ((open && held(t, pos)) || wholeSize(k)), meant: { symbol: t.instrument, coin: k.coin, side: k.side, entry: t.fill ?? k.entry, stop: k.stop, target: k.target, at: t.at, to: t.filledAt ?? now, ...(t.mine || t.noTarget ? { moved: { stop: t.mine?.stop ?? t.stop, target: t.mine?.target ?? (t.noTarget ? null : k.target) } } : {}) } });
     cells[t.id] = {
       ...cells[t.id],
       refs: [{ id: t.id }],
@@ -169,6 +171,42 @@ export function hlView(doc: HlCoachDoc, enabled: boolean, now: number): AccountV
   return liveView("hl", { ...doc, trades, positions: read ? doc.positions : [] }, enabled, doc.readAt ?? null, now);
 }
 
+/** Propr's trades as they are followed on Ownit, each by Propr's name for it. Ownit's costs are not known: they are in no figure. */
+export function ownitView(doc: OwnitLive, now: number, propr?: Pick<ProprLive, "trades"> | null): AccountView {
+  const rows: AccountView["rows"] = [];
+  const cells: AccountView["cells"] = {};
+  if (doc.on) for (const s of doc.skipped ?? []) cells[s.id] = { state: "skipped", why: s.why };
+  // The newest first, so an older one of the same call does not hide it.
+  for (const t of doc.trades) if (t.state === "done" && !cells[t.id]) cells[t.id] = { state: t.held ? "closed" : "unfilled", ...(t.why ? { why: t.why } : {}) };
+  for (const t of running(doc)) {
+    if (t.state === "new") continue;
+    if (t.state === "sent") {
+      cells[t.id] = {state:"sent", why:"Waiting for Ownit confirmation"};
+      continue;
+    }
+    const side = t.long ? "long" : "short";
+    const open = t.state === "open";
+    const entry = open ? t.fill ?? t.entry : t.entry;
+    const each = Math.abs(t.entry - t.stop);
+    const rest = open && t.pendingQty==null
+      ? isEntered(t) ? 0 : Math.max(0, t.size-(t.held ?? t.size))*each
+      : pendingRisk(t);
+    // What the coach calls the market, and how far his prices are from it.
+    const p = propr?.trades.find((x) => x.id === t.id);
+    const instrument = p?.instrument ?? t.coin.replace(/^.*:/, "");
+    rows.push({ id: t.id, source: t.source, instrument, ...(p?.gap ? { gap: p.gap } : {}), side, coin: t.coin, entry, stop: open && t.bare ? null : t.observedStop ?? t.stop, target: t.target, from: t.openedAt ?? t.at, riskUnit: t.risk / t.size, meant: { symbol: instrument, coin: t.coin, side, entry: t.entry, stop: t.stop, target: t.target, at: t.at, to: t.openedAt ?? now } });
+    cells[t.id] = { ...followed(t, entry), ...(rest ? { rest } : {}), refs: [{ id: t.id }], unit: t.risk };
+  }
+  return { id: "ownit", on: doc.on, ...(doc.halted ? { halted: doc.halted } : {}), at: Math.max(doc.readAt ?? 0, doc.own?.at ?? 0) || null, ...(ownitBeside(doc, now) ? { extra: ownitBeside(doc, now) } : {}), rows, cells };
+}
+function followed(t: FollowTrade, entry: number): AccountCell {
+  if (t.state !== "open") return { state: "order", ...(t.why ? { why: t.why } : {}) };
+  const dir = t.long ? 1 : -1;
+  const qty = t.left ?? t.size;
+  const bare = (t.bare ?? 0) > 0;
+  return { state: "open", open: bare ? null : dir * (entry - (t.observedStop ?? t.stop)) * qty, at: { entry, qty: dir * qty }, ...(bare ? { why: t.bare! >= FOLLOW.gone ? "no stop" : "Stop unconfirmed" } : t.why ? { why: t.why } : {}) };
+}
+
 /** Dollars, and the same as a count of whole trades: a trade sized at $500 and one at $100 are 1R each. */
 export interface Risk {
   usd: number;
@@ -204,7 +242,7 @@ const LIVE: LinkState[] = ["open", "order"];
 
 /* ------------------------------ what the owner placed himself ----------------------------- */
 
-/** One of the journal's own running trades, on an account that is on the board. */
+/** One of the owner's own running trades, from the journal or read off Ownit, on an account that is on the board. */
 export interface HandTrade extends Meant {
   ref: string;
   account: AccountId;
@@ -240,7 +278,7 @@ function both(a: AccountCell | undefined, b: AccountCell): AccountCell {
     unit: sum(a.unit, b.unit),
     // A profit is of all of it or not told.
     ...(a.pnl != null && b.pnl != null ? { pnl: a.pnl + b.pnl } : {}),
-    refs: [...(a.refs ?? []), ...(b.refs ?? [])],
+    refs: [...(a.refs ?? []), ...(b.refs ?? []).filter((x) => !a.refs?.some((y) => y.id === x.id))],
   };
 }
 
@@ -251,7 +289,7 @@ function both(a: AccountCell | undefined, b: AccountCell): AccountCell {
  * holds though the coach has changed his call since, or one of two filled hours after the other; `found` is that with what is new.
  */
 export function joinHand(views: AccountView[], hand: HandTrade[], calls: Call[], said: Said, before: Record<string, string> = {}): { views: AccountView[]; loose: HandTrade[]; found: Record<string, string> } {
-  const rows = views.flatMap((v) => v.rows.filter((r) => r.meant).map((r) => ({ id: r.id, meant: r.meant! })));
+  const rows = views.flatMap((v) => v.rows.filter((r) => r.meant).map((r) => ({ id: r.id, meant: r.meant!, ...(isHand(r.id) ? { own: v.id } : {}) })));
   const byHand = new Set([...rows.filter((r) => isHand(r.id)).map((r) => r.id), ...hand.map((h) => h.ref)]);
   // The journal's first: they go to a trade that is on the board, which keeps its name.
   const all: { id: string; meant: Meant; own?: string }[] = [...hand.map((h) => ({ id: h.ref, meant: h, own: `${h.account} ${h.book}` })), ...rows];
@@ -301,21 +339,23 @@ export function joinHand(views: AccountView[], hand: HandTrade[], calls: Call[],
   for (const h of hand) {
     const id = home(h.ref);
     if (id === h.ref && !met.has(id)) {
-      loose.push(h);
+      // One that has filled in part is given twice, by one name.
+      if (!loose.some((x) => x.ref === h.ref)) loose.push(h);
       continue;
     }
     let view = out.find((v) => v.id === h.account);
     if (!view) out.push((view = { id: h.account, on: true, at: null, own: true, rows: [], cells: {} }));
     const dir = h.side === "short" ? -1 : 1;
     const cost = h.entry * 2 * h.fee;
-    const each = Math.abs(h.entry - h.stop!) + cost;
+    // One he put here himself may never have had a stop.
+    const each = h.stop == null ? 0 : Math.abs(h.entry - h.stop) + cost;
     const unit = each * Math.max(h.whole ?? 0, h.qty);
     const cell: AccountCell = {
       state: h.open ? "open" : "order", unit, refs: [{ id: h.ref, ...(to.get(h.ref)?.hand ? { hand: to.get(h.ref)!.hand } : {}) }],
       ...(h.open ? { open: h.now == null ? null : (dir * (h.entry - h.now) + cost) * h.qty, at: { entry: h.entry, qty: dir * h.qty } } : { rest: each * h.qty }),
     };
     view.cells[id] = both(view.cells[id], cell);
-    if (!view.rows.some((r) => r.id === id && r.coin)) view.rows = [...view.rows.filter((r) => r.id !== id), named({ id, source: "you", instrument: h.symbol, side: h.side, coin: h.symbol, entry: h.entry, stop: h.now, target: h.target, from: h.at, riskUnit: each, meant: h }, id)];
+    if (!view.rows.some((r) => r.id === id && r.coin)) view.rows = [...view.rows.filter((r) => r.id !== id), named({ id, source: "you", instrument: h.symbol, side: h.side, coin: h.symbol, entry: h.entry, stop: h.now, target: h.target, from: h.at, ...(each ? { riskUnit: each } : {}), meant: h }, id)];
   }
   const order = Object.keys(ACCOUNTS);
   return { views: out.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)), loose, found: Object.fromEntries(Array.from(to.values()).filter((r) => r.hand === "guess").map((r) => [r.id, home(r.row)])) };

@@ -385,6 +385,7 @@ async function follow(x: Ctx, t: HlTrade, his: CoachTrade | null, call: CoachTra
   /** All of them, those gone with what had filled of them: what is on may be theirs alone. */
   const partly: PxOrder[] = [];
   const crowd = t.state === "resting" && x.acct.positions.some((p) => p.base === coin);
+  const waits: NonNullable<HlTrade["hl"]["left"]> = [];
   let [rest, added] = [0, 0];
   for (const [i, r] of (t.rungs ?? []).entries()) {
     const kids = [r.stop, ...(r.target ? [r.target] : [])];
@@ -400,6 +401,7 @@ async function follow(x: Ctx, t: HlTrade, his: CoachTrade | null, call: CoachTra
     if (o && crowd && !(cum > 0)) cum = (await orderByName(sub, r.id))?.cum ?? 0;
     if (o) {
       parts.push(o);
+      waits.push({ n: i + 1, price: t.ticket.rungs![i].entry, size: o.sz });
       rest += partRisk(t, i) * (o.sz / t.ticket.rungs![i].size);
       partly.push({ ...pxOrder(o), cumulativeQuantity: String(cum) });
     } else partly.push({ orderId: "", intentId: r.id, positionId: null, base: coin, type: "limit", side: long ? "buy" : "sell", positionSide: side, status: was!.filled ? "filled" : "cancelled", quantity: String(t.ticket.rungs![i].size), triggerPrice: null, cumulativeQuantity: String(cum) });
@@ -467,6 +469,11 @@ async function follow(x: Ctx, t: HlTrade, his: CoachTrade | null, call: CoachTra
   const left = entry.status === "open" ? Math.max(0, num(entry.quantity) - num(entry.cumulativeQuantity)) : 0;
   const unsent = off || t.how || t.hl.noParts ? [] : (t.ticket.rungs ?? []).slice(t.rungs?.length ?? 0);
   t.rest = Math.round((rest + left * (Math.abs(t.ticket.entry - t.stop) + t.ticket.entry * 2 * PROPR_FEE) + unsent.reduce((v, r) => v + r.size * (Math.abs(r.entry - t.stop) + r.entry * 2 * PROPR_FEE), 0)) * 100) / 100;
+  t.hl.left = [
+    ...(left > 0 ? [{ n: 0, price: t.ticket.entry, size: left }] : []),
+    ...waits,
+    ...unsent.map((r, i) => ({ n: (t.rungs?.length ?? 0) + i + 1, price: r.entry, size: r.size })),
+  ];
   const oids = (list: string[]) => list.filter(Boolean).map(Number);
   const make = () => cloidOf(sub, t.id, t.at, `more${++t.n}`);
   const close = async (why: string) => {
@@ -501,7 +508,7 @@ async function follow(x: Ctx, t: HlTrade, his: CoachTrade | null, call: CoachTra
     for (const r of more.slice(t.rungs?.length ?? 0)) {
       const [id, stop, target] = [make(), make(), make()];
       (t.rungs ??= []).push({ id, stop, ...(t.ticket.target != null ? { target } : {}) });
-      const wires = hlPlanOrders(asset, long, { entry: r.entry, size: r.size, stop: t.stop, target: t.ticket.target });
+      const wires = hlPlanOrders(asset, long, { entry: r.entry, size: r.size, stop: t.stop, target: t.ticket.target }, sz);
       if (!(await go(x, t, { cloid: id, kind: "part" }, wires.map((o, i) => named(o, (t.ticket.target != null ? [id, target, stop] : [id, stop])[i])), "normalTpsl"))) return;
     }
     // Looked at again with them on the book.
@@ -531,7 +538,7 @@ async function follow(x: Ctx, t: HlTrade, his: CoachTrade | null, call: CoachTra
       // Refused where it was moved to, with some of it held by nothing: where it stood before, for all of it.
       const price = bare && !s.bare && (t.hl.no?.stop ?? 0) > 0 ? t.stop : s.price;
       const c = make();
-      const sent = await go(x, t, { cloid: c, kind: "stop", price, qty: s.qty, bare }, [named(hlExitOrder(asset, long, price, s.qty, "sl"), c)]);
+      const sent = await go(x, t, { cloid: c, kind: "stop", price, qty: s.qty, bare }, [named(hlExitOrder(asset, long, price, s.qty, "sl", sz), c)]);
       if (bare && !t.stopSent) soonAgain = true;
       if (!sent) return;
       if (t.how) return close(t.how);
@@ -589,7 +596,7 @@ async function follow(x: Ctx, t: HlTrade, his: CoachTrade | null, call: CoachTra
   // Moved to where price has been already: that is the way out, at the price now.
   if (mark > 0 && (long ? mark >= want : mark <= want)) return close("at its target");
   const c = make();
-  await go(x, t, { cloid: c, kind: "target", price: want, qty }, [named(hlExitOrder(asset, long, want, qty, "tp"), c)]);
+  await go(x, t, { cloid: c, kind: "target", price: want, qty }, [named(hlExitOrder(asset, long, want, qty, "tp", sz), c)]);
 }
 
 /* ------------------------------------ a pass --------------------------------- */
@@ -933,7 +940,7 @@ async function take(x: Ctx, calls: Map<string, CoachTrade>, mid: (coin: string) 
       const t: HlTrade = { id: his.id, source: String(his.source ?? ""), instrument: his.instrument, ticket, leverage: levered(), sz: m.szDecimals, ...(gap ? { gap } : {}), at, posted: saidSec(his)! * 1000, plan: { entry: pilotPlan(c)!.entry, stop: pilotPlan(c)!.stop }, state: "resting", stop: wide ? wide.hard : ticket.stop, ...(wide ? { soft: wide } : {}), took: [], sends: [], n: 0, hl: { asset: venue.asset, max: venue.maxLeverage, ...(cross ? {} : { own: true as const }), ...(whole ? { full: whole } : {}) } };
       const mine = { ...(his.stopBy === "you" ? { stop: ticket.stop } : {}), ...(his.targetBy === "you" && ticket.target != null ? { target: ticket.target } : {}) };
       if (Object.keys(mine).length) t.mine = mine;
-      const wires = hlPlanOrders(venue.asset, ticket.side === "long", { ...ticket, stop: t.stop });
+      const wires = hlPlanOrders(venue.asset, ticket.side === "long", { ...ticket, stop: t.stop }, m.szDecimals);
       // At the price now it fills at once or not at all: what is left of it does not stay behind to fill later.
       if (ticket.market) wires[0] = { ...wires[0], t: { limit: { tif: "Ioc" } } };
       const parts = ticket.target != null ? ["entry", "target", "stop"] : ["entry", "stop"];
@@ -1019,7 +1026,7 @@ async function runTest(): Promise<LiveTest> {
       return hlStatusWord((res?.data?.statuses ?? [])[0]);
     };
     await send(x, hlLeverageAction(asset, !onlyIsolated, Math.min(5, maxLeverage)));
-    const [entry, target, stop] = hlPlanOrders(asset, true, { entry: px(1.01), stop: px(0.93), target: px(1.07), size });
+    const [entry, target, stop] = hlPlanOrders(asset, true, { entry: px(1.01), stop: px(0.93), target: px(1.07), size }, szDecimals);
     const went = await one([named({ ...entry, t: { limit: { tif: "Ioc" } } }, id("entry")), named(target, id("target")), named(stop, id("stop"))], "normalTpsl");
     step(`${coin} order in`, went.ok, went.ok ? undefined : went.text);
     const on = await until(async () => (await readAccount(x.sub)).positions.find((p) => p.base === coin));
@@ -1028,7 +1035,7 @@ async function runTest(): Promise<LiveTest> {
     const stopIn = await until(async () => (await book()).find((o) => o.cloid === id("stop") && o.isTrigger));
     step(`${coin} stop on the book`, !!stopIn);
     step(`${coin} target on the book`, !!(await until(async () => (await book()).find((o) => o.cloid === id("target") && o.isTrigger))));
-    const moved = await one([named(hlExitOrder(asset, true, px(0.94), num(on!.quantity), "sl"), id("moved"))]);
+    const moved = await one([named(hlExitOrder(asset, true, px(0.94), num(on!.quantity), "sl", szDecimals), id("moved"))]);
     step(`${coin} stop moved`, moved.ok && !!(await until(async () => (await book()).find((o) => o.cloid === id("moved")))), moved.ok ? undefined : moved.text);
     await cancelAll(x, asset, [stopIn!.oid]);
     step(`${coin} order found by name`, (await orderByName(x.sub, id("entry")))?.status === "filled");
@@ -1195,7 +1202,7 @@ async function pressed(p: z.infer<typeof press>): Promise<{ message?: string }> 
     if (!known.ok || (known.validUntil != null && known.validUntil <= Date.now())) return { message: "Hyperliquid no longer knows the trading key." };
     const a = await readAccount(sub);
     if (Math.max(a.equity.crypto, a.equity.other) < TEST_SIZE) return { message: "There is no money in Coaches." };
-    Object.assign(doc, { equity: a.equity, readAt: Date.now() });
+    Object.assign(doc, { equity: a.equity, positions: livePositions(a.positions), readAt: Date.now() });
     Object.assign(doc, { on: true, from: Math.floor(Date.now() / 1000) });
   } else if (p.do === "stop") {
     doc.on = false;
@@ -1299,7 +1306,7 @@ export function registerCoachHlRoutes(app: Express): void {
   app.get("/api/call-sheet/hl-coach", async (_req: Request, res: Response) => {
     res.setHeader("Cache-Control", "private, no-cache");
     const d = (await readHl()) ?? emptyHlCoach();
-    res.json({ enabled: coachHlOn(), on: d.on, test: d.test ?? null, other: !!d.other, equity: d.equity ?? null, at: d.readAt ?? null, risk: { ...HL_COACHES, ...d.risk }, positions: d.trades.some((t) => t.state === "open") ? d.positions ?? [] : [], trades: d.trades, decisions: d.decisions.filter((x) => !x.ticket), waiting: d.on ? d.waiting ?? [] : [] });
+    res.json({ enabled: coachHlOn(), on: d.on, test: d.test ?? null, other: !!d.other, equity: d.equity ?? null, at: d.readAt ?? null, sub: d.sub, risk: { ...HL_COACHES, ...d.risk }, positions: (d.on && coachHlOn()) || d.trades.some((t) => t.state === "open") ? d.positions ?? [] : [], trades: d.trades, decisions: d.decisions.filter((x) => !x.ticket), waiting: d.on ? d.waiting ?? [] : [] });
   });
   app.post("/api/call-sheet/hl-coach", async (req: Request, res: Response) => {
     const want = press.safeParse(req.body);
