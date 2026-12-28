@@ -215,6 +215,11 @@ describe("the accounts' board", () => {
       expect(mine({ target: null }, { ...call, target: 37 })).toContain("c1");
       for (const x of [{ at: AT + 3600_000 }, { stop: 31.5 }]) expect(mine(x)).not.toContain("c1");
       expect(mine({}, { ...call, target: 36 })).not.toContain("c1");
+      // First seen on Ownit after the call was over.
+      expect(mine({ at: 0, to: AT }, { ...call, at: AT - 40 * 86_400_000, to: AT - 39 * 86_400_000 })).not.toContain("c1");
+      // The coach who gave that target comes first, though the other's entry is nearer.
+      const both = board([main({ symbol: "ABC", entry: 32.8, stop: 32, now: 32, target: 37 })], [{ ...call, id: "c2", entry: 32.8 }, { ...call, target: 37 }]);
+      expect(both.rows.map((r) => r.id).filter((id) => id !== "me:1")).toEqual(["c1"]);
     });
     it("keeps two orders he has on one account apart", () => {
       const rest = (id: string, entry: number) => ({ ...byHand, id, state: "resting" as const, positionId: undefined, filledAt: undefined, fill: undefined, ticket: { ...byHand.ticket, entry } });

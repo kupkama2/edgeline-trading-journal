@@ -26,7 +26,7 @@ const name = (s: string) => s.replace(/^[a-z]+:/, "").trim().toUpperCase();
 
 const names = (m: Meant) => [m.symbol, ...(m.coin ? [m.coin] : [])].map(name);
 
-/** How far apart the entries are, or null when they are not one trade. */
+/** How far apart the entries are, or null when they are not one trade. One whose target is the same too is always the nearer. */
 export function sameTrade(a: Meant, b: Meant): number | null {
   if (!names(a).some((x) => names(b).includes(x)) || a.side !== b.side || !(a.entry > 0) || !(b.entry > 0) || a.stop == null || b.stop == null) return null;
   const later = Math.max(b.at - (a.to ?? a.at), a.at - (b.to ?? b.at));
@@ -35,12 +35,15 @@ export function sameTrade(a: Meant, b: Meant): number | null {
   // Each venue rounds a price to its own step.
   const step = Math.max(a.entry * 0.0002, wide * 0.02);
   const was = (m: Meant, k: "stop" | "target") => [m[k] ?? null, ...(m.moved && k in m.moved ? [m.moved[k] ?? null] : [])];
-  const soon = !a.at || !b.at || Math.abs(a.at - b.at) <= CHASED.within;
+  // Of one whose time is not known, only that the other was still to be had when it was first seen.
+  const seen = (x: Meant, y: Meant) => (y.to ?? Infinity) >= (x.to ?? 0) - TOGETHER;
+  const soon = a.at && b.at ? Math.abs(a.at - b.at) <= CHASED.within : (!!a.at || seen(a, b)) && (!!b.at || seen(b, a));
   const same = (k: "stop" | "target") => was(a, k).some((x) => was(b, k).some((y) => (x == null || y == null ? x === y : near(x, y, step))));
   // One with no target says nothing against the other's: a coach may give none, and some venues will not take an order without.
   const untold = soon && [a, b].some((m) => was(m, "target").every((x) => x == null));
-  if (!same("stop") || (!same("target") && !untold)) return null;
+  const told = same("target");
+  if (!same("stop") || (!told && !untold)) return null;
   const apart = Math.abs(a.entry - b.entry);
   const right = (a.entry - a.stop) * (b.entry - b.stop) > 0;
-  return apart <= Math.max(a.entry * 0.005, wide / 4) || (right && soon && apart <= wide * CHASED.by) ? apart : null;
+  return apart <= Math.max(a.entry * 0.005, wide / 4) || (right && soon && apart <= wide * CHASED.by) ? apart + (told ? 0 : a.entry) : null;
 }

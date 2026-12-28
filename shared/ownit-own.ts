@@ -101,7 +101,9 @@ export function seeOwn(doc: OwnitLive, snap: OwnitSnap, now: number): void {
   }
   for (const t of positions) {
     // Got into with a stop that was past its entry: those were another trade's.
-    for (const x of old) if (x.open && sameWay(x, t) && x.first.stop != null && (t.entry - x.first.stop) * (t.long ? 1 : -1) <= 0) {
+    const past = (stop: number | null) => stop != null && (t.entry - stop) * (t.long ? 1 : -1) <= 0;
+    const alone = positions.filter((p) => sameWay(p, t)).length === 1;
+    for (const x of old) if (alone && x.open && sameWay(x, t) && past(x.first.stop) && !past(t.stop)) {
       x.first = { stop: t.stop, target: t.target };
       if (old.some((y) => y !== x && y.ref === x.ref)) Object.assign(x, { ref: named(t), filled: undefined });
     }
