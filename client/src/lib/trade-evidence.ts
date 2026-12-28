@@ -1,3 +1,4 @@
+import { parseTerminalRef } from "@shared/terminal";
 import { parseEntryContext } from "@shared/entry-context";
 import { closedTrades, computeMetrics } from "@shared/metrics";
 import { parseReplay, replayable } from "@shared/placement";
@@ -5,6 +6,35 @@ import { bySetup } from "@shared/breakdowns";
 import { managementEdge } from "@shared/management";
 import type { Factor } from "@shared/stats-answer";
 import type { TradeWithTags } from "@shared/schema";
+
+/** Measure the original ticket against the logged entry, never against a later stop.
+ * A moved entry is intentional repricing, so distinguish it from the fill difference. */
+export function executionRead(t: TradeWithTags) {
+  const ref = parseTerminalRef(t.terminal);
+  const plan = ref?.idea;
+  if (!ref || !plan || !ref.entryOrderId || ref.env !== "live" || t.paper || t.scalp || t.pairId ||
+      !["open","closed"].includes(t.status) || !Number.isFinite(t.entryPrice) || t.entryPrice <= 0 ||
+      !Number.isFinite(plan.entry) || plan.entry <= 0 || !plan.stop || !Number.isFinite(plan.stop) ||
+      !["long","short"].includes(t.direction) || ref.positionSide !== t.direction.toUpperCase()) return null;
+  const sign = t.direction === "long" ? 1 : -1;
+  const unit = sign * (plan.entry - plan.stop);
+  if (!(unit > 0) || plan.stop <= 0) return null;
+  // A netted or added position cannot establish the opening order's fill in isolation.
+  if (ref.addOrderIds?.length || t.fills?.some(f => f.kind === "add")) return null;
+  const moves = Array.isArray(ref.moves) ? ref.moves : [];
+  const changed = moves.filter(m => m.kind === "entry");
+  const limit = changed.length ? changed.at(-1)?.to : plan.entry;
+  if (!limit || !Number.isFinite(limit) || limit<=0) return null;
+  const fill = sign * (t.entryPrice - limit);
+  const pair = pairedResult(t);
+  return {
+    entry: plan.entry, limit, logged:t.entryPrice,
+    fillBps:10000*fill/limit, fillR:fill/unit, repricedR:sign*(limit-plan.entry)/unit,
+    management:pair ? pair.actual - pair.f.held : null,
+    stops:moves.filter(m=>m.kind==="stop").length,
+    targets:moves.filter(m=>m.kind==="target").length,
+  };
+}
 
 /** Keep historical fallback targets out of both sides of the comparison. */
 export function pairedResult(t: TradeWithTags) {

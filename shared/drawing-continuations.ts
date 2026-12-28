@@ -1,4 +1,4 @@
-import { fibPriceAt, type SetupSnapshot } from "./entry-context";
+import { fibPriceAt, type DrawingMatch, type SetupSnapshot } from "./entry-context";
 import type { Bar } from "./indicators";
 import { anchoredMean, firstPullback, rangeSnapshot, type Direction } from "./retracement-assist";
 
@@ -17,6 +17,7 @@ type Drawing = {
 };
 export type Guide = {
   id:string; name:string; since:number; price:number;
+  anchor?:number;
   curve?:Map<number,number>; range?:NonNullable<ReturnType<typeof rangeSnapshot>>; fib?:{from:number; to:number};
 };
 
@@ -69,7 +70,7 @@ export function guidesFromChart(json:string, bars:Candle[], interval:string, ms:
         // The soft pocket is drawn with many near-invisible shading steps.
         for (const ratio of [.382,.5,.618,.66,.7275,.757,.786]) {
           if (Array.isArray(levels) && !levels.some(l => l?.visible && l.coeff===ratio && (l.width??1)>=1)) continue;
-          guides.push({id,name:"Fib "+String(ratio).slice(1),since,price:fibPriceAt(fib,ratio),fib});
+          guides.push({id,name:"Fib "+String(ratio).slice(1),since,anchor:Math.min(t,end),price:fibPriceAt(fib,ratio),fib});
         }
       } else if (d.kind === "fixed-range-volume-profile") {
         const vp = style?.vp;
@@ -84,6 +85,23 @@ export function guidesFromChart(json:string, bars:Candle[], interval:string, ms:
     }
   }
   return guides;
+}
+
+/** Closest visible level per drawing. Never count multiple profile rows as separate sources.
+ * Keep numeric anchors only, never drawing IDs, chart text or curves in the journal. */
+export function drawingMatches(guides: Guide[], entry: number, leg?: Leg | null): DrawingMatch[] {
+  if (!(entry > 0) || !Number.isFinite(entry)) return [];
+  const near = leg ? evidence(guides,leg,entry) : guides.filter(g => Math.abs(g.price-entry)<=entry*.001);
+  const byId = new Map<string,Guide>();
+  for (const g of near) {
+    const was = byId.get(g.id);
+    if (!was || Math.abs(g.price-entry)<Math.abs(was.price-entry)) byId.set(g.id,g);
+  }
+  return [...byId.values()].sort((a,b)=>Math.abs(a.price-entry)-Math.abs(b.price-entry)).slice(0,5).map(g=>{
+    const since = g.range?.from ?? g.anchor ?? g.since;
+    const until = g.range?.to ?? (g.anchor ? g.since : undefined);
+    return { label:g.name, price:g.price, bps:10000*(g.price-entry)/entry, since, ...(until ? {until} : {}) };
+  });
 }
 
 /** A decision-time reading only. A drawn fib alone cannot establish
@@ -106,8 +124,9 @@ export function setupSnapshot(entry:number, side:Direction, guides:Guide[],
   const range=selection?.range;
   const profile=nearby.some(g=>!!g.range) || !!range && [range.val,range.poc,range.vah].some(close);
   const higherTf=level ? selection?.higherTf ?? null : null;
-  if (!ratio && !avwap && !profile) return;
-  return {ratio, touch:level ? level.touch==null ? "untested" : "tested" : null, avwap, profile, higherTf};
+  const drawings = drawingMatches(nearby, entry, current);
+  if (!ratio && !avwap && !profile && !drawings.length) return;
+  return {ratio, ...(drawings.length ? { drawings } : {}), touch:level ? level.touch==null ? "untested" : "tested" : null, avwap, profile, higherTf};
 }
 
 export type Reaction = { side: Direction; index:number; t:number; guide:Guide; price:number; leg:Leg };

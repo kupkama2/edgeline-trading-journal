@@ -102,6 +102,7 @@ import { FillDialog } from "@/components/fill-dialog";
 import { ResolveTradeDialog } from "@/components/resolve-trade";
 import { maskIfQuote } from "@shared/redact";
 import { PlanHitPrompt } from "@/components/plan-hit";
+import { ExecutionRead } from "@/components/execution-read";
 import { ManagementCard } from "@/components/management-card";
 import { TradeSetCard } from "@/components/trade-set";
 import { PairSection } from "@/components/pair-line";
@@ -962,6 +963,7 @@ export function TradeBody({
           }}
         />
       </Suspense>
+      <ExecutionRead trade={trade}/>
     </>
   );
 
