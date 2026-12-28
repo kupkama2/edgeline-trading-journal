@@ -306,13 +306,13 @@ const CLOSED = new Set(["win", "loss", "be", "closed"]);
 const levelKey = (l: { kind?: string; price?: unknown; priceHigh?: unknown }) => `${l.kind ?? "pivot"}|${Number(l.price)}|${l.priceHigh == null ? "" : Number(l.priceHigh)}`;
 
 /** The two prices of an entry range, low first; null for one price, or two that cannot be a range (one of them cut short or misread). */
-function entryZoneOf(a?: number, b?: number): [number, number] | null {
+export function entryZoneOf(a?: number, b?: number): [number, number] | null {
   if (a == null || b == null || !(a > 0) || !(b > 0) || a === b) return null;
   const [lo, hi] = [Math.min(a, b), Math.max(a, b)];
   return hi <= lo * 2 ? [lo, hi] : null;
 }
 /** The one price such a call is measured from. */
-const middleOf = ([lo, hi]: [number, number]): number => Number(((lo + hi) / 2).toPrecision(10));
+export const middleOf = ([lo, hi]: [number, number]): number => Number(((lo + hi) / 2).toPrecision(10));
 
 /**
  * The writes a parsed post becomes. A call merges into the coach's call for
