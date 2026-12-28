@@ -109,8 +109,9 @@ export async function hlInfo(body: Record<string, unknown>, timeoutMs = 12_000, 
  * orders, rules, and whatever does not say otherwise. "chart" is the chart on
  * screen. "beside" is what a page reads beside it: the market's other
  * timeframes and its history, the day's bias. "ahead" is charts nobody has opened yet. These
- * two move up a lane for each minute they wait, as far as "late", which still
- * leaves room for a chart opened now.
+ * two move up a lane as they wait (after 15 s and after each minute), as far as
+ * "late", which still leaves room for a chart opened now. The Call Sheet's price
+ * run lets every read somebody waits for go before its own, for a minute at most.
  * "background" is the screener, the liquidation map and snapshots. After a
  * 429 the background lane stands back for a while, and the others wait a beat
  * and try again twice before they give up.
@@ -146,7 +147,23 @@ registerCache("hl-now-candles", () => spent.reduce((sum, x) => sum + (x.lane ===
 let standBackUntil = 0;
 const nap = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** The reads waiting for room. */
+const queued = new Set<{ turn: Turn }>();
+/** How long a read nobody looks at lets the others go first, and how often it looks again. */
+const YIELD_MS = 60_000;
+const YIELD_LOOK_MS = 250;
+const somebodyWaits = () => Array.from(queued).some(({ turn }) => !turn.yields && !turn.dropped && turn.lane !== "ahead" && turn.lane !== "background");
+
 async function take(w: number, turn: Turn, type: string): Promise<void> {
+  const place = { turn };
+  try {
+    await room(w, turn, type, () => void queued.add(place));
+  } finally {
+    queued.delete(place);
+  }
+}
+
+async function room(w: number, turn: Turn, type: string, waits: () => void): Promise<void> {
   const since = Date.now();
   for (;;) {
     if (turn.dropped) throw new ReadDropped("Nobody is waiting for this read any more.");
@@ -155,6 +172,10 @@ async function take(w: number, turn: Turn, type: string): Promise<void> {
     const cap = Math.floor(LIMIT * SHARE[turn.laneAfter(now - since)]);
     if (turn.lane === "background" && now < standBackUntil) {
       await turn.wait(standBackUntil - now);
+      continue;
+    }
+    if (turn.yields && now - since < YIELD_MS && somebodyWaits()) {
+      await turn.wait(YIELD_LOOK_MS);
       continue;
     }
     while (spent.length && now - spent[0].at >= 60_000) spent.shift();
@@ -171,7 +192,8 @@ async function take(w: number, turn: Turn, type: string): Promise<void> {
       freed -= x.w;
       if (freed <= 0) break;
     }
-    await turn.wait(Math.max(50, until + 60_000 - now + 10));
+    waits();
+    await turn.wait(Math.max(50, Math.min(until + 60_000 - now + 10, turn.nextStep(now - since))));
   }
 }
 

@@ -18,7 +18,7 @@ vi.mock("undici", async (real) => ({
 
 /*
  * A minute here holds 1,000: 450 for charts nobody has opened, 650 for what is read beside the chart, 900 for the chart,
- * all of it for the rest. What has waited its minutes may have 800.
+ * all of it for the rest. What has waited its time (15 s beside a chart, two minutes for the rest) may have 800.
  * A chart's 600 bars weigh 30, a wallet's state 2.
  */
 const SPAN = 600 * 900e3;
@@ -168,8 +168,8 @@ describe("whose read the venue's minute goes to", () => {
   it("reads what waits beside a chart in the end, though charts keep the minute full", async () => {
     // Several people stepping through markets: the charts on screen alone take more than what is read beside them may fill.
     let on = true;
-    const at: number[] = [];
-    trouble = () => void at.push(Date.now()) as undefined;
+    const at: { t: number; coin: string }[] = [];
+    trouble = (coin) => void at.push({ t: Date.now(), coin }) as undefined;
     void (async () => {
       for (let i = 0; on; i++) {
         void chart(`C${i}`, new Turn("chart"));
@@ -182,13 +182,89 @@ describe("whose read the venue's minute goes to", () => {
     await vi.advanceTimersByTimeAsync(4 * 60_000);
     expect(asked).toContain("HISTORY");
     expect(asked).toContain("LATER");
-    // However long they waited, room stays for a chart opened now and for the orders: no minute held more than 26 of these, 800 in all.
-    expect(Math.max(...at.map((t, i) => at.slice(i).filter((x) => x < t + 60_000).length))).toBe(26);
+    // However long they waited, room stays for a chart opened now and for the orders: none of them went with more than 26 read in its minute, 800 in all.
+    expect(Math.max(...at.map(({ t, coin }, i) => (/^C/.test(coin) ? 0 : at.slice(0, i + 1).filter((x) => x.t > t - 60_000).length)))).toBe(26);
     asked.length = 0;
     void hl.hlInfo({ type: "clearinghouseState", user: "0x" });
     await vi.advanceTimersByTimeAsync(0);
     expect(asked).toEqual(["clearinghouseState"]);
     on = false;
+  });
+
+  it("gives what is read beside a chart more of the minute after 15 seconds, though none of it has rolled off", async () => {
+    for (let i = 0; i < 35; i++) void hl.hlInfo({ type: "frontendOpenOrders", user: "0x" });
+    await settle();
+    void chart("B", new Turn("beside"));
+    void chart("A", new Turn("ahead"));
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(asked).toHaveLength(35);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(asked.slice(35)).toEqual(["B"]);
+  });
+
+  describe("a read nobody looks at", () => {
+    /** 700 of the minute gone, so what is read beside a chart waits; a run may take 800. */
+    const busy = async () => {
+      for (let i = 0; i < 35; i++) void hl.hlInfo({ type: "frontendOpenOrders", user: "0x" });
+      await settle();
+      asked.length = 0;
+    };
+
+    it("lets what somebody waits for go first, and then takes its turn", async () => {
+      await busy();
+      void chart("B", new Turn("beside"));
+      void chart("RUN", new Turn("late", undefined, true));
+      await vi.advanceTimersByTimeAsync(14_000);
+      expect(asked).toEqual([]);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(asked).toEqual(["B", "RUN"]);
+    });
+
+    it("goes at once when nobody waits: not for charts nobody opened, nor for a page that has left", async () => {
+      await busy();
+      void chart("A", new Turn("ahead"));
+      void chart("GONE", new Turn("beside", () => true)).catch(() => {});
+      let left = false;
+      void chart("LEFT", new Turn("beside", () => left)).catch(() => {});
+      await settle();
+      left = true;
+      void chart("RUN", new Turn("late", undefined, true));
+      await settle();
+      expect(asked).toEqual(["RUN"]);
+    });
+
+    it("waits a minute at most, however much is waited for", async () => {
+      let on = true;
+      void (async () => {
+        while (on) {
+          void chart("C", new Turn("chart"));
+          await new Promise((r) => setTimeout(r, 1_000));
+        }
+      })();
+      // Charts take 900 a minute and more of them wait all the time.
+      await vi.advanceTimersByTimeAsync(40_000);
+      asked.length = 0;
+      void hl.hlInfo({ type: "clearinghouseState", user: "0x" }, 12_000, { lane: new Turn("now", undefined, true) });
+      await vi.advanceTimersByTimeAsync(59_000);
+      expect(asked).not.toContain("clearinghouseState");
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(asked).toContain("clearinghouseState");
+      on = false;
+    });
+
+    it("stops standing back as soon as somebody asks for it too", async () => {
+      await busy();
+      void chart("B", new Turn("beside"));
+      const run = new Turn("late", undefined, true);
+      void chart("RUN", run);
+      await settle();
+      run.join(new Turn("beside", undefined, true));
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(asked).toEqual([]);
+      run.join(new Turn("beside"));
+      await vi.advanceTimersByTimeAsync(300);
+      expect(asked).toEqual(["RUN"]);
+    });
   });
 
   it("asks again when the venue refuses a chart, and holds no order-side read up meanwhile", async () => {
