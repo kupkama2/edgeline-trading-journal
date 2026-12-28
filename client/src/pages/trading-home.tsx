@@ -55,7 +55,7 @@ function Risk({ row: r, partial }: { row: Row; partial: boolean }) {
   return <>{riskText(risk)}</>;
 }
 
-/** One of the two lists. Its opened chart gets the full width: the list goes over both columns, first, so the clicked row stays where it was. */
+/** One of the two lists. With a chart open it takes the full width; `first` puts it before the other one. */
 function BookRows({ rows, orders, picked, setPicked, first, loading, partial, open }: { rows: Row[]; orders?: boolean; /** The row whose chart is open. */ picked?: string; setPicked: (key?: string) => void; first?: boolean; loading: boolean; partial: boolean; /** The Terminal, for who has it. */ open?: { account?: string } }) {
   const [, navigate] = useLocation();
   const name = orders ? "Waiting to fill" : "Open trades";
@@ -66,7 +66,7 @@ function BookRows({ rows, orders, picked, setPicked, first, loading, partial, op
   const pairs = useTerminalSymbols(picked && open?.account || null).data;
   const layout = tradeGrid;
   return (
-    <section className={`${panel} ${wide ? "lg:col-span-full" : ""} ${wide && first ? "lg:order-first" : ""}`} aria-label={name}>
+    <section className={`${panel} ${wide ? "lg:col-span-full" : ""} ${first ? "lg:order-first" : ""}`} aria-label={name}>
       <div className="flex items-center justify-between">
         <h2 className="min-w-0 flex-1 text-sm font-semibold">
           <button type="button" data-fold aria-expanded={unfolded} onClick={() => { setPicked(undefined); toggle(); }} className="flex w-full items-center gap-1.5 px-4 py-3 text-left">
@@ -357,6 +357,8 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
   const [chosen, setFilter] = useState("All");
   const [openPicked, setOpenPicked] = useState<string>();
   const [waitingPicked, setWaitingPicked] = useState<string>();
+  // The list whose chart opened first stays on top until no chart is open: closing one of two never swaps the lists.
+  const [waitingLeads, setWaitingLeads] = useState(false);
   // An account that is not listed any more is not left chosen.
   const filter = filters.includes(chosen) ? chosen : "All";
   const personal = (journal.data ?? []).filter((t) => !t.paper && t.status === "closed");
@@ -369,6 +371,8 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
   const shown = visible(positions, personalOpen);
   const pendingOrders = visible(orders, personalOrders);
   const { open, plans, waiting, unmatched } = bookOf(shown, pendingOrders, board);
+  const openHas = open.some((r) => r.key === openPicked);
+  const waitingHas = waiting.some((r) => r.key === waitingPicked);
   usePositionBars(terminal && !isPublic, shown.map(onChart), plans.map(onChart));
   const partial = otherIssues(issues, !!ownit);
   const props = { loading, partial, open: terminal ? { account: accounts[0]?.name } : undefined };
@@ -387,8 +391,8 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
       </div>
       {issues.length > 0 && <p role="status" className="text-xs text-amber-500">Data may be incomplete or out of date for {issues.join(", ")}.</p>}
       <div className="grid items-start gap-4 lg:grid-cols-2">
-        <BookRows rows={open} picked={openPicked} setPicked={setOpenPicked} {...props}/>
-        <BookRows rows={waiting} orders picked={waitingPicked} setPicked={setWaitingPicked} first={!open.some((r) => r.key === openPicked)} {...props}/>
+        <BookRows rows={open} picked={openPicked} setPicked={(key) => { if (!openHas && !waitingHas) setWaitingLeads(false); setOpenPicked(key); }} {...props}/>
+        <BookRows rows={waiting} orders picked={waitingPicked} setPicked={(key) => { if (!openHas && !waitingHas) setWaitingLeads(true); setWaitingPicked(key); }} first={waitingLeads && (openHas || waitingHas)} {...props}/>
       </div>
       {!!unmatched.length && <details className={panel}>
         <summary className="cursor-pointer px-4 py-3 text-sm hover:bg-secondary">Unlinked orders ({unmatched.length})</summary>
