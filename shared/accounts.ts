@@ -27,6 +27,15 @@ function feeOf(k: LiveTrade["ticket"]): number {
   const paid = parts(k).reduce((x, p) => x + p.size * p.entry, 0);
   return paid > 0 ? Math.max(0, k.risk - gross) / (2 * paid) : PROPR_FEE;
 }
+/** What it got in at, on average. */
+function inAt(t: LiveTrade, pos: LivePosition | undefined): number {
+  const own = ownQty(t) != null ? ownEntry(t) : t.fill ?? t.ticket.entry;
+  // The account's own average, where it is all this trade's: the owner may have added to it by hand.
+  const now = !t.shared && pos?.qty && pos.mark > 0 ? pos.mark - ((t.ticket.side === "short" ? -1 : 1) * pos.pnl) / pos.qty : own;
+  // The profit is told in whole cents: a price that close to one that is known is that one, so a stop at entry reads as such.
+  const near = 0.005 / (pos?.qty || Infinity) + now * 1e-9;
+  return [t.fill, own].find((p) => p != null && Math.abs(p - now) <= near) ?? now;
+}
 /**
  * What it loses at the stop in force, the costs of both ways included as they are in the size it was sent at: filled
  * and left alone it is still the 1R it was as an order. Below nothing: that much is kept at the stop.
@@ -35,8 +44,7 @@ function atStop(t: LiveTrade, pos: LivePosition | undefined): number {
   const qty = held(t, pos);
   if (qty == null) return Math.max(0, t.ticket.risk - (t.rest ?? 0));
   const dir = t.ticket.side === "short" ? -1 : 1;
-  // The account's own average, where it is all this trade's: the owner may have added to it by hand.
-  const entry = !t.shared && pos?.qty && pos.mark > 0 ? pos.mark - (dir * pos.pnl) / pos.qty : ownQty(t) != null ? ownEntry(t) : t.fill ?? t.ticket.entry;
+  const entry = inAt(t, pos);
   return (dir * (entry - t.stop) + entry * 2 * feeOf(t.ticket)) * qty;
 }
 const partHeld = (t: LiveTrade, positions: LivePosition[]): LivePosition | undefined =>
@@ -70,7 +78,7 @@ export interface AccountRow {
   gap?: number;
   /** When it was filled, or sent (ms). */
   from?: number;
-  /** 1R of price: what it was sent to risk, over its whole size. */
+  /** 1R of price: what it was sent to risk, over the size that is on, or that its orders are for. */
   riskUnit?: number;
   /** What it waits for, with no order out yet. */
   cond?: string;
@@ -103,7 +111,7 @@ export function liveView(id: AccountId, doc: ProprLive, enabled: boolean, at: nu
     const open = t.state === "open";
     const pos = open ? partHeld(t, positions) : undefined;
     if (pos) mine.add(pos.id);
-    rows.push({ id: t.id, source: t.source, instrument: t.instrument, side: k.side, coin: k.coin, entry: t.fill ?? k.entry, stop: t.stop, target: t.mine?.target ?? (t.noTarget ? null : k.target), ...(t.gap ? { gap: t.gap } : {}), from: t.filledAt ?? t.at, riskUnit: k.risk / wholeSize(k) });
+    rows.push({ id: t.id, source: t.source, instrument: t.instrument, side: k.side, coin: k.coin, entry: open ? inAt(t, pos) : k.entry, stop: t.stop, target: t.mine?.target ?? (t.noTarget ? null : k.target), ...(t.gap ? { gap: t.gap } : {}), from: t.filledAt ?? t.at, riskUnit: k.risk / ((open && held(t, pos)) || wholeSize(k)) });
     cells[t.id] = {
       ...cells[t.id],
       unit: k.risk,

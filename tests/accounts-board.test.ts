@@ -106,6 +106,24 @@ describe("the accounts' board", () => {
     const added = boardOf([propr(doc([on("a")], { positions: [{ ...pos("p-a", 40), mark: 110, pnl: 200 }] }))]);
     expect(added.open.usd).toBeCloseTo(400 + 40 * 105 * 0.0015);
   });
+  it("draws a trade from its average entry, with 1R of price over the size that is on, as the Propr page does", () => {
+    // Half taken off: what is left makes 1.5R at 115, not 2.9R.
+    const [half] = boardOf([propr(doc([on("a")], { positions: [pos("p-a", 10, 20)] }))]).rows;
+    expect((half.target! - half.entry) / half.riskUnit!).toBeCloseTo(150 / 103);
+    // Two of a zone's orders in, at 100 and 98.
+    const did = { a: { q: 10, px: 100, oid: "1" }, b: { q: 10, px: 98, oid: "2" } };
+    const zone = on("a", { ticket: { coin: "ABC", side: "long", entry: 100, stop: 90, target: 120, size: 10, risk: 240, rungs: [{ entry: 98, size: 10 }, { entry: 96, size: 10 }] }, stop: 90, qty: 20, did, rest: 65 });
+    const [row] = boardOf([propr(doc([zone], { positions: [] }))]).rows;
+    expect(row).toMatchObject({ entry: 99, riskUnit: 12 });
+  });
+  it("starts a trade at its exact fill though the profit is in whole cents, so a stop moved there is at entry", () => {
+    for (const [px, qty, mark] of [[3012.4, 0.37, 3023.55], [1.2345, 850, 1.23907], [94321, 0.012, 94800.7]]) {
+      const pnl = Math.round((mark - px) * qty * 100) / 100;
+      const t = on("a", { fill: px, qty, stop: px, did: { a: { q: qty, px, oid: "1" } } });
+      const [row] = boardOf([propr(doc([t], { positions: [{ ...pos("p-a", qty), mark, pnl }] }))]).rows;
+      expect(row.entry).toBe(px);
+    }
+  });
   it("counts a trade of unknown size once: a shared one as its ticket, a zone without what still rests", () => {
     const none = on("a", { shared: true, positionId: "p", qty: undefined });
     expect(boardOf([propr(doc([none], { positions: [pos("p", 30)] }))]).rows[0].open).toEqual({ usd: 103, r: 1 });
