@@ -188,7 +188,7 @@ function askAddOn(type: string, answer: string, body: Record<string, unknown>, t
  * Take a share of an open Ownit position off (add-on 0.19): a reduce-only limit at `price`, or with no price a
  * reduce-only market order now. The share is of the position as Ownit shows it. `none`: no such position there.
  */
-export const sendOwnitReduce = (reduce: { symbol: string; isLong: boolean; pct: number; price?: string | null; guard?: OwnitGuard }, timeoutMs = 60_000) =>
+export const sendOwnitReduce = (reduce: { symbol: string; isLong: boolean; pct: number; price?: string | null; dec?: number; guard?: OwnitGuard }, timeoutMs = 60_000) =>
   askAddOn("ownit-reduce", "ownit-reduce-result", { reduce }, timeoutMs);
 
 /**

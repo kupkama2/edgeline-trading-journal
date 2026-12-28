@@ -39,7 +39,7 @@ export function passOn(s: OwnitStep, account: string): Promise<StepAnswer> {
       return sendOwnitExits({ ...m, sl: s.sl ?? null, tp: s.tp ?? null });
     case "reduce":
     case "close":
-      return sendOwnitReduce({ ...m, pct: s.pct! });
+      return sendOwnitReduce({ ...m, pct: s.pct!, dec: s.dec });
   }
 }
 

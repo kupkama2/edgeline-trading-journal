@@ -254,11 +254,11 @@ describe("while it is on", () => {
     expect(doc).toMatchObject({ on: false, halted: "Ownit's loss limit is near" });
   });
   it("takes back what is left of its order before it closes, and after", () => {
-    snap.orders = [order({ size: 4 })];
-    snap.positions = [position({ size: 6 })];
+    snap.orders = [order({ filled: 0.4 })];
+    snap.positions = [position({ size: 4 })];
     live.trades = [filled({ state: "done", closedAt: now, how: "the coach is out" })];
     const s = next();
-    expect(s).toMatchObject({ do: "cancel", size: "4" });
+    expect(s).toMatchObject({ do: "cancel", size: "10" });
     did(s, { ok: false, text: "still there" });
     snap.positions = [];
     const again = next();
@@ -370,4 +370,77 @@ describe("the page and the loss limit", () => {
     expect(followQuiet(doc, now + 10 * 60_000)).toBe(true);
     expect(followQuiet(doc, now + 20 * 60_000)).toBe(false);
   });
+});
+
+describe("telling a trade of the owner's from ours after a while", () => {
+  beforeEach(on);
+  const closedBy = (how: string) => (live.trades = [filled({ state: "done", closedAt: now, how })]);
+  it("does not take his next one at the same level for the one that ended", () => {
+    snap.positions = [];
+    next();
+    now += 3 * 3600_000;
+    closedBy("stop or target");
+    snap.positions = [position({ size: 4, entry: "100.05", stop: "97" })];
+    expect(next()).toBeNull();
+    expect(doc.trades[0].state).toBe("done");
+  });
+  it("nor one right after a close of ours, however alike", () => {
+    closedBy("the coach is out");
+    did(next());
+    snap.positions = [];
+    next();
+    snap.positions = [position()];
+    expect(next()).toBeNull();
+  });
+  it("leaves the whole to him once he adds back what came off", () => {
+    live.trades = [filled({}, 10, 5)];
+    did(next());
+    snap.positions = [position({ size: 5 })];
+    expect(next()).toBeNull();
+    snap.positions = [position({ size: 10, entry: "97.4" })];
+    expect(next()).toBeNull();
+    snap.positions = [position({ size: 8, entry: "100" })];
+    closedBy("the coach is out");
+    expect(next()).toBeNull();
+    expect(doc.trades[0].why).toContain("your own");
+  });
+  it("lets its own order go on filling", () => {
+    snap.positions = [position({ size: 4 })];
+    snap.orders = [order({ filled: 0.4 })];
+    doc.trades[0] = { ...doc.trades[0], left: 4, held: 4 };
+    look();
+    snap.positions = [position({ size: 10 })];
+    snap.orders = [];
+    look();
+    look();
+    look();
+    expect(doc.trades[0]).toMatchObject({ state: "open", left: 10, why: undefined });
+  });
+  it("keeps trying to close when the owner was using Ownit", () => {
+    closedBy("the coach is out");
+    for (let i = 0; i < 6; i++) did(next(), { ok: false, pressed: false, text: "You are using Ownit: waiting." });
+    expect(doc.news).toHaveLength(1);
+  });
+});
+it("cancels its own order beside one of the owner's at the same price", () => {
+  placed();
+  snap.orders = [order({ size: 3 }), order()];
+  expect(next()).toMatchObject({ do: "cancel", size: "10" });
+});
+it("cancels nothing when two could be its own", () => {
+  placed();
+  snap.orders = [order(), order()];
+  live.trades = [];
+  expect(next()).toBeNull();
+  expect(doc.news).toHaveLength(1);
+});
+it("knows its position by an entry shown with fewer decimals", () => {
+  live.trades = [propr({ stop: 0.11111, sz: 0 }, { entry: 0.12345, stop: 0.11111, target: 0.15555, size: 1000, risk: 12.34 })];
+  did(next());
+  snap.orders = [order({ size: 1000, price: "0.123", stop: "0.111", target: "0.156" })];
+  look();
+  snap.orders = [];
+  snap.positions = [position({ size: 1000, entry: "0.123", stop: "0.111", target: "0.156" })];
+  expect(next()).toBeNull();
+  expect(doc.trades[0].state).toBe("open");
 });
