@@ -27,6 +27,7 @@ import { queryClient } from "@/lib/queryClient";
 import { useChartHabits } from "@/lib/chart-habits";
 import { useTakenIn } from "@/lib/kept";
 import { SCAN_KEY, marketKey, noteLook, readRecent, readScanAdded, scanNames, toggleScanAdded, type SwitchRow } from "@/lib/chart-recent";
+import { beside, handTrade, handedTrade, type TerminalTrade, type TradeView } from "@/lib/terminal-trade";
 import { PICK_MARKET, groups, tabId, validPairs, lastTab, readMarketTabs, visitMarket } from "@/lib/market-tabs";
 import { QuickSwitch } from "@/components/terminal/quick-switch";
 import { type ListMarket, changeRows, currentList, listed, marketsOf, resolveMarket, toggleMarket, useWatchlists } from "@/lib/watchlists";
@@ -196,6 +197,7 @@ import type { TradeWithTags } from "@shared/schema";
 import { rewardToRisk } from "@shared/missed";
 import { useScreenerSettings } from "@/lib/screener";
 
+const HomeTradeFeed = lazy(() => import("@/pages/trading-home").then((m) => ({ default: m.HomeTradeFeed })));
 const Candles = lazy(() => import("@/components/trade-chart").then((m) => ({ default: m.Candles })));
 
 
@@ -212,6 +214,10 @@ type View = MutableRefObject<{ account: string; symbol: string; interval: string
 export default function TerminalPage() {
   const [gen, setGen] = useState(0);
   const view: View = useRef(null);
+  // Opened from a trade's chart: that trade, until it is closed here or the page is left.
+  const [trade, setTrade] = useState(handedTrade);
+  useEffect(() => handTrade(null), []);
+  const onView = useCallback((v: TradeView | null) => setTrade((t) => t && (v ? { ...t, ...v, gone: false } : { ...t, gone: true })), []);
   useEffect(() => {
     // What is taken in as it stands (charts looked at, drawings, lists, stars) is not worth a redraw that empties the ticket.
     const on = (e: Event) => {
@@ -221,7 +227,12 @@ export default function TerminalPage() {
     window.addEventListener(CHART_STATE_EVENT, on);
     return () => window.removeEventListener(CHART_STATE_EVENT, on);
   }, []);
-  return <TerminalScreen key={gen} view={view} />;
+  return (
+    <>
+      {trade && <Suspense fallback={null}><HomeTradeFeed trade={trade} onView={onView} /></Suspense>}
+      <TerminalScreen key={gen} view={view} trade={trade} setTrade={setTrade} />
+    </>
+  );
 }
 
 /** One empty list each, not a new one per render: without a Binance key `rules` is never filled, and all that hangs on it was worked out again on every tick. */
@@ -247,7 +258,10 @@ function useSteady<A extends unknown[], R>(fn: (...a: A) => R): (...a: A) => R {
   return useCallback((...a: A) => now.current(...a), []);
 }
 
-function TerminalScreen({ view }: { view: View }) {
+/** `gone`: its row is not there now, so it is not drawn. */
+type Carried = { trade: (TerminalTrade & { gone?: boolean }) | null; setTrade: (t: TerminalTrade | null) => void };
+
+function TerminalScreen({ view, trade, setTrade }: { view: View } & Carried) {
   const session = useQuery<SessionResponse>({ queryKey: ["/api/session"] });
   const focus = useLayout().version === "v5";
   const allowed = session.data?.terminal === true;
@@ -331,9 +345,9 @@ function TerminalScreen({ view }: { view: View }) {
       )}
       {acct && acct.hedgeMode === false && <HedgeModeBar account={acct.name} />}
 
-      {acct && <Desk key={acct.name} view={view} account={acct.name} env={acct.env} hedge={acct.hedgeMode !== false} free={acct.balance?.available ?? null} quote={acct.balance?.asset ?? "USDT"} />}
+      {acct && <Desk key={acct.name} view={view} trade={trade} setTrade={setTrade} account={acct.name} env={acct.env} hedge={acct.hedgeMode !== false} free={acct.balance?.available ?? null} quote={acct.balance?.asset ?? "USDT"} />}
       {/* Without a key the chart still stands, on Hyperliquid's markets: levels, drawings and indicators need no account. */}
-      {!acct && accounts.length === 0 && !status.isLoading && <Desk view={view} account="" env="live" hedge={false} free={null} quote="USDC" />}
+      {!acct && accounts.length === 0 && !status.isLoading && <Desk view={view} trade={trade} setTrade={setTrade} account="" env="live" hedge={false} free={null} quote="USDC" />}
     </div>
   );
 }
@@ -382,7 +396,7 @@ function HedgeModeBar({ account }: { account: string }) {
 
 /* ------------------------------ the desk ------------------------------ */
 
-function Desk({ view, account, env, hedge, free, quote }: { view: View; account: string; env: "live" | "testnet"; hedge: boolean; free: number | null; quote: string }) {
+function Desk({ view, trade, setTrade, account, env, hedge, free, quote }: { view: View; account: string; env: "live" | "testnet"; hedge: boolean; free: number | null; quote: string } & Carried) {
   const { toast } = useToast();
   const { data: rules = NO_RULES } = useTerminalSymbols(account);
   /** No trading account: the chart alone, on Hyperliquid's markets. */
@@ -414,8 +428,8 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   const [markets, setMarkets] = useState(() => focusLayout ? readMarketTabs(tabKey) : []);
   const [, initialMarket] = useRoute("/terminal/:symbol");
   const [resume] = useState(() => !initialMarket && !fromBook && !was ? lastTab(tabKey, markets) : undefined);
-  const [symbol, setSymbol] = useState(was?.symbol ?? fromBook?.symbol ?? resume?.symbol ?? (chartOnly ? "BTC" : "BTCUSDT"));
-  const [interval, setInterval_] = useState<string>(() => was?.interval ?? resume?.interval ?? markets.find((m) => m.symbol === symbol && baseOf(m.interval))?.interval ?? "15m");
+  const [symbol, setSymbol] = useState(was?.symbol ?? trade?.symbol ?? fromBook?.symbol ?? resume?.symbol ?? (chartOnly ? "BTC" : "BTCUSDT"));
+  const [interval, setInterval_] = useState<string>(() => was?.interval ?? trade?.tf ?? resume?.interval ?? markets.find((m) => m.symbol === symbol && baseOf(m.interval))?.interval ?? "15m");
   useEffect(() => {
     view.current = { account, symbol, interval };
   }, [view, account, symbol, interval]);
@@ -1136,6 +1150,12 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
     inspectSwing(candles,coach.levels,inspectSide === "short" || inspectSide === "long" ? inspectSide : undefined,inspectEntry),
     [focusLayout,candlesQ.isPlaceholderData,candles,coach.levels,inspectSide,inspectEntry]);
   const chartLines = delayedChart ? NO_TICKET_LINES : hlSymbol ? hlLines : levels;
+  // The trade this was opened with, on its own market: its box and lines beside what the Terminal draws itself.
+  const carried = trade && !trade.gone && trade.symbol === charted && trade.feed === feed ? trade : null;
+  const drawnBoxes = hlSymbol ? (planBox ? [...keptBoxes, planBox] : keptBoxes) : [];
+  const added = carried && beside(carried, chartLines, drawnBoxes);
+  const addedKey = JSON.stringify(added?.lines ?? []);
+  const allLines = useMemo(() => (addedKey === "[]" ? chartLines : [...chartLines, ...(JSON.parse(addedKey) as Level[])]), [chartLines, addedKey]);
   // The chart draws its levels anew whenever they change, so they change only when what is shown does, not on every
   // tick (the swing) or every step of a line being dragged (what is near it).
   const lensLines = swing && (lens === "Fib" ? swing.lines : lens === "Overlap" ? swing.zones.filter(z => z.names.length).map(z => z.shade) : null);
@@ -1408,6 +1428,16 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
             </>
           )}
         </>
+      )}
+      {carried && (
+        <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap tabular-nums" data-testid="terminal-carried-trade">
+          <span className={`capitalize ${carried.side === "long" ? "text-gain" : "text-loss"}`}>{carried.side}</span>
+          <span className={carried.stale ? "text-amber-500" : "text-muted-foreground"} title={carried.stale ? "No fresh answer from this account: as last read" : undefined}>{carried.source}</span>
+          {carried.r != null && <b className={carried.r > 0 ? "text-gain" : carried.r < 0 ? "text-loss" : ""}>{fmtR(carried.r)}</b>}
+          <button type="button" onClick={() => setTrade(null)} className="rounded p-0.5 text-muted-foreground hover:text-foreground" title="Take the trade off the chart" aria-label="Take the trade off the chart">
+            <X className="h-3 w-3" />
+          </button>
+        </span>
       )}
       {hlSymbol && <span className="text-[12px] text-muted-foreground" title="Hyperliquid" data-testid="text-terminal-chart-only">{focusLayout ? (chartOnly ? "HL" : "HL · chart only") : chartOnly ? "Hyperliquid" : "Hyperliquid · chart only"}</span>}
       {sheetSymbol && (!focusLayout || last == null || candlesQ.isPlaceholderData) && <span className="text-[12px] text-amber-500" data-testid="text-terminal-delayed">Futures · 15 min late</span>}
@@ -1899,7 +1929,10 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                     interval={interval}
                     held={candlesQ.isPlaceholderData}
                     candles={chartCandles}
-                    levels={chartLines}
+                    levels={allLines}
+                    position={added?.position ? { ...added.position, frame: carried!.frame } : null}
+                    onFitPosition={carried ? () => setTrade({ ...carried, frame: "full" }) : undefined}
+                    startAt={carried?.position?.from ? carried.position.from * 1000 : undefined}
                     onLevelClick={compact && !ticketToo && !candlesQ.isPlaceholderData ? (field) => {
                       if (field !== "initialStop" && field !== "initialTarget" && field !== "entryPrice") return;
                       setAction(field === "initialStop" ? "stop" : field === "initialTarget" ? "target" : "entry");
