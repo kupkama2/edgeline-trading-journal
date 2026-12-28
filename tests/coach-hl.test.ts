@@ -824,6 +824,144 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     // The key never leaves: not to the page, not to the chat.
     expect(JSON.stringify([await page(), await m.hlForChat(), await doc()])).not.toContain(KEY.slice(2, 40));
   });
+  it("pushes a skipped call through at the owner's dollars, once, whoever the coach and whenever he said it", async () => {
+    await begin();
+    hl.marks.ABC = 97;
+    // Seen before it was on, a coach not traded here, price far to the stop.
+    await put(call({ status: "open", source: "coach-x", entry: 104, stop: 95, target: 115, postedAt: iso(Date.now() - 3 * 86_400_000) }));
+    await tick();
+    expect(await trade()).toBeUndefined();
+    const key = "1798467978000-press0001";
+    expect((await press("take", { id: "t1", key })).body.message).toMatch(/how many dollars/);
+    expect((await press("take", { id: "t1", risk: 50, key })).status).toBe(200);
+    // Its answer lost, the same press again.
+    expect((await press("take", { id: "t1", risk: 50, key })).status).toBe(200);
+    expect(hl.sent.filter((a) => a.grouping === "normalTpsl")).toHaveLength(1);
+    for (let i = 0; i < 4; i++) await tick();
+    const t = await trade();
+    expect(t).toMatchObject({ state: "open", stop: 95, forced: { key } });
+    expect(t.ticket.risk).toBeGreaterThan(45);
+    expect(t.ticket.risk).toBeLessThanOrEqual(50);
+    expect(hl.stops).toEqual([95]);
+    expect(hl.targets).toEqual([115]);
+    expect((await press("take", { id: "t1", risk: 50, key: `${key}b` })).body.message).toMatch(/on already/);
+  });
+  it("keeps a pushed-through call on whose condition is not met or that is held", async () => {
+    await begin();
+    await put(call({ entry: 99, triggerPrice: 110, triggerDir: "above", hold: true } as never));
+    await tick();
+    expect((await doc()).waiting).toHaveLength(1);
+    expect((await press("take", { id: "t1", risk: 50, key: "press-0001-aaaa" })).status).toBe(200);
+    for (let i = 0; i < 4; i++) await tick();
+    expect(await trade()).toMatchObject({ state: "open", stop: 95 });
+    expect((await doc()).waiting).toEqual([]);
+    expect(hl.stops).toEqual([95]);
+  });
+  it("says why a push was not sent and leaves the call as it was", async () => {
+    await begin();
+    hl.marks.ABC = 96;
+    await inNow({ entry: 104, stop: 95 });
+    const was = (await doc()).decisions;
+    expect(was[0]).toMatchObject({ ticket: null });
+    let n = 0;
+    const take = async (risk = 50) => (await press("take", { id: "t1", risk, key: `press-000${++n}-aaaa` })).body.message;
+    expect(await take(5)).toMatch(/Between/);
+    hl.marks.ABC = 94;
+    expect(await take()).toMatch(/past the stop/);
+    hl.marks.ABC = 116;
+    expect(await take()).toMatch(/past the target/);
+    hl.marks.ABC = 97;
+    hl.money = { main: 20, xyz: 0, spot: 0 };
+    expect(await take(500)).toMatch(/needs \$\d+ more/);
+    hl.money = { main: 20_000, xyz: 5_000, spot: 0 };
+    // Nobody at that price: the call is put back.
+    hl.part = 0;
+    expect(await take()).toMatch(/did not fill/);
+    await tick();
+    expect((await doc()).trades).toEqual([]);
+    expect((await doc()).decisions).toEqual(was);
+    hl.part = null;
+    await press("stop");
+    expect(await take()).toMatch(/is off/);
+    expect(hl.pos).toEqual({});
+  });
+  it("puts back what stood on a call when a push comes to nothing, and sends nothing of its own", async () => {
+    await begin();
+    hl.marks.ABC = 101;
+    await put(call({}));
+    for (let i = 0; i < 2; i++) await tick();
+    expect(await trade()).toMatchObject({ state: "resting" });
+    await press("close", { id: "t1", was: "resting" });
+    for (let i = 0; i < 2; i++) await tick();
+    const { trades, decisions } = await doc();
+    expect(trades[0]).toMatchObject({ state: "done" });
+    const orders = () => hl.sent.filter((a: any) => a.grouping === "normalTpsl").length;
+    expect(orders()).toBe(1);
+    hl.part = 0;
+    const key = "press-0001-back";
+    expect((await press("take", { id: "t1", risk: 50, key })).body.message).toMatch(/did not fill/);
+    for (let i = 0; i < 3; i++) await tick();
+    expect((await doc()).trades).toEqual(trades);
+    expect((await doc()).decisions).toEqual(decisions);
+    expect((await press("take", { id: "t1", risk: 50, key })).body.message).toMatch(/too old/);
+    expect(orders()).toBe(2);
+    hl.part = null;
+    hl.refuse = () => "no";
+    expect((await press("take", { id: "t1", risk: 50, key: `${key}2` })).body.message).toMatch(/refused/);
+    hl.refuse = null;
+    for (let i = 0; i < 3; i++) await tick();
+    expect((await doc()).trades).toEqual(trades);
+    expect((await doc()).decisions).toEqual(decisions);
+    expect(orders()).toBe(3);
+  });
+  it("goes on waiting for a call whose push was refused, and takes it by the rules later", async () => {
+    await begin();
+    await put(call({ entry: 101, triggerPrice: 103, triggerDir: "above" } as never));
+    await tick();
+    hl.refuse = () => "no";
+    expect((await press("take", { id: "t1", risk: 50, key: "press-0001-wait" })).body.message).toMatch(/refused/);
+    hl.refuse = null;
+    await tick();
+    expect(await trade()).toBeUndefined();
+    expect((await doc()).waiting).toHaveLength(1);
+    hl.marks.ABC = 103.5;
+    await tick();
+    hl.marks.ABC = 102;
+    for (let i = 0; i < 2; i++) await tick();
+    expect(await trade()).toBeDefined();
+    expect((await trade()).forced).toBeUndefined();
+  });
+  it("sends a push with every coach at nothing, and its line says what the money covers", async () => {
+    await begin();
+    for (const id of Object.keys((await doc()).risk)) await press("size", { id, risk: 0 });
+    hl.marks.ABC = 97;
+    await put(call({ status: "open", entry: 104, stop: 95 }));
+    await tick();
+    expect(await trade()).toBeUndefined();
+    hl.money = { main: 0, xyz: 0, spot: 0 };
+    expect(await m.hlCheck({ do: "hl", act: "take", id: "t1", risk: 500 })).toMatch(/needs \$\d+ more/);
+    const risks: number[] = [];
+    for (const main of [500, 750, 1000, 1500, 2500, 20_000]) {
+      hl.money = { main, xyz: 0, spot: 0 };
+      const c = await m.hlCheck({ do: "hl", act: "take", id: "t1", risk: 500 });
+      if (typeof c !== "string") risks.push(Number(/risk \$([\d.]+)/.exec(c.line)![1]));
+      if (risks.length === 1 && risks[0] < 490) break;
+    }
+    // Less than asked for, on the line and on the book alike.
+    expect(risks[0]).toBeGreaterThan(245);
+    expect(risks[0]).toBeLessThan(490);
+    expect((await press("take", { id: "t1", risk: 500, key: "press-0001-zero" })).status).toBe(200);
+    expect((await trade()).ticket.risk).toBeCloseTo(risks[0], 0);
+  });
+  it("shows a push before it is pressed", async () => {
+    await begin();
+    hl.marks.ABC = 97;
+    await put(call({ status: "open", entry: 104, stop: 95 }));
+    const c = await m.hlCheck({ do: "hl", act: "take", id: "t1", risk: 50 });
+    expect(c).toMatchObject({ button: "Take now", hl: { do: "take", id: "t1", risk: 50 } });
+    expect((c as any).line).toMatch(/^ABC long [\d.]+ at the market · stop 95 · target 115 · risk \$(49|50)\.\d\d$/);
+    expect(hl.sent).toEqual([]);
+  });
   it("does not take 'too many requests' for a no: not to a call, not to a stop", async () => {
     await begin();
     hl.busy = () => true;
