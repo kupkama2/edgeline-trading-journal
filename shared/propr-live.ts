@@ -77,6 +77,8 @@ export interface LiveSend {
   bare?: boolean;
   /** The part that comes off at the coach's first target. */
   first?: true;
+  /** For that part: how much was on when it was sent. */
+  had?: number;
 }
 export type LiveOrder = Omit<ProprOrder, "type" | "timeInForce"> & { type: ProprOrder["type"] | "market"; timeInForce: "GTC" | "IOC"; positionId?: string; closePosition?: boolean };
 
@@ -213,8 +215,8 @@ export interface ProprLive {
   decisions: ProprDecision[];
   /** When a call that was seen waiting was first seen with the coach in (ms): the sheet keeps only when he gave the plan. */
   inAt?: Record<string, number>;
-  /** The first of a call's two steps as it stands, from when it counts (ms), and once price got there, when. `through`: the side and entry (his own price) price was through since. */
-  first?: Record<string, { as: string; since: number; at?: number; through?: string }>;
+  /** The first of a call's two steps as it stands, from when it counts (ms), and once price got there, when. `through`: the side and entry (his own price) price was through since. `off`: the price that ends the plan (`voidOf`) came before the first. */
+  first?: Record<string, { as: string; since: number; at?: number; through?: string; off?: number }>;
   /** When the calls were last looked at (ms), to five minutes. */
   lookedAt?: number;
   /** Calls not sent yet, as last looked at: price still far off (`off`, a share of it), or their own condition not met (`cond`). */
@@ -857,7 +859,7 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
     let ahead = early ? FIRST_SHARE : 0;
     for (const e of his) {
       // "Some off", without a share: half of what is left, or what came off early.
-      const some = e.pct == null && inSteps(t.source, t.at);
+      const some = e.pct == null && (part != null || inSteps(t.source, t.at));
       const said = e.pct ?? 0;
       const pct = some ? (ahead > 0 ? 0 : FIRST_SHARE) : said - Math.min(ahead, said);
       ahead = some ? 0 : ahead - (said - pct);

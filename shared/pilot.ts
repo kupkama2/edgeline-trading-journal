@@ -98,6 +98,8 @@ export interface PilotPos {
   first?: number;
   /** That step as it stood: another one is waited for anew. */
   firstAs?: string;
+  /** The price that ends the plan (`voidOf`), once it came before the first step. */
+  off?: number;
   /** The stop the size was worked out against. */
   stop0: number;
   /** The stop in force now. */
@@ -198,6 +200,23 @@ export function confidenceSays(c: CallConfidence): string {
 export function firstOf(t: CoachTrade): { price: number; dir: "above" | "below" } | null {
   const { firstPrice: price, firstDir: dir } = t as { firstPrice?: unknown; firstDir?: unknown };
   return isNum(price) && price > 0 && (dir === "above" || dir === "below") ? { price, dir } : null;
+}
+/** "before taking out 51,100": the price, and not a share or a timeframe. */
+const BEFORE = /\bbefore\s+(?:(?:it|price|btc|eth)\s+)?(?:tak(?:es?|ing)|reach(?:es|ing)|hit(?:s|ting)|tag(?:s|ging)|break(?:s|ing)|touch(?:es|ing)|sweep(?:s|ing)|trad(?:es|ing))\s+(?:(?:out|above|below|over|under|through|at)\s+)?(?:the\s+)?\$?(\d[\d,]*(?:\.\d+)?)(k\b)?(?![\d,.]*\s*(?:%|[mhdw]\b))/i;
+/**
+ * The price that ends a two-step plan if it comes before the first step ("only if BTC drops there before taking out
+ * 51,100"): `offPrice` where the scan saved it, else read from the coach's own condition. It lies on the other side of
+ * the plan from the first price; anything else is not one.
+ */
+export function voidOf(t: CoachTrade): { price: number; dir: "above" | "below" } | null {
+  const first = firstOf(t);
+  if (!first) return null;
+  const said = t as { offPrice?: unknown; trigger?: unknown; coachTrigger?: unknown };
+  const text = t.condBy === "you" ? said.coachTrigger : said.trigger;
+  const m = isNum(said.offPrice) ? null : BEFORE.exec(typeof text === "string" ? text : "");
+  const price = isNum(said.offPrice) ? said.offPrice : m ? Number(m[1].replace(/,/g, "")) * (m[2] ? 1000 : 1) : null;
+  if (price == null || !(price > first.price / 2 && price < first.price * 2) || (first.dir === "below" ? price <= first.price : price >= first.price)) return null;
+  return { price, dir: first.dir === "below" ? "above" : "below" };
 }
 export function pilotPlan(t0: CoachTrade): PilotPlan | null {
   const t = coachOnly(t0);
@@ -400,10 +419,15 @@ export function stepPilot(pos: PilotPos | null, t0: CoachTrade, bars: PilotBar[]
         if (p.firstAs !== as) {
           delete p.first;
           delete p.via;
+          delete p.off;
           if (as) p.firstAs = as;
           else delete p.firstAs;
         }
         if (first && p.first == null) {
+          // The price that ends the plan came first, or in the same bar: only the coach getting in counts from here.
+          const end = voidOf(t);
+          if (end && (end.dir === "above" ? b.h >= end.price : b.l <= end.price)) p.off = end.price;
+          if (end && p.off === end.price) continue;
           // What comes after it counts from the next bar.
           if (first.dir === "above" ? b.h >= first.price : b.l <= first.price) p.first = b.t;
           continue;

@@ -1,6 +1,6 @@
 import { entryRange, initialStop, isInferred, ownOf, tradeLadders, tradeLead } from "./call-sheet-trades";
 import { fmtCallPrice, type CoachTrade } from "./call-sheet-view";
-import { firstOf } from "./pilot";
+import { firstOf, voidOf } from "./pilot";
 import { namedTf, reclaimSays, triggerOf } from "./propr";
 
 /**
@@ -30,7 +30,8 @@ export function tradeReading(t: CoachTrade) {
     if (flags.includes("tf")) inferred.push("timeframe");
   }
   const P = (n: number) => fmtCallPrice(n, t.instrument);
-  const check = [first && `first ${first.dir} ${P(first.price)}`, rule && (rule.close ? reclaimSays(rule.close, P(rule.price), rule.dir) : `${rule.dir} ${P(rule.price)}`)].filter(Boolean).join(", then ");
+  const end = first ? voidOf(t) : null;
+  const check = [first && `first ${first.dir} ${P(first.price)}${end ? ` before ${P(end.price)}` : ""}`, rule && (rule.close ? reclaimSays(rule.close, P(rule.price), rule.dir) : `${rule.dir} ${P(rule.price)}`)].filter(Boolean).join(", then ");
   const label = [
     inferred.length && "Inferred " + inferred.join(", "),
     edits.length && "Your " + edits.join(", "),
