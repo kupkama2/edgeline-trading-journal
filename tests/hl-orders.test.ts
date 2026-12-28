@@ -40,6 +40,18 @@ describe("signing a Hyperliquid action", () => {
     expect(main.v).toBe(28);
   });
 
+  // Made with the SDK's own sign_l1_action, vault and expires_after given.
+  it("matches the SDK for a sub-account's named order that is good until a time", async () => {
+    const action = hlOrderAction([{ a: 1, b: true, p: "100", s: "100", r: false, t: { limit: { tif: "Gtc" } }, c: "0x00000000000000000000000000000001" }], "na");
+    const sub = await signHlAction(KEY, action, 1700000000000, true, "0x1719884eb866cb12b2287399b15f7db5e7d775ea", 1700000030000);
+    expect(big(sub.r)).toBe(big("0x8ebf7f2309bed31872b3fc0145297c2a79ea968f6d37af4d42d3b44daa1be449"));
+    expect(big(sub.s)).toBe(big("0x8f30adeda74886378652abdef902a61e80030e94be82f54924dc65cb500e20a"));
+    expect(sub.v).toBe(27);
+    const own = await signHlAction(KEY, action, 1700000000000, true, null, 1700000030000);
+    expect(big(own.r)).toBe(big("0x8095aa9d3a1ba7db9f2ce651e3b5e86b2fa2fd53e7e866bb14400420706921fb"));
+    expect(big(own.s)).toBe(big("0x2fe9ad873d948e63aeca4337d4b7252cdcf40821143ccc3c5d1e2913169fd9ef"));
+  });
+
   it("names the address a key signs as", () => {
     expect(hlAddressOf(KEY)).toMatch(/^0x[0-9a-fA-F]{40}$/);
   });

@@ -70,7 +70,7 @@ function Figure({ what, title, children, cls = "" }: { what: string; title: stri
 }
 
 /** What one coach's trades risk from here on, on paper or on Propr. Those that are on keep the size they were filled at. */
-function CoachSize({ id, name, title, now, min, max, save }: { id: string; name: string; title: string; now: number; min: number; max: number; save: (usd: number) => Promise<unknown> }) {
+export function CoachSize({ id, name, title, now, min, max, save }: { id: string; name: string; title: string; now: number; min: number; max: number; save: (usd: number) => Promise<unknown> }) {
   // What he typed; null while the box is untouched, which then shows the size in force.
   const [text, setText] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);

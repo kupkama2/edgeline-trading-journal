@@ -14,6 +14,7 @@ import VideosSection from "@/components/call-sheet/videos";
 import TradersSection from "@/components/call-sheet/traders";
 import PilotSection from "@/components/call-sheet/pilot";
 import ProprSection from "@/components/call-sheet/propr";
+import HlCoachSection from "@/components/call-sheet/hl-coach";
 import { silentChannels, type ChannelMap, type IntakeMeta } from "@shared/call-sheet-intake";
 import { CoachPicker, EventsStrip, JumpBar, WalkBar, useCallPage } from "@/components/call-sheet/chrome";
 import { fmtDay } from "@/components/call-sheet/bits";
@@ -26,8 +27,11 @@ const TABS = [
   { id: "videos", label: "Videos" },
   { id: "traders", label: "Traders" },
   { id: "propr", label: "Propr" },
+  { id: "hyperliquid", label: "Hyperliquid" },
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
+/** The trades themselves, on paper and for real: pages of their own in V5. */
+const tracked = (t: TabId): t is "pilot" | "propr" | "hyperliquid" => t === "pilot" || t === "propr" || t === "hyperliquid";
 
 const ago = (iso: string | number | null | undefined): string => {
   if (!iso) return "never";
@@ -183,7 +187,7 @@ export default function CallSheetPage() {
   // A trade that is no longer on the sheet falls through to the traders page, which says so.
   if (!tradeUrl || (!tradeOpen && !sheet.loading)) under.current = { tab: urlTab, arg: urlArg };
   const { tab, arg } = under.current;
-  const tracking = focus && (tab === "pilot" || tab === "propr");
+  const tracking = focus && tracked(tab);
   const tabs = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const bar = tabs.current;
@@ -196,7 +200,7 @@ export default function CallSheetPage() {
   const feed = sheet.data?.meta.feed as { lastRunAt?: string | number; lastChangeAt?: string | number } | undefined;
   const prices = sheet.prices;
   const newVideos = (sheet.data?.videos ?? []).filter((v) => !v.status || v.status === "new").length;
-  /* 1 to 5 open the sections, / goes to the search. */
+  /* A number opens its section, / goes to the search. */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey || typing(e)) return;
@@ -226,13 +230,13 @@ export default function CallSheetPage() {
   // A followed channel with nothing for two hours on a weekday: the intake has likely stopped, not the coach.
   const quiet = intake ? silentChannels(intake, ((sheet.data?.meta.channels as { channels?: ChannelMap } | undefined)?.channels ?? {}), Date.now()) : [];
   const stale = readingLate(sheet.data?.meta, Date.now());
-  const Section = { desk: DeskSection, symbols: SymbolsSection, coaches: CoachesSection, videos: VideosSection, traders: TradersSection, pilot: PilotSection, propr: ProprSection }[tab];
+  const Section = { desk: DeskSection, symbols: SymbolsSection, coaches: CoachesSection, videos: VideosSection, traders: TradersSection, pilot: PilotSection, propr: ProprSection, hyperliquid: HlCoachSection }[tab];
 
   return (
     <div className="mx-auto w-full max-w-[1500px] space-y-4" data-testid="page-call-sheet">
       <header className="flex flex-wrap items-end gap-x-4 gap-y-2">
         <div>
-          <h1 className="text-xl font-bold tracking-tight">{tracking ? (tab === "pilot" ? "Pilot" : "Propr") : "Call sheet"}</h1>
+          <h1 className="text-xl font-bold tracking-tight">{tracking ? TABS.find((t) => t.id === tab)!.label : "Call sheet"}</h1>
           {!focus && <p className="text-xs text-muted-foreground max-sm:hidden">Bias and levels from every coach, charted and tracked.</p>}
         </div>
         {/* When each half last ran, so a quiet page is told apart from a stopped one. */}
@@ -260,7 +264,7 @@ export default function CallSheetPage() {
         {!tracking && <IntakeHealth beat={Object.values(intake?.tabs ?? {}).map(t => t.seenAt).sort().at(-1)} />}
       </header>
       {!tracking && <div ref={tabs} className="relative flex gap-1 overflow-x-auto rounded-lg border border-border bg-muted/40 p-1 [scrollbar-width:none]" role="tablist" aria-label="Call sheet sections">
-        {TABS.filter((t) => !focus || (t.id !== "pilot" && t.id !== "propr")).map((t) => (
+        {TABS.filter((t) => !focus || !tracked(t.id)).map((t) => (
           <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => go(t.id)} className={`flex shrink-0 grow items-center justify-center whitespace-nowrap rounded-md px-2 py-2 text-[13px] font-medium transition-colors ${tab === t.id ? "bg-card font-semibold text-foreground shadow-sm ring-1 ring-inset ring-border" : "text-muted-foreground hover:bg-secondary hover:text-foreground"}`} data-testid={`tab-calls-${t.id}`}>
             {t.label}
             {!focus && <kbd className="ml-2 hidden font-mono text-[11px] font-normal text-muted-foreground xl:inline">{TABS.indexOf(t) + 1}</kbd>}
@@ -281,14 +285,14 @@ export default function CallSheetPage() {
         </div>
       ) : (
         <>
-          {tab !== "pilot" && tab !== "propr" && <JumpBar sheet={sheet} page={page} go={go} tab={tab} arg={arg} />}
+          {!tracked(tab) && <JumpBar sheet={sheet} page={page} go={go} tab={tab} arg={arg} />}
           {/* As on the old page: the day's events on the desk and the symbols; what is new, prices near a level and the running trades on the desk alone. */}
           {(tab === "desk" || tab === "symbols") && <EventsStrip sheet={sheet} page={page} />}
           {/* Who counts and who gives the day's levels: set where the coaches are. */}
           {tab === "coaches" && !arg && <CoachPicker sheet={sheet} />}
           <Section sheet={sheet} arg={arg} go={go} page={page} day={page.day} />
           {tradeOpen && <TradersSection sheet={sheet} arg={urlArg} go={go} />}
-          {tab !== "pilot" && tab !== "propr" && <WalkBar sheet={sheet} page={page} go={go} />}
+          {!tracked(tab) && <WalkBar sheet={sheet} page={page} go={go} />}
           {/* Until every task writes here, a newer export of the old page can be laid over what is here. */}
           {tab === "coaches" && !arg && (
             <p className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">

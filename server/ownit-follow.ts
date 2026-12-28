@@ -11,7 +11,8 @@ import { readLive } from "./propr-live";
 import { callSheetStore } from "./storage";
 import { sendTelegram } from "./telegram";
 
-const LOCK = 7_205_513;
+/** Its own: 7_205_512 is the Propr sender's, 7_205_513 the Hyperliquid coaches'. */
+const LOCK = 7_205_514;
 const said = (err: unknown) => String((err as Error)?.message ?? err).slice(0, 200);
 
 /** The record, always from the database. One that cannot be read is an error, never an empty one. */

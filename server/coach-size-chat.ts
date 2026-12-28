@@ -1,10 +1,11 @@
 /**
  * How each coach does and what his trades risk, for the chat: his record on the paper pilot, his size there, which it
- * may set, and his size on Propr, which goes live only by the owner's press (propr_act).
+ * may set, and his sizes on Propr and Hyperliquid, which go live only by the owner's press (propr_act).
  */
 import { COACH_RISK_MAX, COACH_RISK_MIN, coachRisk, tally, type PilotDoc } from "@shared/pilot";
 import { PROPR_LIMITS, coachShare } from "@shared/propr";
 import type { ProprLive } from "@shared/propr-live";
+import { HL_COACHES, type HlCoachDoc } from "@shared/coach-hl";
 import { applyCallWrites } from "./call-sheet-api";
 import { callSheetStore } from "./storage";
 
@@ -24,7 +25,7 @@ export async function coachesKnown(): Promise<Map<string, string>> {
 
 /** Every coach, or the one named, by id or name; with `paper`, his paper size is set first. */
 export async function coachSizes(input: { coach?: string; paper?: number }): Promise<unknown> {
-  const [names, pilot, live] = await Promise.all([coachesKnown(), meta<PilotDoc>("pilot"), meta<ProprLive>("proprLive")]);
+  const [names, pilot, live, hl] = await Promise.all([coachesKnown(), meta<PilotDoc>("pilot"), meta<ProprLive>("proprLive"), meta<HlCoachDoc>("hlCoach")]);
   const positions = pilot?.positions ?? [];
   const name = (id: string) => names.get(id) ?? id;
   let ids = Array.from(names.keys()).sort();
@@ -51,6 +52,7 @@ export async function coachSizes(input: { coach?: string; paper?: number }): Pro
         name: name(id),
         paperRiskDollars: coachRisk(sizes, id),
         proprRiskDollars: usual > 0 ? cents(usual * coachShare(live!.coach, id, live!.size)) : null,
+        hyperliquidRiskDollars: { ...HL_COACHES, ...hl?.risk }[id] ?? null,
         paperRecord: { finished: s.n, won: s.wins, r: cents(s.r), dollars: cents(s.pnl), open: s.open, waiting: s.waiting },
       };
     }),

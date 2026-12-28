@@ -1000,6 +1000,9 @@ export interface HlOpenOrder {
   reduceOnly: boolean;
   isPositionTpsl: boolean;
   timestamp: number;
+  /** What it was sent with: its size then, and the sender's own name for it. */
+  origSz?: number;
+  cloid?: string;
   /** The stop and take-profit placed with an entry order, resting with it until it fills. */
   children?: HlOpenOrder[];
 }
@@ -1055,6 +1058,8 @@ export function parseFrontendOpenOrders(json: unknown): HlOpenOrder[] {
       reduceOnly: o.reduceOnly === true,
       isPositionTpsl: o.isPositionTpsl === true,
       timestamp: ts,
+      ...(num(o.origSz) == null ? {} : { origSz: num(o.origSz)! }),
+      ...(typeof o.cloid === "string" ? { cloid: o.cloid } : {}),
       ...(Array.isArray(o.children) && o.children.length ? { children: parseFrontendOpenOrders(o.children) } : {}),
     });
   }

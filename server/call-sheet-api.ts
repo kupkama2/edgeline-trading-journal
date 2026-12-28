@@ -24,6 +24,7 @@ import zlib from "node:zlib";
 import { registerPilotRoutes } from "./pilot";
 import { registerProprRoutes } from "./propr";
 import { registerProprLiveRoutes, wakeProprLive } from "./propr-live";
+import { registerCoachHlRoutes, wakeCoachHl } from "./coach-hl";
 import { registerProprDeskRoutes } from "./propr-desk";
 import { registerOwnitFollowRoutes } from "./ownit-follow";
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
@@ -83,8 +84,8 @@ export const CODE_META: readonly string[] = ["pinegen", "pinepost", "pinepatch",
 /** Apply writes in order. An update merges top-level fields into what is there; a field given as null is removed. */
 export async function applyCallWrites(writes: CallWrite[], now = new Date().toISOString(), mayWriteCode = false): Promise<{ collection: string; id: string; op: string; version: number | null }[]> {
   const out: { collection: string; id: string; op: string; version: number | null }[] = [];
-  // The record of real orders is the sender's alone (server/propr-live.ts): neither a task nor the page writes it.
-  if (writes.some((w) => w.collection === "meta" && (w.id === "proprLive" || w.id === "ownitLive"))) throw Object.assign(new Error("The records of real orders cannot be written"), { status: 403 });
+  // The record of real orders is the sender's alone (server/propr-live.ts, server/coach-hl.ts, server/ownit-follow.ts): neither a task nor the page writes it.
+  if (writes.some((w) => w.collection === "meta" && (w.id === "proprLive" || w.id === "hlCoach" || w.id === "ownitLive"))) throw Object.assign(new Error("the record of real orders cannot be written"), { status: 403 });
   const code = mayWriteCode ? undefined : writes.find((w) => w.collection === "meta" && CODE_META.includes(w.id));
   if (code) throw Object.assign(new Error(`meta/${code.id} is written with CALL_SHEET_CODE_TOKEN`), { status: 403 });
   for (const w of writes) {
@@ -113,8 +114,11 @@ export async function applyCallWrites(writes: CallWrite[], now = new Date().toIS
     out.push({ collection: w.collection, id: w.id, op: w.op, version: await callSheetStore.set(w.collection, w.id, body, now) });
   }
   if (out.length) tellPage(writes.some((w) => w.collection === "candles"));
-  // A coach's trade came in or changed: the Propr sender looks now.
-  if (writes.some((w) => w.collection === "trades")) wakeProprLive();
+  // A coach's trade came in or changed: the senders look now.
+  if (writes.some((w) => w.collection === "trades")) {
+    wakeProprLive();
+    wakeCoachHl();
+  }
   void fetchNewSymbols(writes);
   return out;
 }
@@ -263,7 +267,7 @@ const importSchema = z.object({ collections: z.record(z.string(), z.record(z.str
 /* ------------------------------ built once per change ----------------------------- */
 
 /** Working documents the tasks read with the token, not the page: the indicator generator, the runbook with its scripts. */
-const META_OUT = ["pinegen", "pinepost", "pinepatch", "tools", "rsWatchlist", "artifactSync", "coachCards", "addon", "pilot", "pilotOld", "propr", "proprLive", "ownitLive", "gapsDone"];
+const META_OUT = ["pinegen", "pinepost", "pinepatch", "tools", "rsWatchlist", "artifactSync", "coachCards", "addon", "pilot", "pilotOld", "propr", "proprLive", "hlCoach", "ownitLive", "gapsDone"];
 /**
  * What the PC writes of a position's value as its price moves, every five minutes while a coach's wallet holds one.
  * No page shows it, and left in it made every open tab download the whole sheet each time: the sheet's tag is its text.
@@ -534,6 +538,7 @@ export function registerCallSheetRoutes(app: Express): void {
   registerProprRoutes(app);
   registerProprLiveRoutes(app);
   registerProprDeskRoutes(app);
+  registerCoachHlRoutes(app);
   registerOwnitFollowRoutes(app);
 
   /** Everything the page draws, but the candles (their own request: they are most of the weight) and the indicator's working document. */
