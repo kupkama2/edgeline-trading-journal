@@ -25,7 +25,7 @@ interface HlData {
   on: boolean;
   test: LiveTest | null;
   other: boolean;
-  equity: { crypto: number; other: number; one?: boolean } | null;
+  equity: { crypto: number; other: number; one?: boolean; total?: number } | null;
   at: number | null;
   risk: Record<string, number>;
   positions: LivePosition[];
@@ -109,7 +109,7 @@ export default function HlCoachSection({ sheet, arg, go }: SectionProps) {
         </ol>
       )}
       <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs tabular-nums text-muted-foreground">
-        {d.equity && <span title="In the sub-account">Balance <b className="text-foreground">{fmtFees(d.equity.one ? d.equity.crypto : d.equity.crypto + d.equity.other)}</b></span>}
+        {d.equity && <span title="In the sub-account">Balance <b className="text-foreground">{fmtFees(d.equity.total ?? (d.equity.one ? d.equity.crypto : d.equity.crypto + d.equity.other))}</b></span>}
         {done.length > 0 && <span title="Closed trades, fees off, funding not counted">PnL <b className={tone(made)}>{fmtMoney(made)}</b></span>}
         {done.length > 0 && <span title="Winning trades of those closed">Won <b className="text-foreground">{done.filter((t) => (t.pnl ?? 0) > 0).length}/{done.length}</b></span>}
         {Object.entries(d.risk).map(([id, now]) => (

@@ -138,7 +138,8 @@ async function subOf(wallet: string): Promise<string | null> {
 interface Account {
   orders: HlOpenOrder[];
   positions: PxPosition[];
-  equity: { crypto: number; other: number; one: boolean };
+  /** `total` is the balance as the venue shows it; the others are what new trades may count on. */
+  equity: { crypto: number; other: number; one: boolean; total: number };
   /** Dollars that sit where these trades cannot use them. */
   spot: number;
 }
@@ -156,13 +157,14 @@ async function readAccount(sub: string): Promise<Account> {
       if (!Array.isArray(raw?.assetPositions)) throw new Error("the positions could not be read");
       const positions = parseClearinghouseState(raw).map((p) => pxPosition({ ...p, coin: dex && !p.coin.includes(":") ? `${dex}:${p.coin}` : p.coin }));
       // An open gain is not money to lose again: it may be gone by the time the others are at their stops.
-      return { orders, positions, value: num(raw?.marginSummary?.accountValue) - positions.reduce((x, p) => x + Math.max(0, num(p.unrealizedPnl)), 0) };
+      const whole = num(raw?.marginSummary?.accountValue);
+      return { orders, positions, whole, value: whole - positions.reduce((x, p) => x + Math.max(0, num(p.unrealizedPnl)), 0) };
     }),
   );
   const positions = books.flatMap((b) => b.positions);
   // One balance: the spot side holds it, and the books' own sums mean nothing. An open loss counts, an open gain does not.
   const whole = spot + Math.min(0, positions.reduce((x, p) => x + num(p.unrealizedPnl), 0));
-  return { orders: books.flatMap((b) => b.orders), positions, spot: one ? 0 : spot, equity: one ? { crypto: whole, other: whole, one } : { crypto: books[0].value, other: books[1].value, one } };
+  return { orders: books.flatMap((b) => b.orders), positions, spot: one ? 0 : spot, equity: one ? { crypto: whole, other: whole, one, total: spot + positions.reduce((x, p) => x + num(p.unrealizedPnl), 0) } : { crypto: books[0].value, other: books[1].value, one, total: books[0].whole + books[1].whole } };
 }
 
 /** An order asked for by our own name for it; null when the venue does not know it. */
@@ -424,7 +426,8 @@ async function follow(x: Ctx, t: HlTrade, his: CoachTrade | null, call: CoachTra
   const exits = live.filter((o) => o.isTrigger && o.reduceOnly && o.side === (long ? "A" : "B"));
   const ours = exits.filter((o) => o.cloid && names.has(o.cloid) && !asleep.has(o.cloid));
   // One for all of it that we did not send is the owner's, put there in Hyperliquid's own app: it stands from then on, as one set on the page does.
-  const theirs = exits.filter((o) => !(o.cloid && names.has(o.cloid)) && o.triggerPx != null && (o.isPositionTpsl || o.sz >= qty * (1 - 1e-9)));
+  // Under a position that is not his trade they are none of its business, and are never touched.
+  const theirs = t.state === "resting" && !pos ? [] : exits.filter((o) => !(o.cloid && names.has(o.cloid)) && o.triggerPx != null && (o.isPositionTpsl || o.sz >= qty * (1 - 1e-9)));
   if (pos) {
     for (const o of theirs) {
       if (t.hl.seen?.includes(o.oid)) continue;
@@ -492,7 +495,7 @@ async function follow(x: Ctx, t: HlTrade, his: CoachTrade | null, call: CoachTra
 
   /* The rest of a zone, once its first order is in: each part with its own stop and target, so none is ever on without. */
   const more = t.hl.noParts ? [] : t.ticket.rungs ?? [];
-  if ((t.rungs?.length ?? 0) < more.length && (off || t.how)) t.hl.noParts = true;
+  if ((t.rungs?.length ?? 0) < more.length && ([OFF, QUIT, FOREIGN].includes(off ?? "") || (pos && (off || t.how)))) t.hl.noParts = true;
   const begun = t.state === "resting" && !pos ? entry.status === "open" : !!pos && (!!t.hl.end?.filled || !!t.stopSent);
   if ((t.rungs?.length ?? 0) < more.length && begun && !off && !t.how && !t.cancelOnly && px > 0 && (long ? px > t.stop : px < t.stop)) {
     for (const r of more.slice(t.rungs?.length ?? 0)) {
@@ -525,8 +528,10 @@ async function follow(x: Ctx, t: HlTrade, his: CoachTrade | null, call: CoachTra
       const covered = [...ours, ...theirs].filter((o) => !/take/i.test(o.orderType)).reduce((v, o) => v + (o.isPositionTpsl ? qty : o.sz), 0);
       const bare = s.bare || covered < qty * (1 - 1e-9);
       if (!bare && s.price === t.hl.stopNo) continue;
+      // Refused where it was moved to, with some of it held by nothing: where it stood before, for all of it.
+      const price = bare && !s.bare && (t.hl.no?.stop ?? 0) > 0 ? t.stop : s.price;
       const c = make();
-      const sent = await go(x, t, { cloid: c, kind: "stop", price: s.price, qty: s.qty, bare }, [named(hlExitOrder(asset, long, s.price, s.qty, "sl"), c)]);
+      const sent = await go(x, t, { cloid: c, kind: "stop", price, qty: s.qty, bare }, [named(hlExitOrder(asset, long, price, s.qty, "sl"), c)]);
       if (bare && !t.stopSent) soonAgain = true;
       if (!sent) return;
       if (t.how) return close(t.how);
@@ -545,11 +550,6 @@ async function follow(x: Ctx, t: HlTrade, his: CoachTrade | null, call: CoachTra
       out = true;
       // Everything of its on the coin goes, those asleep too: nothing of a trade outlives it.
       const left = live.filter((o) => o.cloid && names.has(o.cloid));
-      // But never a stop in force under a position on its side, whoever's that is thought to be.
-      if (x.acct.positions.some((p) => p.base === coin && p.positionSide === side) && ours.some((o) => !/take/i.test(o.orderType))) {
-        await cancelAll(x, asset, left.filter((o) => !o.isTrigger).map((o) => o.oid));
-        throw new Error("a position is on under its stop, though its orders say none is");
-      }
       if (left.length) {
         await cancelAll(x, asset, left.map((o) => o.oid));
         return;

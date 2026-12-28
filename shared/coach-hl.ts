@@ -77,8 +77,8 @@ export interface HlCoachDoc {
   decisions: ProprDecision[];
   waiting?: ProprLive["waiting"];
   positions?: LivePosition[];
-  /** `one`: both draw on the same money. */
-  equity?: { crypto: number; other: number; one?: boolean };
+  /** What new trades may count on; `one`: both draw on the same money; `total`: the balance with open gains. */
+  equity?: { crypto: number; other: number; one?: boolean; total?: number };
   readAt?: number;
   first?: ProprLive["first"];
   triggered?: ProprLive["triggered"];

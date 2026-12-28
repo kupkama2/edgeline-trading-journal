@@ -929,6 +929,98 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     await tick();
     expect(hl.pos.ABC.q).toBe(7);
   });
+  it("leaves the stop and target of such a position too, beside one order or a zone", async () => {
+    await begin();
+    for (const [i, c] of [call(), loma({ id: "t2", postedAt: iso(Date.now() + 1500) })].entries()) {
+      await put(c);
+      await tick();
+      if (i) await tick();
+      hl.pos.ABC = { q: 7, px: 101 };
+      const mine = (trig: number, tp: boolean) => ({ oid: 9000 + i * 10 + trig, coin: "ABC", buy: false, px: trig, sz: 7, left: 7, reduce: true, trig, tp, status: "open" });
+      hl.rows.push(mine(97, false), mine(120, true));
+      for (let k = 0; k < 4; k++) await tick();
+      expect(hl.on.map((r) => r.trig)).toEqual([97, 120]);
+      expect(await trade(c.id)).toMatchObject({ state: "done", how: "a position of yours is on" });
+      delete hl.pos.ABC;
+      for (const r of hl.rows) r.status = "canceled";
+      await put({ ...c, status: "closed" });
+    }
+  });
+  it("gives an order that filled in part a stop for what filled, whatever waits with the rest", async () => {
+    await begin();
+    hl.kids = true;
+    await put(call());
+    await tick();
+    hl.part = 0.3;
+    hl.move("ABC", 100);
+    hl.part = null;
+    hl.marks.ABC = 101;
+    for (let i = 0; i < 3; i++) await tick();
+    expect(hl.stops).toEqual([95]);
+    expect(hl.on.find((r) => r.trig === 95)!.sz).toBe(hl.pos.ABC.q);
+    // The rest taken back: nothing of it stays behind.
+    await press("stop");
+    for (let i = 0; i < 3; i++) await tick();
+    expect(hl.on.filter((r) => r.trig === 95)).toHaveLength(1);
+    expect(hl.on.filter((r) => r.trig == null)).toEqual([]);
+  });
+  it("asks for a part by name when it filled as the account was being read", async () => {
+    await begin();
+    await put(loma());
+    await tick();
+    await tick();
+    hl.exchange({ type: "cancel", cancels: [{ a: 1, o: hl.on[0].oid }] });
+    hl.onInfo = (type) => {
+      if (type !== "clearinghouseState") return;
+      hl.onInfo = null;
+      hl.move("ABC", 98.5);
+    };
+    for (let i = 0; i < 3; i++) await tick();
+    expect(hl.stops).toEqual([90]);
+    expect((await trade()).state).toBe("open");
+  });
+  it("puts the stop back where it stood when the coach's new one is refused with some of it held by nothing", async () => {
+    await begin();
+    await put(loma());
+    await tick();
+    await tick();
+    hl.move("ABC", 100);
+    await tick();
+    hl.refuse = (o) => (o.t.trigger?.triggerPx === "94" ? "no" : null);
+    hl.part = 0.5;
+    hl.move("ABC", 99);
+    hl.part = null;
+    hl.marks.ABC = 99.5;
+    await put(loma({ stops: [{ at: iso(Date.now() + 3000), price: 94 }], events: [{ kind: "stop", at: iso(Date.now() + 3000), price: 94, text: "stop to 94" }] } as never));
+    for (let i = 0; i < 20; i++) await tick();
+    expect(hl.sent.some((a) => a.orders?.[0]?.t.trigger?.triggerPx === "94")).toBe(true);
+    expect(hl.pos.ABC.q).toBeGreaterThan(0);
+    expect(new Set(hl.stops)).toEqual(new Set([90]));
+    expect(hl.on.some((r) => r.trig === 90 && r.sz === hl.pos.ABC.q)).toBe(true);
+  });
+  it("ends a two-step plan at its stop once price went through its entry, taken or not", async () => {
+    await begin();
+    hl.pos.ABC = { q: 1, px: 100 };
+    hl.marks.ABC = 97;
+    await put(call({ source: "tz-daniel", firstPrice: 98, firstDir: "below" } as never));
+    await tick();
+    hl.marks.ABC = 100.5;
+    await tick();
+    hl.marks.ABC = 94;
+    await tick();
+    expect(await why()).toBe("price is past the stop");
+  });
+  it("counts no open gain where all is one balance", async () => {
+    hl.mode = "unifiedAccount";
+    Object.assign(hl.money, { main: 0, xyz: 0, spot: 5_000 });
+    await begin();
+    await inNow();
+    hl.marks.ABC = 108;
+    await tick();
+    const { equity } = await doc();
+    expect(equity!.crypto).toBe(5_000);
+    expect(equity!.total).toBeGreaterThan(5_100);
+  });
   it("takes a stop set in Hyperliquid's app before the fill was seen here", async () => {
     await begin();
     await put(call());
