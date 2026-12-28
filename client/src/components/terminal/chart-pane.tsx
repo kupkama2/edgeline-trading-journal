@@ -26,9 +26,9 @@ export function usePaneMarket(pane: PaneSetup, main: { charted: string | null; f
   const hl = useHlSymbols(!pane.link);
   return useMemo(() => {
     if (pane.link) return main;
-    const r = sheetFeed(pane.symbol, hl.data, hl.isLoading);
+    const r = sheetFeed(pane.symbol, hl.data, !hl.isFetched);
     return r ? { charted: r.symbol, feed: r.feed } : { charted: null, feed: "binance" };
-  }, [pane.link, pane.symbol, main, hl.data, hl.isLoading]);
+  }, [pane.link, pane.symbol, main, hl.data, !hl.isFetched]);
 }
 
 export function ChartPane({

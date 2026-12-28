@@ -28,6 +28,7 @@ vi.mock("../server/hyperliquid", () => ({
   fetchAllMidsNow: async () => ({ BTC: 50000 }),
   fetchClearinghouseState: async () => (szi ? [{ coin: "BTC", szi, entryPx: 48000 }] : []),
   fetchFrontendOpenOrders: async () => book,
+  shownOpenOrders: async () => book,
   fetchUserFills: async () => [],
   fetchUserFillsSince: async () => [],
 }));

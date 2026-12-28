@@ -60,6 +60,20 @@ describe.skipIf(!process.env.DATABASE_URL)("the accounts' board, as the page ask
     await store.set("trades", "c1", JSON.stringify({ ...JSON.parse(row.body), target: 140 }), new Date().toISOString());
     expect((await board()).rows.map((r) => [r.id, r.cells.hl?.state])).toEqual([["c1", "open"]]);
   });
+  it("shows Ownit once it was started, his own trade there with the same call", async () => {
+    const at = Date.now();
+    const own = { at, list: [{ ref: "ownit:ABC:long@1", coin: "ABC", long: true, open: true, size: 3, whole: 3, entry: 100.1, stop: 95, target: 115, first: { stop: 95, target: 115 }, since: at, before: true }] };
+    await store.set("meta", "ownitLive", JSON.stringify({ on: true, from: at, account: "me", size: 1, runner: "b", trades: [], n: 0, readAt: at, own }), "now");
+    try {
+      const b = await board();
+      expect(b.rows.map((r) => [r.id, r.cells.ownit?.state])).toEqual([["c1", "open"]]);
+      expect((await put({ ref: "ownit:ABC:long@1", to: null })).status).toBe(200);
+      expect((await board()).rows[0].cells.ownit!.state).toBe("none");
+      await put({ ref: "ownit:ABC:long@1" });
+    } finally {
+      await store.set("meta", "ownitLive", JSON.stringify({ on: false, from: 0, account: null, trades: [], n: 0 }), "now");
+    }
+  });
   it("takes his word for it, and lets it go again", async () => {
     expect((await put({ ref, to: null })).status).toBe(200);
     expect((await board()).accounts.map((a) => a.id)).toEqual(["propr"]);
