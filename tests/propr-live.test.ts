@@ -5438,6 +5438,43 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       expect(fake.on).toEqual([]);
       expect((await doc()).trades[0].state).toBe("done");
     });
+    it.each([true, false])("closes what a waiting part of a zone got as it was taken back, though that is a new position (orders read: %s)", async (listed) => {
+      await begin();
+      await put(fresh({ id: "zr", source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115 } as never));
+      for (let i = 0; i < 2; i++) await tick();
+      fake.fill(fake.entries[0]);
+      for (let i = 0; i < 3; i++) await tick();
+      lossOf(130);
+      let late = 0;
+      fake.onCancel = (o) => {
+        if (o.reduceOnly || late++) return false;
+        // The one that was closed is gone from Propr: what fills now opens another.
+        fake.positions = left();
+        fake.fill(o);
+        return true;
+      };
+      if (!listed) fake.fail = (method, path) => (method === "GET" && path.endsWith("/orders") ? 500 : null);
+      await woken();
+      fake.fail = null;
+      for (let i = 0; i < 6; i++) await tick();
+      expect(late).toBeGreaterThan(0);
+      expect(left()).toEqual([]);
+      expect(fake.on).toEqual([]);
+    });
+    it("closes an entry Propr never listed that fills after the limit", async () => {
+      await lost("ABC");
+      await put(fresh({ id: "ETH", instrument: "ETH" }));
+      fake.fills = fake.fills.filter((f: any) => f.base !== "ZZZ");
+      let hid: any = null;
+      fake.swallow = (o) => (!o.reduceOnly && o.base === "ETH" ? ((hid ??= o), true) : false);
+      await tick();
+      expect(hid).not.toBeNull();
+      lossOf(130);
+      await woken();
+      his({ positionId: "N", base: "ETH" });
+      for (let i = 0; i < 2; i++) await woken();
+      expect(left()).toEqual([]);
+    });
     it("closes what the owner's own order got when it filled before it was taken back", async () => {
       await lost("ABC");
       hand({});

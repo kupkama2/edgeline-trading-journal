@@ -172,8 +172,8 @@ export interface LiveTrade {
   filledWoken?: true;
   /** How often a close was sent at a loss limit. */
   outs?: number;
-  /** When an order that takes all of it off last went out (ms), and whether a woken pass sent it. */
-  closeSent?: { at: number; woken?: true };
+  /** When an order that takes all of it off last went out (ms), of which position, and whether a woken pass sent it. */
+  closeSent?: { at: number; of?: string; woken?: true };
   /** The owner asked for it to be closed. */
   quit?: true;
   /** He asked as the cancel of an order: if it turns out to have filled, it is kept, with its stop. */

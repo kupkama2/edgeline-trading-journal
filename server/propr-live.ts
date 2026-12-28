@@ -182,9 +182,18 @@ async function holding(doc: ProprLive, account: string, t: LiveTrade, listing: P
   const { coin, side } = t.ticket;
   const listed = positions.find((p) => p.base === coin && p.positionSide === side) ?? null;
   // While all is closed at a loss limit, a new one here is the owner's, opened since: not the one the trade was on, nor,
-  // for an order still waiting, one that was there as the limit was reached or that its own order got.
-  const got = () => listing.some((o) => (o.intentId === idOf(account, t.at, t.id, "entry") || t.rungs?.some((r) => r.id === o.intentId)) && num(o.cumulativeQuantity) > 0);
-  const his = lossHalted(doc) && !!listed && (t.state === "open" ? !!t.positionId && listed.positionId !== t.positionId : !doc.pull?.positions[listed.positionId] && !got());
+  // for an order still waiting, one that was there as the limit was reached. Unless an order of the trade's own got it,
+  // a part that filled as it was being taken back, say; one that went out and was never listed counts as such.
+  const ours = () => {
+    const ids = idsOf(account, t);
+    const its = new Set(listing.filter((o) => ids.has(o.intentId)).map((o) => o.orderId));
+    const entry = idOf(account, t.at, t.id, "entry");
+    return (
+      fills.some((f) => f.positionId === listed!.positionId && !!f.orderId && its.has(f.orderId)) ||
+      (t.state === "resting" && (listing.some((o) => ids.has(o.intentId) && !o.reduceOnly && num(o.cumulativeQuantity) > 0) || (!listing.some((o) => o.intentId === entry) && t.sends.some((s) => s.sent > 0 && s.orders[0].intentId === entry))))
+    );
+  };
+  const his = lossHalted(doc) && !!listed && (t.state === "open" ? !!t.positionId && listed.positionId !== t.positionId : !doc.pull?.positions[listed.positionId]) && !ours();
   const whole = his ? null : listed;
   const all = sideOn(doc.trades, coin, side);
   for (const x of all) noteFills(x, idsOf(account, x), listing, fills);
@@ -394,11 +403,11 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
   // A close that went out and is listed may be ahead of the list of positions. It is closed again only by the loop, an
   // interval later: each close is an order of its own, which Propr cannot tell from the one before.
   // At a loss limit a woken pass closes again after a few seconds: with everything going, one close too many takes nothing it should not.
-  const closing = t.closeSent != null && (rush ? now - t.closeSent.at < CLOSE_AGAIN_MS && (!counts || !!t.closeSent.woken) : !counts || (t.closeSent.woken && now - t.closeSent.at < every));
+  const closing = t.closeSent != null && (rush ? t.closeSent.of === pos?.positionId && now - t.closeSent.at < CLOSE_AGAIN_MS && (!counts || !!t.closeSent.woken) : !counts || (t.closeSent.woken && now - t.closeSent.at < every));
   const close = (positionId: string, qty: number, id: string, all = true) => {
     // Refused, lost or without effect: the third close of one is a trouble the owner hears of, once.
     if (rush && (t.outs = (t.outs ?? 0) + 1) === 3) tell(`${name}: it does not close on Propr. Close it by hand in the Propr app.`);
-    t.closeSent = { at: now, ...(counts ? {} : { woken: true }) };
+    t.closeSent = { at: now, of: positionId, ...(counts ? {} : { woken: true }) };
     queue(t, { orders: [outOrder(account, k.coin, k.side, positionId, qty, all, id)], out: true });
   };
   /**
@@ -1309,10 +1318,12 @@ async function pass(now: number): Promise<void> {
       // Not for a new size of its coach: that counts from the next call on.
       const resized = t.state === "resting" && !level && !hand && ((doc.scale?.[t.id] ?? 1) !== (t.scale ?? 1) || (t.ticket.coin.includes(":") && call != null && clearCall(call) !== !!t.clear && (await otherSize(t, call)))) ? AGAIN[4] : null;
       const early = t.state === "resting" && !level && unsure(call) ? AGAIN[2] : null;
-      const listing = await listed.of(t.ticket.coin).catch((err) => {
+      // Closing at a loss limit does not wait for the list of orders: the position is known, and that is enough. Asked
+      // for once: every trade's own try would hold up the next one's close.
+      const known = halted && t.state === "open" && positions.some((p) => p.positionId === t.positionId);
+      const listing = await (known && sight.unread ? Promise.resolve([] as PxOrder[]) : known ? listed.all().then((l) => l.filter((o) => o.base === t.ticket.coin)) : listed.of(t.ticket.coin)).catch((err) => {
         sight.unread = err;
-        // Closing at a loss limit does not wait for the list of orders: the position is known, and that is enough.
-        if (halted && t.state === "open" && positions.some((p) => p.positionId === t.positionId)) return [] as PxOrder[];
+        if (known) return [] as PxOrder[];
         throw err;
       });
       // Its own by their ids, and what else is on its side of the coin. Never another trade's.
