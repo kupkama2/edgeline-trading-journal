@@ -2,6 +2,7 @@ import { tradeInterval } from "@shared/coach-interval";
 import type { Outcome } from "@shared/call-audit";
 import { usePublicMode } from "@/lib/public-mode";
 import { AuditButton, useCallAudit } from "./audit";
+import { CallLinks, LINK_WORD, hasRow, linkWhy, recordHref, useCallLink } from "./call-links";
 import { tradeReading } from "@shared/trade-reading";
 import { coachSetup, cleanCommentary } from "@/lib/call-progress";
 import type { ManagedPosition } from "@/lib/propr-position";
@@ -171,6 +172,7 @@ function TradeTable({ ctx, list, fresh, go }: { ctx: CallCtx; list: CoachTrade[]
   // A click unfolds the trade under its row; a second click folds it back.
   const u = useUnfold();
   const onOpen = u.toggle;
+  const focus = useLayout().version === "v5";
   return (
     <div className="overflow-x-auto">
       <table className="w-full min-w-[640px] border-collapse">
@@ -182,6 +184,7 @@ function TradeTable({ ctx, list, fresh, go }: { ctx: CallCtx; list: CoachTrade[]
             <th className={th} title="How much of the call is the coach's own">Conf.</th>
             <th className={th}>Result</th>
             <th className={`${th} text-right`}>R</th>
+            {focus && <th className={th}>Pilot · Propr</th>}
             <th className={th}>What happened</th>
           </tr>
         </thead>
@@ -203,6 +206,7 @@ function TradeTable({ ctx, list, fresh, go }: { ctx: CallCtx; list: CoachTrade[]
                 <ResBadge status={t.status} short />
               </td>
               <td className={`${td} text-right font-semibold tabular-nums ${typeof t.r === "number" ? tone(t.r) : ""}`}>{rText(t.r)}</td>
+              {focus && <td className={`${td} whitespace-nowrap`}><CallLinks id={t.id} t={t} quiet /></td>}
               <td className={`${td} min-w-[260px] text-muted-foreground`}>
                 {typeof t.note === "string" ? t.note : ""}
                 {t.status === "open" && (
@@ -215,7 +219,7 @@ function TradeTable({ ctx, list, fresh, go }: { ctx: CallCtx; list: CoachTrade[]
             </tr>
             {u.id === t.id && (
               <tr className="border-b border-border/60">
-                <td colSpan={7} className="p-2">
+                <td colSpan={focus ? 8 : 7} className="p-2">
                   <TradeUnfold ctx={ctx} t={t} go={go} />
                 </td>
               </tr>
@@ -614,6 +618,9 @@ function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?:
   const lookup = focus && automatic && (record !== home || ours === true);
   const audit = useCallAudit(t.id, t.instrument, lookup);
   const outcome = lookup && !isPublic && !audit.isError && !audit.isFetching ? audit.data?.records[0]?.[record === "Pilot" ? "pilot" : "propr"] : undefined;
+  const links = useCallLink(t.id);
+  const linkOf = (name: RecordView) => (name === "Pilot" ? links.pilot : name === "Propr" ? links.propr : undefined);
+  const venueOf = record === "Pilot" ? "pilot" : "propr";
   const got: OurTrade | undefined = lookup ? outcome?.box : automatic ? venue ?? paper?.box : undefined;
   const bare = focus ? automatic : !!ours;
   const compact = focus && bare;
@@ -845,7 +852,9 @@ function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?:
       {(["Coach","Pilot","Propr","Mine"] as const).filter(name=>!isPublic || name===home || name==="Coach").map(name=>
         <button key={name} type="button" aria-pressed={record===name}
           className="rounded-md px-2.5 py-1.5 text-xs text-muted-foreground hover:text-foreground aria-pressed:bg-secondary aria-pressed:font-medium aria-pressed:text-foreground"
-          onClick={()=>{setEditing(false);setPicking(false);setSelected(name);}}>{name}</button>)}
+          onClick={()=>{setEditing(false);setPicking(false);setSelected(name);}}>{name}
+          {/* Under a row of that record, the row has said it. */}
+          {name!==home && linkOf(name) && <span className="block text-[11px] font-normal text-muted-foreground" data-testid={`text-link-${name.toLowerCase()}`}>{LINK_WORD[linkOf(name)!.state]}</span>}</button>)}
     </div>
     <div className="min-w-0 flex-1 basis-52 text-xs [overflow-wrap:anywhere]" aria-live="polite">
       {automatic ? <>
@@ -853,6 +862,9 @@ function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?:
         {lookup ? isPublic ? " · Private" : audit.isError ? " · Record unavailable" : audit.isFetching ? " · Loading…" : !outcome ? " · No linked record" :
           " · "+outcome.status+" · "+outcome.detail+(outcome.resultR == null ? "" : " · "+fmtR(outcome.resultR))
           : got?.ahead ? " · Waiting" : got?.to ? " · Closed" : got ? " · Open" : " · Unfilled"}
+        {record === "Pilot" && links.pilot?.state === "waiting" && linkWhy("pilot", links.pilot, sheet) && " · "+linkWhy("pilot", links.pilot, sheet)}
+        {record === home ? !isPublic && <> · <a className="whitespace-nowrap text-primary hover:underline" href={`#/calls/traders/${encodeURIComponent(`trade:${t.id}`)}`} data-testid="link-call">The call →</a></>
+          : hasRow(venueOf, links[venueOf]) && <> · <a className="whitespace-nowrap text-primary hover:underline" href={recordHref(venueOf, t.id)} data-testid={`link-${venueOf}`}>Open in {record} →</a></>}
       </> : personal ? <>
         {p?.R != null && <><b className={tone(p.R)}>{fmtR(p.R)}</b> · </>}My sheet edits and drawings · No linked broker fills
         {!!ours && !isPublic && <> · <button type="button" className="text-primary hover:underline" onClick={() => go("traders", `trade:${t.id}`)}>Correct on the call's page</button></>}

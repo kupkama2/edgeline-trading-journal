@@ -5,6 +5,8 @@ import { coachName, fmtCallDist, fmtCallPrice, type CallCtx, type CoachTrade } f
 import { entryText, livePnl, needsReview, ownLevelsPatch, ownOf, reviewPatch, reviewReasons, suggestStops } from "@shared/call-sheet-trades";
 import { fmtR } from "@shared/metrics";
 import { saveCallDoc, setUntracked } from "@/lib/call-sheet";
+import { useLayout } from "@/lib/layout";
+import { CallLinks } from "./call-links";
 import { CARD, CHIP, CoachTag, LABEL, LeadLine, MINI, NoteFold, SideBadge, fmtDay } from "./bits";
 
 const num = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
@@ -21,6 +23,7 @@ export default function ReviewQueue({ ctx, onOpen, inlineChart }: {
   onOpen: (id: string) => void;
   inlineChart?: (t: CoachTrade) => ReactNode;
 }) {
+  const focus = useLayout().version === "v5";
   const [chartId, setChartId] = useState<string | null>(null);
   const [scope, setScope] = useState<"unsure" | "all">("unsure");
   const [skipped, setSkipped] = useState<Set<string>>(new Set());
@@ -101,6 +104,7 @@ export default function ReviewQueue({ ctx, onOpen, inlineChart }: {
               {t.date ? fmtDay(t.date) : ""}
               {t.status === "planned" ? " · limit, not filled" : ""}
             </span>
+            {focus && <CallLinks id={t.id} t={t} linked />}
             <span className="ml-auto text-[11px] text-muted-foreground tabular-nums">
               {held && !list.includes(held) ? "stop set · decide to finish" : `1 of ${list.length}`}
             </span>
