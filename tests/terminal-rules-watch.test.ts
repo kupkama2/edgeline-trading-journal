@@ -42,6 +42,8 @@ let duringBars: (() => Promise<unknown>) | null = null;
 const tape = new Map<number, { h: number; l: number }>();
 /** How often the venue was asked for bars. */
 let barReads = 0;
+/** The venue refuses them. */
+let failBars = false;
 const exchanged: any[] = [];
 /** The wallet's fills, as the venue keeps them: written by a test where an order filled. */
 const fills: any[] = [];
@@ -79,6 +81,7 @@ function startVenue(): Promise<string> {
         if (b.type === "userFills" || b.type === "userFillsByTime") return json(fills);
         if (b.type === "candleSnapshot") {
           barReads++;
+          if (failBars) return (res.statusCode = 500), res.end();
           const act = duringBars;
           duringBars = null;
           await act?.();
@@ -447,7 +450,7 @@ describe.skipIf(!DB)("terminal rules against a stub venue", () => {
       return barReads;
     };
     /** A held Fib from 90,000 to 100,000 with an alert at 0.5 (95,000), read once since the stream began. */
-    const watched = async (follow = false, alerts = [{ from: 0.5, to: 0.5 }]) => {
+    const watched = async (follow = false, alerts = [{ from: 0.5, to: 0.5 }], end = T - M) => {
       vi.useFakeTimers({ toFake: ["Date"], now: T });
       tape.clear();
       mid = 99_000;
@@ -458,7 +461,7 @@ describe.skipIf(!DB)("terminal rules against a stub venue", () => {
         const s = { readyState: 0, on: (ev: string, fn: any) => void (on[ev] ??= []).push(fn), send() {}, close() {}, emit: (ev: string, ...a: any[]) => on[ev]?.forEach((f) => f(...a)) };
         return (ws = s);
       });
-      const fib = await rules.createRule(userId, { kind: "fib", coin: "BTC", a: { t: T - 60 * M, p: 90_000 }, b: { t: T - M, p: 100_000 }, follow, until: 0.786, alerts, confirm: true });
+      const fib = await rules.createRule(userId, { kind: "fib", coin: "BTC", a: { t: T - 60 * M, p: 90_000 }, b: { t: end, p: 100_000 }, follow, until: 0.786, alerts, confirm: true });
       await pass(T + M + 1_000);
       vi.setSystemTime(T + M + 2_000);
       ws.readyState = 1;
@@ -514,6 +517,32 @@ describe.skipIf(!DB)("terminal rules against a stub venue", () => {
       frame(T + 3 * M, 101_000, 95_400);
       await pass(T + 3 * M + 50_000);
       expect(await alert()).toMatchObject({ status: "done", note: "at 95500" });
+    });
+
+    it.each([false, true])("tells of a level under a far end drawn to the right of the last candle (following: %s)", async (follow) => {
+      const { alert } = await watched(follow, undefined, T + 600 * M);
+      frame(T + 2 * M, 99_000, 99_000);
+      await pass(T + 2 * M + 5_000);
+      // In a minute already read once, while it is still forming.
+      frame(T + 2 * M, 99_000, 94_900);
+      await pass(T + 2 * M + 20_000);
+      expect((await alert()).status).toBe("done");
+    });
+
+    it("still tells of a touch in a minute no pass has had, though price has moved the far end since", async () => {
+      const { alert } = await watched(true);
+      frame(T + 2 * M, 99_000, 99_000);
+      await pass(T + 2 * M + 5_000);
+      // Three minutes of bars missed, with the touch in the first, while the price alone moved the end.
+      ws.readyState = 3;
+      ws.emit("close");
+      tape.set(T + 3 * M, { h: 99_000, l: 94_000 });
+      failBars = true;
+      mid = 100_500;
+      await pass(T + 5 * M + 5_000);
+      failBars = false;
+      await pass(T + 5 * M + 20_000);
+      expect((await alert()).status).toBe("done");
     });
 
     it("asks the venue nothing for a Fib that only follows, and still moves its end", async () => {

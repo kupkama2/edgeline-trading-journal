@@ -253,6 +253,16 @@ export async function checkRules(now = Date.now()): Promise<void> {
 type SharedBars = Map<string, Promise<{ t: number; h: number; l: number }[]>>;
 /** The minute a Fib nothing hangs on last had its bars read. */
 const fibRead = new Map<number, number>();
+/** Of a Fib on streamed bars: the last bar a pass has had, and the minute the last pass that moved its far end put it in. */
+const fibSeen = new Map<number, { bar: number; moved: number }>();
+/**
+ * A streamed bar is read again for a while after it ended (SETTLES_MS). One that an earlier pass has had, from before the
+ * minute price has moved the far end to since, would be measured against levels it never saw: left out.
+ */
+const notAgain = (id: number, bars: { t: number; h: number; l: number }[]) => {
+  const seen = fibSeen.get(id);
+  return seen ? bars.filter((b) => b.t > seen.bar || b.t >= seen.moved) : bars;
+};
 
 /** A Fib over the bars since its last pass: it follows, its alerts fire, and what changed is kept. */
 async function stepOneFib(f: Rule, rules: Rule[], mid: number | null, now: number, shared: SharedBars): Promise<FibState> {
@@ -277,19 +287,26 @@ async function stepOneFib(f: Rule, rules: Rule[], mid: number | null, now: numbe
     const minute = Math.floor(now / 60_000);
     if (bars.some((b) => b.t === (minute - 1) * 60_000)) fibRead.set(f.id, minute);
   }
+  bars = notAgain(f.id, bars);
+  const lastBar = bars.at(-1)?.t ?? 0;
   if (mid != null) bars.push({ t: now, h: mid, l: mid });
+  const streamed = !pegged && !!hlSocket();
   const out = stepFib(
     s,
     p,
     alerts.map((a) => ({ id: a.id, from: (a.params as FibAlertParams).from, to: (a.params as FibAlertParams).to, armedAt: Date.parse(a.armedAt) })),
     bars,
-    pegged || !hlSocket() ? now : now - SETTLES_MS,
+    streamed ? now - SETTLES_MS : now,
   );
   if (JSON.stringify(out.state) !== JSON.stringify(s) && !(await keepFibStep(f.id, s, out.state))) {
     // Nothing of this step counts: what is pegged to it follows the ends he set.
     const [kept] = await db.select({ state: terminalRules.state }).from(terminalRules).where(eq(terminalRules.id, f.id));
     return kept?.state ? (JSON.parse(kept.state) as FibState) : s;
   }
+  const had = fibSeen.get(f.id);
+  const moved = out.events.some((e) => e.kind === "moved") ? Math.floor(out.state.b.t / 60_000) * 60_000 : (had?.moved ?? 0);
+  if (streamed) fibSeen.set(f.id, { bar: Math.max(lastBar, had?.bar ?? 0), moved });
+  else fibSeen.delete(f.id);
   for (const e of out.events) {
     if (e.kind === "broken") await logRule(f, "rule-fired", `price went past its start at ${s.a.p}: held`);
     if (e.kind !== "alert") continue;

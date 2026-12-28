@@ -145,9 +145,8 @@ export type FibEvent = { kind: "moved"; b: Pt } | { kind: "retraced"; at: number
  * he drew it. A retrace changes neither end: the next new high moves the far end on. Price past the start breaks
  * the leg, and the Fib is held as it stood. `bars` are one-minute bars in time order; the last may still be forming,
  * and a bar at `now` (the mid) may close the list. Bars at or before `through` were read in an earlier pass and are
- * skipped. One read again after the Fib had moved (a streamed bar is final only a while after it ended) is not
- * measured against levels it never saw: nothing comes back to a level in a bar from before the far end. The same goes
- * for an alert and the bars up to the minute it was armed in: they hold price from before it.
+ * skipped: a bar read again after the Fib had moved would be measured against levels it never saw. The same goes for
+ * an alert and the bars up to the minute it was armed in: they hold price from before it.
  *
  * Within one bar the high is taken first, then the low (on an upward Fib): a bar that made a new high and came
  * back to the level counts as both. Taken the other way round it would still count as touched (the level only
@@ -169,7 +168,6 @@ export function stepFib(
   const events: FibEvent[] = [];
   const waiting = alerts.slice();
   const up = fibUp(s);
-  const endBar = Math.floor(s.b.t / barMs) * barMs;
   for (const bar of bars) {
     if (!(bar.h >= bar.l) || bar.t <= s.through) continue;
     if (following && (up ? bar.h > b.p : bar.l < b.p)) {
@@ -180,7 +178,7 @@ export function stepFib(
     const f = { a, b };
     for (let i = waiting.length - 1; i >= 0; i--) {
       const al = waiting[i];
-      if (bar.t < endBar || (al.armedAt != null && bar.t <= Math.floor(al.armedAt / barMs) * barMs)) continue;
+      if (al.armedAt != null && bar.t <= Math.floor(al.armedAt / barMs) * barMs) continue;
       // The band's near edge, the one price meets first on its way back.
       const level = fibAt(f, Math.min(al.from, al.to));
       if (touches(up, bar, level)) {
@@ -189,7 +187,7 @@ export function stepFib(
       }
     }
     const level = fibAt(f, p.until);
-    if (p.follow && !retraced && bar.t >= endBar && touches(up, bar, level)) {
+    if (p.follow && !retraced && touches(up, bar, level)) {
       retraced = { t: bar.t, p: level };
       events.push({ kind: "retraced", at: bar.t, price: level, b });
     }
