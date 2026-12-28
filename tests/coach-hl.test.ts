@@ -459,9 +459,6 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     await begin();
     hl.part = 0.5;
     await inNow();
-    // The stop that came with the order holds it: nothing of its own was sent, and the board counts it so.
-    expect((await trade()).stopSent).toBeUndefined();
-    expect(boardOf([hlView(await doc(), true, Date.now())]).accounts[0]).toMatchObject({ live: 1, unknown: 0 });
     await tick();
     const q = hl.pos.ABC.q;
     expect(hl.on.map((r) => [r.trig, r.sz])).toEqual([[96, q], [115, q]]);
@@ -482,6 +479,9 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     await inNow();
     const size = hl.pos.ABC.q;
     const t = await trade();
+    // The stop that came with the order holds it: none of its own was sent, and the board counts it so.
+    expect(t.stopSent).toBeUndefined();
+    expect(boardOf([hlView(await doc(), true, Date.now())]).accounts[0]).toMatchObject({ live: 1, unknown: 0 });
     const soon = (s: number) => iso(t.filledAt! + s * 1000);
     const on = call({ status: "open", entry: 101, stop: 96, target: 115, events: [{ at: soon(1), kind: "stop", price: 99 }, { at: soon(2), kind: "tp", price: 108, pct: 50 }] } as never);
     await put(on);

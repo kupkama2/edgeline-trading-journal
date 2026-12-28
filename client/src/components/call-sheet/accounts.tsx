@@ -1,7 +1,8 @@
 /** The coaches' trades over every account: what is at risk and waiting, and where each one is live. */
 import { Suspense, lazy, useState, type CSSProperties } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { ACCOUNTS, type AccountCell, type AccountId, type AccountSum, type Board, type BoardRow, type Risk } from "@shared/accounts";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { ACCOUNTS, type AccountCell, type AccountId, type AccountSum, type Board, type BoardRow, type Ref, type Risk } from "@shared/accounts";
 import { coachName, lastPrice } from "@shared/call-sheet-view";
 import { fmtAmount, fmtMoney } from "@shared/metrics";
 import { isHand } from "@shared/propr-desk";
@@ -12,13 +13,16 @@ import { coachColor } from "@/lib/call-sheet";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { TradeExpansion } from "@/components/trade-expansion";
 import { EntryGap, TradeRange } from "@/components/trade-range";
-import { LINK_WORD, Mark, hasRow } from "./call-links";
+import { LINK_WORD, Mark } from "./call-links";
 import { SideWord, fmtCallTime, tone } from "./record-bits";
 import { TradeUnfold, type SectionProps } from "./traders";
 
 const TradeTerminalChart = lazy(() => import("@/components/coach-chart").then((m) => ({ default: m.TradeTerminalChart })));
 /** The page where an account's trades are managed. */
 const PAGE: Partial<Record<AccountId, string>> = { propr: "propr", hl: "hyperliquid" };
+/** Where one of an account's own trades is managed. */
+const refHref = (id: AccountId, ref: string): string => (ref.startsWith("journal:") ? `#/trade/${ref.slice(8)}` : `#/calls/${PAGE[id]}/${encodeURIComponent(`trade:${ref}`)}`);
+export const ACCOUNTS_BOARD = ["/api/call-sheet/accounts"];
 /** On a phone, where a column is narrow. */
 const SHORT: Partial<Record<AccountId, string>> = { hl: "HL" };
 const heading = "text-[11px] font-semibold uppercase tracking-wider text-muted-foreground";
@@ -56,7 +60,7 @@ const sumGrid = "grid grid-cols-[minmax(0,1fr)_7rem_7rem] items-center gap-x-4 s
 function AccountLine({ a, late }: { a: AccountSum; late: boolean }) {
   // Off and with nothing on it, there is nothing for an old read to get wrong.
   // With nothing running an account is read every five minutes.
-  const old = (a.on || a.live > 0) && (late || a.at == null || Date.now() - a.at > 6 * 60_000);
+  const old = !a.own && (a.on || a.live > 0 || !!a.extra) && (late || a.at == null || Date.now() - a.at > 6 * 60_000);
   return (
     <div className={`${sumGrid} border-t border-border/60 py-2 text-right text-sm`} data-testid={`account-${a.id}`}>
       <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-left">
@@ -71,17 +75,43 @@ function AccountLine({ a, late }: { a: AccountSum; late: boolean }) {
   );
 }
 
-function Row({ row, ids, mark, sheet, go }: { row: BoardRow; ids: AccountId[]; mark: number | null; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
+/** The owner's trades that could be this one after all: same market, same way. */
+function mayJoin(b: Board, row: BoardRow): { ref: string; says: string }[] {
+  const name = (s: string) => s.replace(/^[a-z]+:/, "").toUpperCase();
+  const fits = (s: string, side: string) => name(s) === name(row.instrument) && side === row.side;
+  const says = (id: AccountId, entry: number) => `${ACCOUNTS[id]} · ${entry.toLocaleString("en-US", { maximumSignificantDigits: 7 })}`;
+  return [
+    ...b.loose.filter((h) => fits(h.symbol, h.side)).map((h) => ({ ref: h.ref, says: says(h.account, h.entry) })),
+    ...b.rows.filter((r) => r.id !== row.id && isHand(r.id) && fits(r.instrument, r.side)).map((r) => ({ ref: r.id, says: says("propr", r.entry) })),
+  ];
+}
+
+function Row({ row, ids, mark, sheet, go, others }: { others: { ref: string; says: string }[]; row: BoardRow; ids: AccountId[]; mark: number | null; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
   const [shown, setShown] = useState(false);
   const { ctx } = sheet;
   const call = ctx.trades.find((t) => t.id === row.id);
+  const byHand = row.source === "you";
   const gap = row.gap ?? 0;
   const ahead = row.state !== "open";
   const at = (n: number | null | undefined) => (n == null ? null : n + gap);
   const stop = row.stop ?? (row.coin ? null : call?.stop);
   const target = row.target === undefined ? call?.target : row.target;
   const why = ids.map((id) => row.cells[id]?.why).find(Boolean);
-  const pnl = (id: AccountId) => row.cells[id]?.pnl;
+  const pnl = (id: AccountId) => {
+    const c = row.cells[id];
+    return c?.pnl ?? (c?.at && mark != null ? (mark - c.at.entry) * c.at.qty : undefined);
+  };
+  const move = useMutation({
+    mutationFn: (x: { ref: string; to: string | null }) => apiRequest("POST", ACCOUNTS_BOARD[0], x),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ACCOUNTS_BOARD }),
+  });
+  const several = ids.reduce((n, id) => n + (row.cells[id]?.refs?.length ?? 0), 0) > 1;
+  const act = (id: AccountId, r: Ref) => (
+    <span key={r.id} className="inline-flex items-center gap-3">
+      {several && r.hand && <button type="button" disabled={move.isPending} onClick={() => move.mutate({ ref: r.id, to: null })} className="text-muted-foreground hover:text-foreground hover:underline" title="Take it out of this trade">Not this trade</button>}
+      <a href={refHref(id, r.id)} className={link}>Manage</a>
+    </span>
+  );
   // The unfolded trade says "Propr" over a record: one that is only on another account opens as the coach's own.
   const onPropr = ["open", "order", "waiting"].includes(row.cells.propr?.state ?? "none");
   const below = (
@@ -95,21 +125,30 @@ function Row({ row, ids, mark, sheet, go }: { row: BoardRow; ids: AccountId[]; m
             {(c.state === "open" || c.state === "order") && <span>{cellText(c)}{c.state === "open" && c.rest ? ` + ${fmtAmount(c.rest)} in orders` : ""}</span>}
             {pnl(id) != null && <span className={tone(pnl(id)!)}>{fmtMoney(pnl(id)!)}</span>}
             {c.why && c.why !== cellText(c) && <span className="text-muted-foreground">{c.why}</span>}
-            {PAGE[id] && hasRow("propr", c) && <a href={`#/calls/${PAGE[id]}/${encodeURIComponent(`trade:${row.id}`)}`} className={`ml-auto ${link}`}>Manage</a>}
+            {!!c.refs?.length && <span className="ml-auto flex flex-wrap gap-x-4">{c.refs.map((r) => act(id, r))}</span>}
           </div>
         );
       })}
+      {(others.length > 0 || move.isError) && (
+        <div className="flex flex-wrap items-center gap-3 py-2">
+          {others.length > 0 && <select value="" disabled={move.isPending} onChange={(e) => move.mutate({ ref: e.target.value, to: row.id })} aria-label="Add a trade that is the same" className="rounded-md border border-border bg-card px-2 py-1">
+            <option value="" disabled>+ Same trade</option>
+            {others.map((o) => <option key={o.ref} value={o.ref}>{o.says}</option>)}
+          </select>}
+          {move.isError && <span className="text-loss">Not saved. Try again.</span>}
+        </div>
+      )}
     </div>
   );
   return (
     <div className="border-b border-border/50">
       <button type="button" onClick={() => setShown((x) => !x)} aria-expanded={shown} className={`${rowGrid} py-2 text-right text-xs tabular-nums hover:bg-secondary/50 sm:text-sm`} data-testid={`accounts-row-${row.id}`}>
         <span className="flex min-w-0 items-center gap-2 text-left">
-          <span className="h-7 w-0.5 shrink-0 rounded" style={{ background: isHand(row.id) ? undefined : coachColor(ctx, row.source) }} />
+          <span className="h-7 w-0.5 shrink-0 rounded" style={{ background: byHand ? undefined : coachColor(ctx, row.source) }} />
           <span className="shrink-0 max-sm:hidden"><SymbolIcon symbol={row.instrument} size={20} /></span>
           <span className="min-w-0">
             <span className="flex flex-wrap items-center gap-x-2"><b className="truncate">{row.instrument}</b><SideWord side={row.side} /></span>
-            <span className="block truncate text-xs text-muted-foreground">{isHand(row.id) ? "By hand" : coachName(ctx, row.source)}</span>
+            <span className="block truncate text-xs text-muted-foreground">{byHand ? "By hand" : coachName(ctx, row.source)}</span>
           </span>
         </span>
         <span className="min-w-0 max-sm:hidden">
@@ -145,7 +184,7 @@ function Row({ row, ids, mark, sheet, go }: { row: BoardRow; ids: AccountId[]; m
 const rowGrid = "grid w-full items-center gap-x-3 px-2 [grid-template-columns:var(--narrow)] sm:gap-x-4 sm:px-4 sm:[grid-template-columns:var(--wide)]";
 
 export default function AccountsSection({ sheet, go }: SectionProps) {
-  const q = useQuery<Board>({ queryKey: ["/api/call-sheet/accounts"], refetchInterval: 15_000, refetchOnWindowFocus: "always", refetchOnReconnect: "always" });
+  const q = useQuery<Board>({ queryKey: ACCOUNTS_BOARD, refetchInterval: 15_000, refetchOnWindowFocus: "always", refetchOnReconnect: "always" });
   const b = q.data;
   const mids = useOrderMids((b?.rows ?? []).flatMap((r) => (r.coin ? [r.coin] : [])));
   if (!b) return <p className="text-sm text-muted-foreground">{q.isError ? "The accounts could not be read." : "Loading…"}</p>;
@@ -165,7 +204,7 @@ export default function AccountsSection({ sheet, go }: SectionProps) {
             {ids.map((id) => <span key={id} title={ACCOUNTS[id]}>{SHORT[id] ? <><span className="sm:hidden">{SHORT[id]}</span><span className="max-sm:hidden">{ACCOUNTS[id]}</span></> : ACCOUNTS[id]}</span>)}
           </div>
         )}
-        {list.map((r) => <Row key={r.id} row={r} ids={ids} mark={r.coin ? mids[r.coin] ?? null : lastPrice(sheet.ctx.candles, r.instrument)} sheet={sheet} go={go} />)}
+        {list.map((r) => <Row key={r.id} row={r} ids={ids} mark={r.coin ? mids[r.coin] ?? null : lastPrice(sheet.ctx.candles, r.instrument)} sheet={sheet} go={go} others={mayJoin(b, r)} />)}
       </section>
     );
   };
