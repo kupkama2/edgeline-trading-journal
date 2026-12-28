@@ -32,7 +32,7 @@ describe("V5 trading navigation", () => {
   it("keeps the owner's chart, discovery and tracking pages one click away", () => {
     const groups = focusPlaces({ user: null, provider: "local", admin: true, terminal: true });
     expect(groups[0].places.map((p) => p.href)).toEqual([
-      "/", "/terminal", "/screener", "/calls/desk", "/calls/pilot", "/calls/propr", "/calls/hyperliquid",
+      "/", "/terminal", "/screener", "/calls/desk", "/calls/accounts", "/calls/pilot", "/calls/propr", "/calls/hyperliquid",
     ]);
     expect(focusPins(groups, { top: ["/journal", "/calls/propr", "/journal", "/missing"] }).map((p) => p.href)).toEqual(["/journal", "/calls/propr"]);
     expect(focusPins(groups, { top: [] })).toEqual([]);

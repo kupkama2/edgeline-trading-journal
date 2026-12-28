@@ -1,6 +1,7 @@
 import { publishReview, listReviews, readReview } from "./video-review";
 import { registerIntakeReport } from "./intake-report";
 import { registerPlaybook } from "./playbook-review";
+import { accountsRoute } from "./accounts";
 import { brainIndex, callAudit, callLinksRoute } from "./call-audit";
 import { readCallGaps } from "./call-gaps";
 /**
@@ -532,6 +533,7 @@ export function registerCallSheetRoutes(app: Express): void {
   app.get("/api/call-sheet/video-reviews/:id",readReview);
   app.get("/api/call-sheet/audit", callAudit);
   app.get("/api/call-sheet/links", callLinksRoute);
+  app.get("/api/call-sheet/accounts", accountsRoute);
   app.get("/api/call-sheet/brain-index", brainIndex);
   registerPilotRoutes(app);
   registerProprRoutes(app);

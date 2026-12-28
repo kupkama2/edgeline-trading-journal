@@ -12,6 +12,7 @@ import SymbolsSection from "@/components/call-sheet/symbols";
 import CoachesSection from "@/components/call-sheet/coaches";
 import VideosSection from "@/components/call-sheet/videos";
 import TradersSection from "@/components/call-sheet/traders";
+import AccountsSection from "@/components/call-sheet/accounts";
 import PilotSection from "@/components/call-sheet/pilot";
 import ProprSection from "@/components/call-sheet/propr";
 import HlCoachSection from "@/components/call-sheet/hl-coach";
@@ -28,10 +29,11 @@ const TABS = [
   { id: "traders", label: "Traders" },
   { id: "propr", label: "Propr" },
   { id: "hyperliquid", label: "Hyperliquid" },
+  { id: "accounts", label: "Accounts" },
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
 /** The trades themselves, on paper and for real: pages of their own in V5. */
-const tracked = (t: TabId): t is "pilot" | "propr" | "hyperliquid" => t === "pilot" || t === "propr" || t === "hyperliquid";
+const tracked = (t: TabId): t is "pilot" | "propr" | "hyperliquid" | "accounts" => t === "pilot" || t === "propr" || t === "hyperliquid" || t === "accounts";
 
 const ago = (iso: string | number | null | undefined): string => {
   if (!iso) return "never";
@@ -230,7 +232,7 @@ export default function CallSheetPage() {
   // A followed channel with nothing for two hours on a weekday: the intake has likely stopped, not the coach.
   const quiet = intake ? silentChannels(intake, ((sheet.data?.meta.channels as { channels?: ChannelMap } | undefined)?.channels ?? {}), Date.now()) : [];
   const stale = readingLate(sheet.data?.meta, Date.now());
-  const Section = { desk: DeskSection, symbols: SymbolsSection, coaches: CoachesSection, videos: VideosSection, traders: TradersSection, pilot: PilotSection, propr: ProprSection, hyperliquid: HlCoachSection }[tab];
+  const Section = { desk: DeskSection, symbols: SymbolsSection, coaches: CoachesSection, videos: VideosSection, traders: TradersSection, pilot: PilotSection, propr: ProprSection, hyperliquid: HlCoachSection, accounts: AccountsSection }[tab];
 
   return (
     <div className="mx-auto w-full max-w-[1500px] space-y-4" data-testid="page-call-sheet">
