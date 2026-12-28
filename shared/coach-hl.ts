@@ -154,6 +154,13 @@ export function hlMissing(equity: number, held: HlHeld[], more: HlHeld): number 
   const worst = all.reduce((x, t) => x + (t.own ? t.notional / Math.max(1, t.leverage) : t.risk + (1.5 * t.notional) / (2 * Math.max(1, t.max))), 0);
   return Math.max(0, Math.ceil(Math.max(margin, worst) - equity));
 }
+/** The least of a trade's full risk it is taken at when the money covers no more. Under that it waits. */
+export const HL_LEAST = 0.5;
+/** The share of a trade the money covers, in whole hundredths: 1 for all of it, 0 for less than the least it is taken at. */
+export function hlFits(equity: number, held: HlHeld[], more: HlHeld): number {
+  for (let of = 100; of >= HL_LEAST * 100; of--) if (hlMissing(equity, held, { ...more, notional: (more.notional * of) / 100, risk: (more.risk * of) / 100 }) === 0) return of / 100;
+  return 0;
+}
 /** Dollars all of a ticket's orders come to, those beyond its first included. */
 export const wholeOf = (k: ProprTicket): number => [{ entry: k.entry, size: k.size }, ...(k.rungs ?? [])].reduce((x, r) => x + r.size * r.entry, 0);
 export const heldOf = (t: HlTrade, risk: number, notional: number): HlHeld => ({ coin: t.ticket.coin, notional, risk, leverage: t.leverage, max: t.hl.max, own: t.hl.own });

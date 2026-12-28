@@ -23,7 +23,7 @@ import type { Express, Request, Response } from "express";
 import { z } from "zod";
 import { ownOf, postedAtSec } from "@shared/call-sheet-trades";
 import type { CoachTrade } from "@shared/call-sheet-view";
-import { HL_COACHES, HL_DAY_LOSSES, HL_RISK_MAX, HL_RISK_MIN, HL_SUB_NAME, besideCrypto, emptyHlCoach, heldOf, hlLeverage, hlMissing, hlTarget, pxOrder, pxPosition, wholeOf, type HlCoachDoc, type HlOp, type HlTrade } from "@shared/coach-hl";
+import { HL_COACHES, HL_DAY_LOSSES, HL_RISK_MAX, HL_RISK_MIN, HL_SUB_NAME, besideCrypto, emptyHlCoach, heldOf, hlLeverage, hlFits, hlMissing, hlTarget, pxOrder, pxPosition, wholeOf, type HlCoachDoc, type HlHeld, type HlOp, type HlTrade } from "@shared/coach-hl";
 import { hlCancelAction, hlCloseOrder, hlExitOrder, hlLeverageAction, hlOrderAction, hlPlanOrders, hlPrice, hlSize, hlStatusWord, hlWire, type HlOrderWire } from "@shared/hl-orders";
 import { parseClearinghouseState, type HlOpenOrder } from "@shared/hyperliquid";
 import type { DeskAct, DeskCheck } from "@shared/propr-desk";
@@ -623,12 +623,12 @@ const brokeFor = (doc: HlCoachDoc, c: CoachTrade): boolean => {
   return !!plan && plan.side === b.side && plan.entry === b.entry && !triggerOf(c) && !firstOf(c);
 };
 
-/** What a call is sent as, or why it is not. `sure` is false where the reason is only that something could not be read. */
-async function judge(x: Ctx, his: CoachTrade, c: CoachTrade, m: ProprMarket | null, book: ProprBook, gap?: number): Promise<{ ticket: ProprTicket | null; why: string | null; wide?: ReturnType<typeof wideStop> }> {
+/** What a call is sent as, at `share` of the coach's dollars, or why it is not. */
+async function judge(x: Ctx, his: CoachTrade, c: CoachTrade, m: ProprMarket | null, book: ProprBook, gap?: number, share = 1): Promise<{ ticket: ProprTicket | null; why: string | null; wide?: ReturnType<typeof wideStop> }> {
   const { doc, now } = x;
   // The owner's dollars, whatever the market: the shared rules take a smaller share on some, which is undone here. Half when a price was worked out stands.
   const rate = m?.other && !clearCall(c) ? OTHER.risk : PROPR_LIMITS.risk;
-  const size = (doc.risk[String(his.source)] ?? 0) / rate;
+  const size = ((doc.risk[String(his.source)] ?? 0) * share) / rate;
   const posted = saidSec(his) ?? 0;
   // Through its entry after his first step, in or not: from there the stop ends it.
   const step = doc.first?.[his.id];
@@ -847,7 +847,9 @@ async function take(x: Ctx, calls: Map<string, CoachTrade>, mid: (coin: string) 
       for (const p of x.acct.positions) takeSide(book, p.base, p.positionSide === "short" ? "short" : "long");
       for (const o of x.acct.orders) if (!o.reduceOnly) takeSide(book, o.coin, o.side === "B" ? "long" : "short");
       for (const t of doc.trades) if (t.state !== "done") takeSide(book, t.ticket.coin, t.ticket.side);
-      const { ticket, why, wide } = await judge(x, his, c, m, book, gap);
+      const full = await judge(x, his, c, m, book, gap);
+      const { why } = full;
+      let { ticket, wide } = full;
       if (why === "waits for a breakout" && !triggerOf(c) && !firstOf(c) && !brokeFor(doc, his)) (doc.broke ??= {})[his.id] = { side: plan0.side, entry: plan0.entry };
       if (proprLater(why)) {
         wait(why!);
@@ -878,14 +880,27 @@ async function take(x: Ctx, calls: Map<string, CoachTrade>, mid: (coin: string) 
       // balance, and that every stop can be hit is reckoned below. On its own margin it has to reach its own stop.
       const cross = !venue.onlyIsolated && !(now - (doc.alone?.[m.coin] ?? 0) < 7 * 86_400_000);
       const levered = () => (cross ? venue.maxLeverage : m.leverage ?? 1);
-      const missing = hlMissing(besideCrypto(m.coin) ? x.acct.equity.other : x.acct.equity.crypto, heldBy(x, m.coin), { coin: m.coin, notional: wholeOf(ticket), risk: ticket.risk, leverage: levered(), max: venue.maxLeverage, own: !cross });
+      const equity = besideCrypto(m.coin) ? x.acct.equity.other : x.acct.equity.crypto;
+      const held = heldBy(x, m.coin);
+      const asks = (k: ProprTicket): HlHeld => ({ coin: m.coin, notional: wholeOf(k), risk: k.risk, leverage: levered(), max: venue.maxLeverage, own: !cross });
+      const missing = hlMissing(equity, held, asks(ticket));
       if (missing > 0) {
-        wait(`needs $${missing} more in Coaches`);
-        if (!doc.short?.includes(his.id)) {
+        const once = (text: string) => {
+          if (doc.short?.includes(his.id)) return;
           doc.short = [his.id, ...(doc.short ?? [])].slice(0, 50);
-          tell(`${ticket.coin} ${ticket.side} waits: it needs $${missing} more in the sub-account Coaches.`);
+          tell(text);
+        };
+        // The size that fits, by the owner's choice: a smaller trade now, not a full one that is missed.
+        const share = hlFits(equity, held, asks(ticket));
+        const less = share ? await judge(x, his, c, m, book, gap, share) : null;
+        if (!less?.ticket || hlMissing(equity, held, asks(less.ticket)) > 0) {
+          wait(`needs $${missing} more in Coaches`);
+          once(`${ticket.coin} ${ticket.side} waits: it needs $${missing} more in the sub-account Coaches.`);
+          continue;
         }
-        continue;
+        once(`${ticket.coin} ${ticket.side} goes out at ${usd(less.ticket.risk)} risk, not ${usd(ticket.risk)}: the money in Coaches covers no more.`);
+        ticket = less.ticket;
+        wide = less.wide;
       }
       // Set while nothing is on the coin. Said twice it is the same, so a lost answer only means the next pass says it again.
       try {

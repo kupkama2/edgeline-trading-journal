@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CoachTrade } from "../shared/call-sheet-view";
-import { hlLeverage, hlMissing, hlTarget, type HlTrade } from "../shared/coach-hl";
+import { hlFits, hlLeverage, hlMissing, hlTarget, type HlTrade } from "../shared/coach-hl";
 import { hlAddressOf, signHlAction } from "../server/hl-sign";
 
 // The venue's own SDK test key, made-up addresses, coins and prices.
@@ -34,6 +34,15 @@ describe("coach trades on Hyperliquid: the sums", () => {
     expect(hlMissing(400, [], { ...t, notional: 2_000, leverage: 10 })).toBe(250);
     // On a margin of its own, all of that is locked away beside what the others may lose.
     expect(hlMissing(4_000, [{ ...t, own: true }], { ...t, notional: 10_000, risk: 500 })).toBe(445);
+  });
+  it("says how much of a trade the money covers, down to half of it", () => {
+    // Three times at the most, as a small coin gives: 18,000 takes 6,667 to open.
+    const t = { coin: "ABC", notional: 18_000, risk: 500, leverage: 3, max: 3 };
+    expect(hlFits(7_000, [], t)).toBe(1);
+    expect(hlFits(5_000, [], t)).toBe(0.75);
+    expect(hlFits(3_334, [], t)).toBe(0.5);
+    expect(hlFits(3_333, [], t)).toBe(0);
+    expect(hlFits(5_000, [t], t)).toBe(0);
   });
   it("follows the coach's target, the owner's own over it, never one behind the entry", () => {
     const t = { ticket: { side: "long", entry: 100, target: 115 } } as HlTrade;
@@ -560,6 +569,42 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     expect(hl.told.filter((x) => /needs/.test(x))).toHaveLength(1);
     expect(hl.sent.filter((a) => a.type === "order")).toHaveLength(1);
   });
+  it("goes in at the size the money covers, says so once, and waits under half of it", async () => {
+    await begin();
+    // About 8,900 of it at the market's 20 times and a stop some 5% away: the losses decide, about 720 for all of it.
+    hl.money.main = 550;
+    await put(call({ status: "open", entry: 101, stop: 96, target: 115 }));
+    await tick();
+    const t = await trade();
+    expect(t.ticket.risk).toBeGreaterThan(300);
+    expect(t.ticket.risk).toBeLessThan(450);
+    expect(hl.pos.ABC.q).toBe(t.ticket.size);
+    expect(hl.stops).toEqual([96]);
+    expect(hlMissing(550, [], { coin: "ABC", notional: t.ticket.size * t.ticket.entry, risk: t.ticket.risk, leverage: 20, max: 20 })).toBe(0);
+    await tick();
+    expect(hl.told.filter((x) => /covers no more/.test(x))).toHaveLength(1);
+    // What is on holds its money: nothing is left for another.
+    await put(call({ id: "t2", instrument: "DEF", entry: 49, stop: 47, target: 60 }));
+    await tick();
+    await tick();
+    expect((await doc()).waiting).toMatchObject([{ id: "t2" }]);
+    expect((await doc()).waiting![0].cond).toMatch(/^needs \$\d+ more in Coaches$/);
+    expect(hl.on.some((r) => r.coin === "DEF")).toBe(false);
+  });
+  it("makes every part of a zone smaller alike when the money covers no more", async () => {
+    await begin();
+    // All of it asks for some 284. At the full 200 it is 7.563, then three times 5.042, with the hard stop at 90.
+    hl.money.main = 220;
+    await put(loma());
+    await tick();
+    const t = await trade();
+    expect(t.ticket.risk).toBeGreaterThan(140);
+    expect(t.ticket.risk).toBeLessThan(160);
+    const share = t.ticket.size / 7.563;
+    expect(t.ticket.rungs!.map((r) => r.entry)).toEqual([99, 98, 97]);
+    for (const r of t.ticket.rungs!) expect(r.size / 5.042).toBeCloseTo(share, 2);
+    expect(t.stop).toBe(90);
+  });
   it("sends nothing new after five full losses in a day", async () => {
     await begin();
     const d = await doc();
@@ -776,7 +821,9 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     Object.assign(hl.money, { main: 1_100 });
     await put(call({ id: "t2", instrument: "DEF", entry: 49, stop: 46.55, target: 60 }));
     await tick();
-    expect((await doc()).waiting?.[0]?.cond ?? "sent").toBe("needs $47 more in Coaches");
+    // Short by 47 at the full 500: a little less goes out.
+    expect((await trade("t2")).ticket.risk).toBeGreaterThan(440);
+    expect((await trade("t2")).ticket.risk).toBeLessThan(480);
     hl.move("ABC", 115);
     await tick();
     expect(hl.on.filter((r) => r.trig == null && r.coin === "ABC")).toEqual([]);
