@@ -19,7 +19,7 @@ vi.stubGlobal("location", { origin });
 const { followOnce, passOn } = await import("../client/src/lib/ownit-runner");
 
 const snap = { account: "me", size: 100_000, equity: 100_000, room: 3_000, positions: [], orders: [] };
-const step = (over: Partial<OwnitStep>): OwnitStep => ({ id: "s1", key: "demo-1@1", do: "place", symbol: "ABC", isLong: true, entry: "100", size: "10", sl: "90", tp: "130", ...over }) as OwnitStep;
+const step = (over: Partial<OwnitStep>): OwnitStep => ({ expiresAt: Date.now() + 90_000, id: "s1", key: "demo-1@1", do: "place", symbol: "ABC", isLong: true, entry: "100", size: "10", sl: "90", tp: "130", ...over }) as OwnitStep;
 let sent: Record<string, any>[] = [];
 /** The add-on's side: keeps what it was asked and answers it. */
 const addOn = (m: Record<string, any>) => {
@@ -66,10 +66,30 @@ describe("passing a step to the add-on", () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(await run).toEqual({ problem: null, did: true });
     expect(sent.map((m) => m.type)).toEqual(["ownit-read", "ownit-ticket"]);
-    expect(asked.posts[0]).toMatchObject({ do: "next", runner: "browser-1", snap });
+    expect(asked.posts[0]).toMatchObject({ do: "next", runner: "browser-1", snap, expiry: true });
     const said = asked.posts.slice(1);
     expect(said).toHaveLength(3);
     for (const b of said) expect(b).toMatchObject({ do: "result", runner: "browser-1", id: "s1", result: { ok: true, pressed: true, submitted: true } });
+  });
+  it("does not restart the deadline when the next response arrives late", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    asked.answer = b => {
+      if (b.do !== "next") return {};
+      const s = step({});
+      vi.setSystemTime(Date.now() + 300_000);
+      return { step: s };
+    };
+    await followOnce("test-only");
+    expect(sent.map(m => m.type)).toEqual(["ownit-read"]);
+    expect(asked.posts[1]).toMatchObject({ do: "result", result: { pressed: false } });
+  });
+  it("requires a deadline and a live runner and passes only the remaining time", async () => {
+    await passOn(step({ expiresAt: undefined }), "me");
+    await passOn(step({}), "me", Date.now(), AbortSignal.abort());
+    expect(sent).toHaveLength(0);
+    const expiresAt = Date.now() + 15_000;
+    await passOn(step({ expiresAt }), "me");
+    expect(sent[0].ticket.guard.until).toBe(expiresAt);
   });
   it("sends nothing when there is no step", async () => {
     asked.answer = () => ({ step: null });

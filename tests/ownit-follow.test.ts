@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { FOLLOW, emptyFollow, followNext, followQuiet, followResult, ownitTicket, type OwnitLive, type OwnitOrder, type OwnitPosition, type OwnitSnap, type OwnitStep } from "@shared/ownit-follow";
+import { FOLLOW, riskNow, emptyFollow, followNext, followQuiet, followResult, ownitTicket, type OwnitLive, type OwnitOrder, type OwnitPosition, type OwnitSnap, type OwnitStep } from "@shared/ownit-follow";
 import { emptyLive, type LiveTrade, type ProprLive } from "@shared/propr-live";
 
 const T0 = Date.UTC(2026, 0, 5, 12);
@@ -54,6 +54,53 @@ beforeEach(() => {
   doc = { ...emptyFollow(), on: true, from: T0, account: "me", size: 100_000, runner: "browser-1" };
   live = { ...emptyLive(25_000), on: true, lookedAt: T0 };
   snap = { account: "me", size: 100_000, equity: 100_000, room: 3_000, positions: [], orders: [] };
+});
+
+describe("protection during a partial fill", () => {
+  it.each([6, 10])("includes the resting remainder in risk when size reads %s", (size) => {
+    placed();
+    snap.orders = [order({ filled: 0.4, size })];
+    snap.positions = [position({ size: 4 })];
+    snap.room = 1160;
+    live.trades.push(propr({ id: "another", at: T0 }, { coin: "XYZ" }));
+    expect(next()).toBeNull();
+    expect(doc.trades).toHaveLength(1);
+    expect(riskNow(doc.trades[0])).toBe(100);
+    snap.orders = [];
+    look();
+    expect(riskNow(doc.trades[0])).toBe(100);
+    look();
+    look();
+    expect(riskNow(doc.trades.find(t => t.coin === "ABC")!)).toBe(40);
+  });
+  it("does not mistake the limit's bracket or an undersized exit for protection", () => {
+    placed();
+    snap.orders = [order({ filled: 0.4 }), order({ kind: "stop", size: 2, price: "90" })];
+    snap.positions = [position({ size: 4, stop: null })];
+    expect(look()).toBeNull();
+    expect(doc.trades[0].bare).toBe(1);
+    expect(next()?.do).toBe("cancel");
+    expect(doc.news?.join(" ")).toContain("coverage unconfirmed");
+  });
+  it("keeps the original risk for an unconfirmed bracket after moving the held stop", () => {
+    placed();
+    snap.orders = [order({ filled: 0.4, stop: null })];
+    snap.positions = [position({ size: 4, stop: "100" })];
+    look();
+    const t = doc.trades[0];
+    t.stop = 100;
+    expect(riskNow(t)).toBe(60);
+    snap.room = FOLLOW.out * snap.size + 50;
+    expect(next()?.do).toBe("cancel");
+  });
+  it("counts a covering separate stop at its observed price", () => {
+    placed();
+    snap.orders = [order({ filled: 0.4 }), order({ kind: "stop", size: 4, price: "80" })];
+    snap.positions = [position({ size: 4, stop: null })];
+    look();
+    expect(doc.trades[0].bare).toBe(0);
+    expect(riskNow(doc.trades[0])).toBe(140);
+  });
 });
 
 describe("taking a trade", () => {
