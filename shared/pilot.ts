@@ -238,6 +238,16 @@ export function pilotTakes(t: CoachTrade, from: number, nowMs: number): boolean 
   return false;
 }
 
+/**
+ * Whether a trade the pilot let go unfilled is one the coach has got into since: he says he is in, and that counts over
+ * the plan having run out or price having left it. His post may be read after the plan ran out here: he need only have got
+ * in after it was seen, and within the last day. Not one marked open by a price replay: that is not his word.
+ */
+export function gotInSince(p: PilotPos, t: CoachTrade, nowMs: number): boolean {
+  const openedAt = secOf(t.openedAt);
+  return p.state === "done" && !wasFilled(p) && t.status === "open" && t.resolvedBy !== "price" && openedAt != null && openedAt > (p.how === "expired" ? p.seenAt : p.closedAt ?? Infinity) && nowMs / 1000 - openedAt < 86_400;
+}
+
 /** When the coach's post went up: its minute, or the time the scan gave it when it kept no other. */
 const saidAt = (t: CoachTrade): number | null => postedAtSec(t) ?? (typeof t.at === "string" && Number.isFinite(Date.parse(t.at)) ? Math.floor(Date.parse(t.at) / 1000) : null);
 const dirOf = (p: PilotPos) => (p.side === "long" ? 1 : -1);
@@ -408,7 +418,8 @@ export function stepPilot(pos: PilotPos | null, t0: CoachTrade, bars: PilotBar[]
       const want = p.want ?? p.entry;
       // Whether everything the bar did came after the fill, so its whole range can be read for the exit.
       let whole = true;
-      if (coachIn && openedAt != null && b.t >= openedAt) {
+      // In without a time for it: from when it is read. The conditions he gave before are no longer waited for.
+      if (openedAt != null ? coachIn && b.t >= openedAt : t.status === "open" && t.resolvedBy !== "price") {
         // He is in and the pilot is not: in at the market, the same risk against his stop.
         p.stop0 = p.stop = stopAt(path, b.t) ?? p.stop0;
         if (!enter(b.o, b.t, false)) break;

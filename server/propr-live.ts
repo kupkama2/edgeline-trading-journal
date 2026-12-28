@@ -21,7 +21,7 @@ import { ownOf, postedAtSec } from "@shared/call-sheet-trades";
 import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
-import { BAND_BARS, CLOSE_FROM, CLOSE_MS, COACH_MAX, COACH_MIN, NO_PLAN, RAN, clearCall, coachShare, closesTf, endedSince, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, ladderZone, movedClose, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, tooOld, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprBook, type ProprMarket, type ProprTicket } from "@shared/propr";
+import { BAND_BARS, CLOSE_FROM, CLOSE_MS, COACH_MAX, COACH_MIN, NO_PLAN, RAN, clearCall, coachShare, closesTf, endedSince, gotInAt, hisEntry, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, ladderZone, movedClose, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, tooOld, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprBook, type ProprMarket, type ProprTicket } from "@shared/propr";
 import { AT_FIRST, FIRST_TRIES, LIVE_LIMITS, ROOM_TRIES, TIMED_OUT, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, noRoom, num, orderSide, outOrder, partRisk, partsAgain, results, stopOrder, targetOrder, wantedStop, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder, zoneWorked } from "@shared/propr-live";
 import { deskNonce, handCall, isHand } from "@shared/propr-desk";
 import { callConfidence, firstOf, pilotPlan, voidOf, wasFilled, type PilotDoc } from "@shared/pilot";
@@ -985,8 +985,12 @@ async function pass(now: number): Promise<void> {
   // Not after a while without a look: when he got in is not known then, and it counts from when he gave the plan.
   const watched = now - (doc.lookedAt ?? 0) < 15 * 60_000;
   if (calls.size) doc.lookedAt = Math.floor(now / 300_000) * 300_000;
+  // The coach got into a plan of his: that is his word over the conditions it was saved with. Not one a price replay
+  // marked open, nor one from long ago or that does not say when: price may have been to his stop since, and nothing here would know.
+  const gotIn = new Set<string>();
   for (const id of calls.size ? Object.keys(doc.condAs ?? {}) : []) {
     if (calls.get(id)?.status === "planned") continue;
+    if (calls.has(id) && hisEntry(calls.get(id)!, now)) gotIn.add(id);
     if (watched && calls.get(id)?.status === "open") (doc.inAt ??= {})[id] = now;
     delete doc.condAs![id];
     delete doc.planAs?.[id];
@@ -997,6 +1001,11 @@ async function pass(now: number): Promise<void> {
   // The owner changed a price or the condition of a call that was put aside: looked at again.
   doc.decisions = doc.decisions.filter((d) => {
     const c = d.ticket ? null : calls.get(d.id);
+    // Put aside while it waited, and he is in now: judged as a trade he is in.
+    if (c && gotIn.has(d.id)) {
+      (doc.taken ??= {})[d.id] = { openedAt: String(c.openedAt), was: d };
+      return false;
+    }
     // A call saved before its stop was known, and it has one now: judged as any other. One the coach is in only for a
     // day after he said it: price may have been through that stop since, and nothing here would know.
     if (c && d.why === NO_PLAN && pilotPlan(c) && (c.status === "planned" || now - (saidSec(c) ?? 0) * 1000 < 24 * 3600_000)) return false;
@@ -1251,6 +1260,11 @@ async function pass(now: number): Promise<void> {
   if (now - began > LOST_MS) for (const t of doc.trades) if (t.state === "done" && t.how === "cancelled" && !t.filledAt && LOST[t.id] === t.at) back.add(t.id);
   // Taken back for its age, and still good by its own time: the coach gave it longer since, or it went by its age alone.
   for (const t of doc.trades) if (t.state === "done" && t.how === TIMED_OUT && !t.filledAt && !t.quit && calls.get(t.id)?.status === "planned" && !tooOld(calls.get(t.id)!, t.posted, now)) back.add(t.id);
+  // Or the coach got in after its time was up.
+  for (const t of doc.trades) if (gotIn.has(t.id) && t.state === "done" && t.how === TIMED_OUT && !t.filledAt && !t.quit) {
+    back.add(t.id);
+    (doc.taken ??= {})[t.id] = { openedAt: String(calls.get(t.id)!.openedAt), was: { id: t.id, at: new Date(now).toISOString(), source: t.source, instrument: t.instrument, side: t.ticket.side, ticket: null, why: TIMED_OUT } };
+  }
   if (back.size) {
     for (const t of doc.trades) if (back.has(t.id) && t.how === "did not fill") (doc.unfilled ??= {})[t.id] = (doc.unfilled[t.id] ?? 0) + 1;
     doc.trades = doc.trades.filter((t) => !back.has(t.id));
@@ -1275,6 +1289,18 @@ async function pass(now: number): Promise<void> {
   for (const [id, at] of Object.entries(doc.triggered ?? {})) {
     const c = calls.get(id);
     if (at < SEEDED_BEFORE && c && c.status === "planned" && triggerOf(c)?.close && !doc.trades.some((t) => t.id === id && t.state !== "resting")) delete doc.triggered![id];
+  }
+
+  // A plan taken up again on the coach's word may wait for room, or have its order taken back to go out again. Only while
+  // the call still says he lately got in, at that same time; else what was decided before he did stands again.
+  for (const [id, x] of calls.size ? Object.entries(doc.taken ?? {}) : []) {
+    const c = calls.get(id);
+    if (c && hisEntry(c, now) && c.openedAt === x.openedAt) continue;
+    const sent = doc.trades.some((t) => t.id === id);
+    // Its order or trade is there: the mark stays, for an order that is taken back to go out again.
+    if (sent && (c?.status === "open" || c?.status === "planned")) continue;
+    if (c && !sent) doc.decisions = [x.was, ...doc.decisions.filter((d) => d.id !== id)];
+    delete doc.taken![id];
   }
 
   // Not while the server this one replaces may still act on a record without it: it would take the order back.
@@ -1341,10 +1367,14 @@ async function pass(now: number): Promise<void> {
         if (ticket && market && c.status === "open" && !level) {
           // From when he got in, where that was after he gave the plan; from the day after, where only the day is known.
           const gaveAt = postedAtSec(his) == null ? (posted + 86_400) * 1000 : posted * 1000;
-          const since = Math.min(now, Math.max(gaveAt, Date.parse(String(his.openedAt ?? "")) || 0, doc.inAt?.[his.id] ?? 0));
+          // His post may be read long after it went up: his own time counts, not when it was seen here.
+          const own = gotInAt(his, now);
+          const since = Math.min(now, own ?? Math.max(gaveAt, Date.parse(String(his.openedAt ?? "")) || 0, doc.inAt?.[his.id] ?? 0));
           const [bars, plan] = [await barsSince(market.coin, since, now), pilotPlan(c)!];
           const long = plan.side === "long";
-          const after = (bars ?? []).filter((b) => b.t > since);
+          // With his own time, the candle he got in during counts too: what it did before him cannot be told from what it
+          // did after, and a trade missed for that is the lesser fault.
+          const after = (bars ?? []).filter((b) => (own != null ? b.t + CLOSE_MS["15m"] : b.t) > since);
           // His close is the last of the candles that make up his timeframe's; the stop we would have on the book is touched.
           const soft = closeStop(c);
           const out = (b: Bar15) => {

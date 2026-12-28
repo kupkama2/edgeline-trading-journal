@@ -6,7 +6,7 @@ import { hlPrice, hlWire } from "./hl-orders";
 import { initialStop, stopAt, stopPath, tradeEvents } from "./call-sheet-trades";
 import type { CoachTrade } from "./call-sheet-view";
 import { pilotPlan, type CallConfidence } from "./pilot";
-import { FIRST_SHARE, PROPR_FEE, PROPR_LIMITS, expired, inSteps, tooOld, touched, proprLeverage, takeSide, type ProprBook, type ProprDecision, type ProprOrder, type ProprTicket, type SoftStop } from "./propr";
+import { FIRST_SHARE, PROPR_FEE, PROPR_LIMITS, expired, inSteps, ranOut, tooOld, touched, proprLeverage, takeSide, type ProprBook, type ProprDecision, type ProprOrder, type ProprTicket, type SoftStop } from "./propr";
 
 /** What ends or passes a one-step challenge, of the account's size. */
 export const PROPR_RULES = { day: 0.03, total: 0.06, target: 0.1 } as const;
@@ -215,6 +215,8 @@ export interface ProprLive {
   decisions: ProprDecision[];
   /** When a call that was seen waiting was first seen with the coach in (ms): the sheet keeps only when he gave the plan. */
   inAt?: Record<string, number>;
+  /** Plans that had been put aside and are looked at again because the coach got in: his own time for that, and what was decided before. It stands again once the call no longer says so. */
+  taken?: Record<string, { openedAt: string; was: ProprDecision }>;
   /** The first of a call's two steps as it stands, from when it counts (ms), and once price got there, when. `through`: the side and entry (his own price) price was through since. `off`: the price that ends the plan (`voidOf`) came before the first. */
   first?: Record<string, { as: string; since: number; at?: number; through?: string; off?: number }>;
   /** When the calls were last looked at (ms), to five minutes. */
@@ -725,7 +727,7 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
     else if (over || !c) drop = "the coach is out";
     // Once some of a zone is on, the price written for his entry may be his fill: only the side says it is another trade.
     else if (!plan || plan.side !== t.ticket.side || (entry && isLive(entry) && (plan.entry !== t.plan.entry || (filled === 0 && plan.stop !== t.plan.stop && c?.status === "planned")))) drop = "the coach changed it";
-    else if (tooOld(c, t.posted, nowMs, inAt) || expired(c, nowMs)) drop = TIMED_OUT;
+    else if (tooOld(c, t.posted, nowMs, inAt) || ranOut(c, nowMs, inAt)) drop = TIMED_OUT;
     // Some came off at his first target: what has not filled by now would fill at the stop.
     else if (t.took.includes(AT_FIRST)) drop = "past his first target";
     // A zone still waiting whole while the coach, in, takes some off or moves his stop: no longer the trade he entered.

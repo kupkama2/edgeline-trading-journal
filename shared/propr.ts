@@ -167,6 +167,22 @@ export function saidSec(t: CoachTrade): number | null {
 /** Past the time the call was good for, where it has one. */
 export const expired = (t: CoachTrade, nowMs: number): boolean => typeof t.expiresAt === "string" && Date.parse(t.expiresAt) < nowMs;
 /**
+ * When the coach got into a plan he gave before (ms), or null when the call does not say: it needs the time of the plan
+ * and a later one, to the minute, for his entry. A call updated without that keeps the plan's own time in both, or in
+ * one. A time without its zone, or one still to come, is no time of his either.
+ */
+export function gotInAt(t: CoachTrade, nowMs: number): number | null {
+  const plan = typeof t.postedAt === "string" ? Date.parse(t.postedAt) : NaN;
+  const at = typeof t.openedAt === "string" && /T.*(Z|[+-]\d\d:?\d\d)$/i.test(t.openedAt) ? Date.parse(t.openedAt) : NaN;
+  return at >= Math.floor(plan / 60_000) * 60_000 + 60_000 && at <= nowMs ? at : null;
+}
+/** How long after the coach got in his word still takes up a plan that had been put aside. */
+const TAKE_UP_MS = 24 * 3600_000;
+/** Whether a call is one the coach himself lately got into, and says when: a price replay's word is not his. */
+export const hisEntry = (t: CoachTrade, nowMs: number): boolean => t.status === "open" && t.resolvedBy !== "price" && nowMs - (gotInAt(t, nowMs) ?? -Infinity) < TAKE_UP_MS;
+/** Out of time by its own word. Not where the coach himself got in and it was seen (`inAt`) after that: the time was the plan's, and he is in. */
+export const ranOut = (t: CoachTrade, nowMs: number, inAt = 0): boolean => expired(t, nowMs) && !(hisEntry(t, nowMs) && inAt > Date.parse(String(t.expiresAt)));
+/**
  * Too old to get in on: a waiting call past the time it is good for, as on the paper pilot; any other a week after it
  * was given (`postedMs`), or after the coach got in (`inAt`) where he let it wait longer.
  */

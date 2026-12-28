@@ -55,4 +55,19 @@ describe.skipIf(!process.env.DATABASE_URL)("pilot: each coach's own size, throug
     expect(await pos("b1")).toMatchObject({ risk: 100, qty: 20 });
     expect(await pos("a2")).toMatchObject({ state: "waiting", risk: 25 });
   });
+
+  it("takes a plan it had let go again once the coach says he is in", async () => {
+    const plan = { postedAt: iso(20), expiresAt: iso(28) };
+    await trade("c1", "coach-c", plan);
+    await bars(26, [103, 103, 103, 103, 103]);
+    await runPilot(at(26));
+    await bars(36, [103, 103, 103, 103, 103, 103, 103]);
+    await runPilot(at(36));
+    expect(await pos("c1")).toMatchObject({ state: "done", how: "expired" });
+    await trade("c1", "coach-c", { ...plan, status: "open", openedAt: iso(37) });
+    await runPilot(at(38));
+    await bars(46, [103, 103, 103, 103, 103, 103, 103, 103, 103]);
+    await runPilot(at(46));
+    expect(await pos("c1")).toMatchObject({ state: "open", entry: 103 });
+  });
 });

@@ -54,6 +54,17 @@ describe("propr live: what a trade needs", () => {
     expect(steps(t, call({ entry: 99 }), o, [o], null)[0]).toMatchObject({ do: "cancel", why: "the coach changed it" });
     expect(steps(t, call(), o, [o], null, "switched off")[0]).toMatchObject({ do: "cancel", why: "switched off" });
   });
+  it("takes an order back when the plan's time is over, not when the coach got in after that", () => {
+    const t = live({ state: "resting", filledAt: undefined });
+    const o = order();
+    const c = call({ status: "open", openedAt: iso(NOW + 20_000), expiresAt: iso(NOW) });
+    const at = (inAt?: number) => liveSteps(t, c, o, [o], null, 2, NOW + 60_000, null, new Set(), inAt);
+    expect(at()).toEqual([{ do: "cancel", orders: ["o1"], why: "not filled in time" }]);
+    expect(at(NOW - 1)).toHaveLength(1);
+    expect(at(NOW + 30_000)).toEqual([]);
+    // A price replay's word, or none on when: not his.
+    for (const x of [{ resolvedBy: "price" }, { openedAt: c.postedAt }, { openedAt: undefined }]) expect(liveSteps(t, { ...c, ...x } as CoachTrade, o, [o], null, 2, NOW + 60_000, null, new Set(), NOW + 30_000)).toHaveLength(1);
+  });
   it("puts a missing stop back, and one that covers only part", () => {
     expect(steps(live(), call(), filled, [filled], pos())).toEqual([{ do: "stop", price: 95, positionId: "p1", qty: 2, bare: true }]);
     expect(steps(live(), call(), filled, [filled, stopAt(95, { quantity: "1" })], pos())[0]).toMatchObject({ do: "stop", bare: false });
@@ -3649,6 +3660,171 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await tick();
     expect((await doc()).trades.map((t) => t.id)).toEqual(["p"]);
     expect((await doc()).decisions.find((x) => x.id === "q")).toMatchObject({ ticket: null, why: "price has been to the target" });
+  });
+  it("goes in when the coach says he is in, though neither step of his plan has been", async () => {
+    await begin();
+    const plan = { id: "two", entry: 100, stop: 90, target: 120, firstPrice: 98, firstDir: "below", trigger: "15m close back above 100", tf: "15m", triggerPrice: 100, triggerDir: "above", postedAt: iso(now() - 3 * 3600_000), inferred: ["trigger", "stop"] };
+    bars.ABC = [{ t: now() - 3 * 3600_000, c: 104 }];
+    mids.ABC = "103";
+    await put(fresh(plan as never));
+    await tick();
+    expect(fake.entries).toEqual([]);
+    expect((await doc()).waiting?.[0]).toMatchObject({ id: "two", cond: "first below 98" });
+    await put(fresh({ ...plan, status: "open", entry: 102.5, openedAt: iso(now()), inferred: ["entry", "stop"] } as never));
+    await tick();
+    expect((await doc()).trades[0]).toMatchObject({ id: "two", ticket: { side: "long", market: true, stop: 90 } });
+  });
+  it("looks again at a plan it had put aside once the coach is in, and not when a price replay says so", async () => {
+    await begin();
+    const plan = { postedAt: iso(now() - 3 * 3600_000), target: 120 };
+    bars.ABC = [{ t: now() - 3 * 3600_000, c: 103 }];
+    mids.ABC = "101";
+    for (const [id, x] of [["aside", {}], ["replay", { resolvedBy: "price" }], ["late", {}]] as const) {
+      const c = { id, ...plan, source: `coach-${id}` };
+      mids.ABC = "140";
+      await put(fresh(c));
+      await tick();
+      const d = await doc();
+      expect(d.trades.map((t) => t.id)).not.toContain(id);
+      const put0 = { id, at: iso(now() - 3600_000), source: c.source, instrument: "ABC", side: "long", ticket: null, why: "price has been to the target" };
+      await store.set("meta", "proprLive", JSON.stringify({ ...d, decisions: [put0, ...d.decisions.filter((y) => y.id !== id)] }), iso(now()));
+      mids.ABC = "101";
+      await put(fresh({ ...c, ...(id === "late" ? { entry: 97 } : {}), status: "open", openedAt: iso(now()), ...x } as never));
+      await tick();
+      const after = (await doc()).decisions.find((y) => y.id === id)!;
+      if (id === "aside") expect(after.ticket).not.toBeNull();
+      // Price is too far past where he got in: still not chased.
+      else expect(after.why).toBe(id === "late" ? "price has left the entry" : "price has been to the target");
+    }
+  });
+  it("does not join a coach whose post is read late once price has been to his stop or target since he got in", async () => {
+    await begin();
+    const said = now() - 5 * 3600_000;
+    for (const [id, px, aside] of [["stopped", 94, true], ["stopped2", 94, false], ["paid", 116, false]] as const) {
+      const plan = { id, source: `coach-${id}`, postedAt: iso(said) };
+      bars.ABC = [{ t: said, c: 103 }, { t: now() - 3600_000, c: px }];
+      // Seen past its stop and put aside while it waited, or never judged.
+      mids.ABC = aside ? "94" : "140";
+      await put(fresh(plan));
+      await tick();
+      if (aside) expect((await doc()).decisions.find((d) => d.id === id)).toMatchObject({ ticket: null, why: "price is past the stop" });
+      mids.ABC = "100.5";
+      // In two hours ago, before price went there. Told again as a plan and as in: the same.
+      for (let i = 0; i < 2; i++) {
+        await put(fresh({ ...plan, status: "open", openedAt: iso(now() - 2 * 3600_000) }));
+        await tick();
+        expect((await doc()).trades.map((t) => t.id)).not.toContain(id);
+        await put(fresh({ ...plan, openedAt: iso(now() - 2 * 3600_000) }));
+        mids.ABC = "140";
+        await tick();
+        mids.ABC = "100.5";
+      }
+    }
+    // In a minute into a candle that then went to his stop: the candle counts.
+    const quarter = Math.floor((now() - 2 * 3600_000) / 900_000) * 900_000;
+    const inside = { id: "inside", source: "coach-inside", postedAt: iso(said) };
+    bars.ABC = [{ t: said, c: 103 }, { t: quarter, c: 94 }];
+    mids.ABC = "94";
+    await put(fresh(inside));
+    await tick();
+    mids.ABC = "100.5";
+    await put(fresh({ ...inside, status: "open", openedAt: iso(quarter + 60_000) }));
+    await tick();
+    expect((await doc()).decisions.find((d) => d.id === "inside")).toMatchObject({ ticket: null, why: "price has been to the stop" });
+    // Put aside, and the call does not say when he got in: the plan's own time in both, in one, only the day, a time to come,
+    // one without its zone, days ago, or a price replay's. It stays aside.
+    for (const [id, times] of [["same", { postedAt: iso(said), openedAt: iso(said) }], ["one", { postedAt: undefined, openedAt: iso(now() - 2 * 3600_000) }], ["none", { postedAt: iso(said) }], ["day", { postedAt: iso(said - 86_400_000), openedAt: iso(now()).slice(0, 10) }], ["ahead", { openedAt: iso(now() + 2 * 3600_000) }], ["zone", { openedAt: iso(now() - 1800_000).slice(0, 19) }], ["old", { postedAt: iso(now() - 6 * 86_400_000), openedAt: iso(now() - 5 * 86_400_000) }], ["replay", { openedAt: iso(now() - 1800_000), resolvedBy: "price" }]] as const) {
+      const plan = { id, source: `coach-${id}`, postedAt: iso(said) };
+      mids.ABC = "94";
+      await put(fresh(id === "one" ? { ...plan, postedAt: undefined, openedAt: iso(said) } : plan));
+      await tick();
+      const why = { ticket: null, why: "price is past the stop" };
+      expect((await doc()).decisions.find((d) => d.id === id)).toMatchObject(why);
+      mids.ABC = "100.5";
+      await put(fresh({ ...plan, status: "open", ...times }));
+      await tick();
+      expect((await doc()).decisions.find((d) => d.id === id)).toMatchObject(why);
+    }
+    expect(fake.entries).toEqual([]);
+  });
+  it("holds a plan it took up again to the coach's word for as long as it waits for room", async () => {
+    await begin();
+    const said = now() - 5 * 3600_000;
+    const past = { ticket: null, why: "price is past the stop" };
+    // A short of another coach's rests on the coin: nothing goes long there until it is gone.
+    const short = { id: "sh", source: "coach-z", side: "short" as const, entry: 103, stop: 108, target: 80 };
+    const waits = async (id: string) => {
+      bars.ABC = [{ t: said, c: 103 }, { t: now() - 3600_000, c: 100.6 }];
+      mids.ABC = "94";
+      const plan = { id, source: `coach-${id}`, postedAt: iso(said), openedAt: undefined };
+      await put(fresh(plan));
+      await tick();
+      expect((await doc()).decisions.find((d) => d.id === id)).toMatchObject(past);
+      mids.ABC = "100.5";
+      await put(fresh({ ...short, id: `sh-${id}` }));
+      await tick();
+      const inNow = { ...plan, status: "open", openedAt: iso(now() - 2 * 3600_000) };
+      await put(fresh(inNow));
+      await tick();
+      expect((await doc()).waiting!.find((w) => w.id === id)?.cond).toBe("opposes the short on ABC");
+      return { plan, inNow };
+    };
+    const room = async (id: string, at = 0) => {
+      await put(fresh({ ...short, id: `sh-${id}`, status: "closed" }));
+      for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 2000 + at + i * 1000);
+    };
+    // Nothing changed: it goes in once there is room.
+    await waits("goes");
+    await room("goes");
+    expect((await doc()).trades.find((t) => t.id === "goes")).toMatchObject({ state: "resting", ticket: { market: true } });
+    await put(fresh({ id: "goes", source: "coach-goes", status: "closed" }));
+    for (let i = 0; i < 3; i++) await tick();
+    // Told again with a later time for the plan, so that when he got in can no longer be told; not in after all; two days on.
+    const a = await waits("told");
+    bars.ABC.push({ t: now() - 3600_000, c: 94 });
+    await put(fresh({ ...a.inNow, postedAt: iso(now() - 1800_000) }));
+    await room("told");
+    // Another time for his entry.
+    const c = await waits("moved");
+    bars.ABC.push({ t: now() - 900_000, c: 100.6 });
+    await put(fresh({ ...c.inNow, openedAt: iso(now() - 1800_000) }));
+    await room("moved");
+    const b = await waits("not");
+    await put(fresh(b.plan));
+    await room("not");
+    await waits("days");
+    await room("days", 2 * 86_400_000);
+    for (const id of ["told", "moved", "not", "days"]) {
+      expect((await doc()).trades.map((t) => t.id)).not.toContain(id);
+      expect((await doc()).decisions.filter((d) => d.id === id)).toMatchObject([past]);
+    }
+    expect((await doc()).taken).toEqual({});
+  });
+  it("takes a plan whose time had run out once the coach is in, not one the owner took back, nor one that had filled", async () => {
+    await begin();
+    const plan = { postedAt: iso(now() - 3 * 3600_000), expiresAt: iso(now() + 3600_000), target: 120 };
+    bars.ABC = [{ t: now() - 3 * 3600_000, c: 103 }];
+    mids.ABC = "104";
+    await put(fresh(plan));
+    await tick();
+    const d = await doc();
+    expect(d.trades[0]).toMatchObject({ id: "t1", state: "resting" });
+    fake.orders = [];
+    const over = { ...plan, expiresAt: iso(now() - 60_000) };
+    mids.ABC = "101";
+    // Told to go on Edgeline, taken off on Propr itself, or filled as it was taken back; the last only ran out of time.
+    for (const stays of [{ quit: true }, { how: "cancelled" }, { filledAt: now() - 60_000 }, null]) {
+      await store.set("meta", "proprLive", JSON.stringify({ ...d, trades: [{ ...d.trades[0], state: "done", how: "not filled in time", closedAt: now(), sends: [], ...stays }] }), iso(now()));
+      await put(fresh(over));
+      await tick();
+      expect((await doc()).trades[0]).toMatchObject({ state: "done" });
+      await put(fresh({ ...over, status: "open", openedAt: iso(now()) }));
+      await tick();
+      expect((await doc()).trades[0]).toMatchObject(stays ? { state: "done", ...stays } : { id: "t1", state: "resting", ticket: { market: true } });
+      // Not taken back on the next pass for the plan's time, which was over before he got in.
+      await tick();
+      expect((await doc()).trades[0]).toMatchObject({ state: stays ? "done" : "open" });
+    }
   });
   it("does not join a trade the coach is in once price has been to its stop or target since", async () => {
     await begin();
