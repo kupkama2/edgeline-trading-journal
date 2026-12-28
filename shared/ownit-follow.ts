@@ -238,9 +238,9 @@ function mineOf(t: FollowTrade, snap: OwnitSnap): Mine {
       // More than it was: only while its own order may still be filling.
       if (isEntered(t)) return false;
     }
-    // Until its order has been seen or its position known, only the whole of it: anything smaller may be the owner's.
+    // With no order there and its position not known yet, only the whole of it: anything smaller may be the owner's.
     const whole = near(p.size, t.size, 1e-3);
-    if (entryIs(p.entry, t.entry)) return whole || !!order || !!t.seen || t.fill != null;
+    if (entryIs(p.entry, t.entry)) return whole || !!order || t.fill != null;
     // At a better price, which its limit gets only at once: the whole, or no more than its order says has filled (above).
     const better = (Number(p.entry) - t.entry) * (t.long ? 1 : -1) < 0;
     return better && (order ? !t.seen && order.filled > 0 : whole);
@@ -310,7 +310,7 @@ function look(doc: OwnitLive, snap: OwnitSnap, now: number): void {
       else {
         const why = t.state === "sent" ? "never seen on Ownit" : "gone from Ownit";
         Object.assign(t, { state: "done", doneAt: now, why: t.state === "sent" && t.why ? t.why : why });
-        tell(doc, t, `its order was ${why}`);
+        tell(doc, t, `its order was ${why}${positionsOf(snap, t.coin).some((x) => x.long === t.long) ? ", and the position there is left to you" : ""}`);
       }
     }
   }

@@ -128,6 +128,27 @@ describe("taking a trade", () => {
     live.trades = [propr({ state: "done", how: "the coach is out", closedAt: now })];
     expect(next()).toMatchObject({ do: "close", pct: 100 });
   });
+  it("does not take a smaller position opened just as ours was cancelled by hand, and says it is left", () => {
+    placed();
+    snap.orders = [];
+    snap.positions = [position({ size: 4, stop: null, target: null })];
+    expect(next()).toBeNull();
+    expect(doc.trades[0].state).toBe("done");
+    expect(doc.news?.join()).toContain("the position there is left to you");
+    live.trades = [propr({ state: "done", how: "the coach is out", closedAt: now })];
+    expect(next()).toBeNull();
+  });
+  it("follows its own order as it fills in parts at its price", () => {
+    placed();
+    snap.orders = [order({ filled: 0.4 })];
+    snap.positions = [position({ size: 4 })];
+    look();
+    expect(doc.trades[0]).toMatchObject({ state: "open", left: 4 });
+    // The rest was cancelled: what is on is still its own.
+    snap.orders = [];
+    look();
+    expect(doc.trades[0]).toMatchObject({ state: "open", left: 4 });
+  });
   it("does not take a position at a better price for an order that was waiting unfilled", () => {
     placed();
     snap.orders = [order({ filled: 0.4 })];
