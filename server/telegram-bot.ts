@@ -6,6 +6,9 @@
  * listened to; anything else is ignored without an answer. A position on another venue gets its chart and no
  * close button: only Hyperliquid can be closed from here.
  *
+ * A coach's post sent here, as a screenshot or as text, is read into a trade and kept once he presses Save
+ * (server/handed-post.ts).
+ *
  * The Propr account is shown on demand too: what is on, the orders, the results, and any one trade with its chart
  * (server/propr-told.ts). Shown only: nothing on it can be changed from the chat.
  */
@@ -25,6 +28,10 @@ import { MENU, coachNames, resultPng, sendTrade, tradeKey } from "./propr-told";
 import { proprReadAt, readLive } from "./propr-live";
 import { ageOf, bare, byHand, cut, endedOf, handLine, HISTORY, historyText, nameOf, nearestFirst, openOf, ordersText, performanceText, positionsText, restingOf, tradesNamed } from "@shared/propr-told";
 import type { LiveTrade, ProprLive } from "@shared/propr-live";
+import { randomBytes } from "node:crypto";
+import { handedCondition, handedR, handedWrong, othersSay, seenOf, withPlan, type HandedDraft } from "@shared/handed-post";
+import { localParts } from "@shared/call-sheet-intake";
+import { HandRefused, readHanded, saveHanded, standsWith, type Picture } from "./handed-post";
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN?.trim() || "";
 const CHAT = process.env.TELEGRAM_CHAT_ID?.trim() || "";
@@ -265,6 +272,134 @@ async function sendNamed(text: string): Promise<boolean> {
   return true;
 }
 
+/* ------------------------------ a post handed in ----------------------------- */
+
+/** Trades read and not yet kept, by the key on their buttons. Gone with a restart: the post is sent again. */
+const read = new Map<string, HandedDraft>();
+const READ_KEPT = 50;
+/** The keys already pressed: a second tap says nothing. */
+const pressed = new Set<string>();
+
+/** The minute, and the day where it is not today: an old post must not pass for a new one. */
+const clockOf = (iso: string, now = Date.now()): string => {
+  const { min, date } = localParts(Date.parse(iso));
+  return `${date === localParts(now).date ? "" : `${date} `}${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+};
+/** A trade as it was read, one fact a line: who, what, the prices, when and where price is now. */
+export function handedText(d: HandedDraft, coach: string | null): string {
+  const t = withPlan(d, d.plan);
+  const r = handedR(t, d.mid);
+  const from = (k: "entry" | "stop" | "target") => (d.plan && d[k] == null && t[k] != null ? " (plan)" : "");
+  return [
+    `${t.side === "short" ? "▼" : "▲"} ${coach ?? "Coach?"} · ${t.instrument} ${t.side} · ${t.status === "open" ? "in" : "waiting"}`,
+    [t.entry != null ? `Entry ${t.zone ? t.zone.join("-") : t.entry}${from("entry")}` : "No entry", t.stop != null ? `stop ${t.stop}${from("stop")}` : "no stop", t.target != null ? `target ${t.target}${from("target")}` : "no target"].join(" · "),
+    [d.timed ? `Posted ${clockOf(d.postedAt)}` : "No time shown, taken as now", d.mid != null ? `price ${d.mid}${r != null ? ` (${fmtR(r)})` : ""}` : ""].filter(Boolean).join(" · "),
+    ...(t.condition ? [`Waits for: ${t.condition}${handedCondition(t).hold ? " (can't be checked: held until you let it go)" : ""}`] : []),
+    ...(d.others.length ? [`${othersSay(d.others)}.`] : []),
+    ...(t.stop == null ? ["Without a stop it is not traded."] : []),
+  ].join("\n");
+}
+/** Why it can't be kept as it was read, or null. */
+const notYet = (d: HandedDraft): string | null => (d.same ? "Already on the Call Sheet." : !d.source ? "Whose post is it? Send it again with the coach's name." : (handedWrong(withPlan(d, d.plan)) && `${handedWrong(withPlan(d, d.plan))} Send it again with the price written beside it.`) || null);
+
+async function pictureOf(fileId: string): Promise<Picture> {
+  const file = await api("getFile", { file_id: fileId });
+  const res = await undiciFetch(`https://api.telegram.org/file/bot${TOKEN}/${file.file_path}`, { signal: AbortSignal.timeout(20_000) });
+  if (!res.ok) throw new Error(`telegram file: ${res.status}`);
+  const bytes = Buffer.from(await res.arrayBuffer());
+  const media = bytes[0] === 0x89 ? "image/png" : bytes[0] === 0xff ? "image/jpeg" : bytes.subarray(8, 12).toString() === "WEBP" ? "image/webp" : null;
+  if (!media) throw new HandRefused("Send the picture as PNG or JPEG.");
+  return { media, data: bytes.toString("base64") };
+}
+/** The picture in a message: the largest of its sizes that Telegram made, or a file that is one. */
+const pictureIn = (m: any): string | null => m.photo?.at(-1)?.file_id ?? (/^image\/(png|jpeg|webp)$/.test(m.document?.mime_type ?? "") && m.document.file_size < 5_000_000 ? m.document.file_id : null);
+/** Text that is a post and not a question to the bot: several words, a number among them, and not one of its commands with a word or two after. */
+export const isPost = (text: string): boolean => {
+  const n = text.trim().split(/\s+/).length;
+  const asks = /^\s*(\/|(propr|orders?|performance|perf|stats|results?|pnl|history|closed|positions?|pos|open|trades?|chart|help|start)\b)/i.test(text);
+  return /\d/.test(text) && n > 2 && !text.trim().startsWith("/") && !(asks && n < 5);
+};
+
+/** One trade as it was read, with the buttons that keep or drop it. */
+async function showRead(draft: HandedDraft, author: string | null): Promise<void> {
+  // A plan whose prices don't fit what he says now can't be what he got into: it is one more beside this.
+  const { plan } = draft;
+  const d: HandedDraft = plan && handedWrong(withPlan(draft, plan)) && !handedWrong(draft) ? { ...draft, plan: null, others: [...draft.others, { id: plan.id, status: "planned", side: draft.side, entry: plan.entry }] } : draft;
+  const names = await coachNames();
+  const why = notYet(d);
+  const text = handedText(d, d.source ? (names[d.source]?.name ?? d.source) : author);
+  if (why) return void (await say(`${text}\n\n${why}`));
+  const key = randomBytes(6).toString("hex");
+  read.set(key, d);
+  if (read.size > READ_KEPT) read.delete(read.keys().next().value!);
+  const drop = { text: "✖ Drop", callback_data: `hx:${key}` };
+  // The plan's prices fill in for the ones the post leaves out: as another trade it must stand without them.
+  const alone = handedWrong(d) == null && d.stop != null;
+  const another = `✔ Save as another trade${d.target == null && d.plan?.target != null ? ", no target" : ""}`;
+  const more = d.others.length ? "✔ Save as another trade" : "✔ Save";
+  await say(d.plan ? `${text}\n\nA plan is waiting${d.plan.entry != null ? ` at ${d.plan.entry}` : ""}.` : text, d.plan ? [[{ text: "✔ Save: into that plan", callback_data: `hp:${key}` }], [...(alone ? [{ text: another, callback_data: `hs:${key}` }] : []), drop]] : [[{ text: more, callback_data: `hs:${key}` }, drop]]);
+}
+
+async function takePost(m: any): Promise<void> {
+  const file = pictureIn(m);
+  try {
+    void api("sendChatAction", { chat_id: CHAT, action: "typing" }).catch(() => {});
+    // Forwarded, the words are the post's and carry when they were sent; else what stands under a picture is the owner's.
+    const sentAt = Number(m.forward_origin?.date ?? m.forward_date) * 1000 || null;
+    const got = await readHanded(file ? { pictures: [await pictureOf(file)], ...(sentAt ? { text: m.caption } : { note: m.caption }), sentAt } : { text: String(m.text ?? ""), sentAt });
+    if (!got.drafts.length) return void (await say(got.update ? "An update on a running trade. Only entries and plans are kept from here." : "No trade in it."));
+    for (const d of got.drafts) await showRead(d, got.author);
+  } catch (err: any) {
+    if (!(err instanceof HandRefused)) console.error("[telegram-bot] post:", String(err?.message ?? err).replaceAll(TOKEN || "\0", "").slice(0, 200));
+    await say(err instanceof HandRefused ? err.message : "The post could not be read. Send it again.");
+  }
+}
+
+/** Nobody waits for these: an answer that could not be sent is noted, never an error that ends the server. */
+const lost = (err: any) => console.error("[telegram-bot] post:", String(err?.message ?? err).slice(0, 200));
+const LOOK_MS = [8_000, 20_000, 45_000];
+async function keepPost(kind: "hs" | "hp" | "hx", key: string, message: any): Promise<void> {
+  const d = read.get(key);
+  // Taken out before anything is sent: a second tap finds nothing to keep.
+  read.delete(key);
+  if (!d && pressed.has(key)) return;
+  pressed.add(key);
+  const was = String(message?.text ?? "");
+  const now = (line: string) => api("editMessageText", { chat_id: CHAT, message_id: message.message_id, text: `${was}\n\n${line}`.slice(0, 3500) }).catch(() => say(line));
+  if (!d) return void (await now("That reading is gone. Send the post again."));
+  if (kind === "hx") return void (await now("Dropped."));
+  try {
+    const { same: _same, others: _others, plan, mid: _mid, ...read } = d;
+    const into = kind === "hp" ? plan : null;
+    const t = withPlan(read, into);
+    const kept = await saveHanded({ ...t, source: t.source!, plan: into, seen: seenOf(d) });
+    if (kept.already) return void (await now("Already on the Call Sheet."));
+    await now("Saved.");
+    // The senders look within half a minute: what they made of it is added once it is known.
+    void (async () => {
+      let told = "";
+      let gone = 0;
+      for (const at of LOOK_MS) {
+        await new Promise((r) => setTimeout(r, at - gone).unref());
+        gone = at;
+        const how = (await standsWith(kept.id).catch(() => [])).join("\n");
+        if (how && how !== told) await now(`Saved.\n${(told = how)}`);
+      }
+    })().catch(lost);
+  } catch (err: any) {
+    if (!(err instanceof HandRefused)) console.error("[telegram-bot] save:", String(err?.message ?? err).slice(0, 200));
+    // Something of his came in or changed since it was read: shown again, with that, for him to press.
+    if (err instanceof HandRefused && err.beside) {
+      await now(`Not saved: ${err.message}`);
+      return await showRead({ ...d, ...err.beside }, null);
+    }
+    // Nothing was kept as far as is known; pressing again looks first whether it was.
+    read.set(key, d);
+    pressed.delete(key);
+    await say(err instanceof HandRefused ? `Not saved: ${err.message}` : "Not saved. Press again.");
+  }
+}
+
 /* ---------------------------------- listening -------------------------------- */
 
 const HELP = [
@@ -275,6 +410,7 @@ const HELP = [
   "/positions: your own trades, chart and close",
   "",
   "Or send a market, like BTC: the trade with its chart.",
+  "Or a coach's post, as a screenshot or text: saved as that coach's trade once you press Save.",
 ].join("\n");
 
 /** One update from the chat. Anything not from the owner's chat is dropped. */
@@ -292,13 +428,16 @@ export async function handleUpdate(u: any): Promise<void> {
       // The question is answered once: its buttons go, so a second tap cannot close twice.
       await api("editMessageReplyMarkup", { chat_id: CHAT, message_id: cb.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
       await doClose(n);
-    } else if (kind === "pt") await sendProprTrade(id);
+    } else if (kind === "hs" || kind === "hp" || kind === "hx") await keepPost(kind, id, cb.message);
+    else if (kind === "pt") await sendProprTrade(id);
     else if (kind in PROPR) await PROPR[kind as keyof typeof PROPR]();
     else if (kind === "n") await api("editMessageText", { chat_id: CHAT, message_id: cb.message.message_id, text: "Left open." }).catch(() => {});
     return;
   }
   const m = u?.message;
   if (!m || String(m.chat?.id ?? "") !== CHAT) return;
+  // Read beside the rest: it takes some seconds, and a tap on Close must not wait for it.
+  if (pictureIn(m) || isPost(String(m.text ?? ""))) return void takePost(m).catch(lost);
   const text = String(m.text ?? "").trim().toLowerCase().replace(/^\//, "").replace(/@\w+$/, "");
   if (/^propr\b/.test(text)) await sendPropr();
   else if (/^orders?\b/.test(text)) await sendProprOrders();

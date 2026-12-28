@@ -25,6 +25,7 @@ import zlib from "node:zlib";
 import { registerPilotRoutes } from "./pilot";
 import { registerProprRoutes } from "./propr";
 import { registerProprLiveRoutes, wakeProprLive } from "./propr-live";
+import { registerHandedRoutes } from "./handed-post";
 import { registerCoachHlRoutes, wakeCoachHl } from "./coach-hl";
 import { registerProprDeskRoutes } from "./propr-desk";
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
@@ -541,6 +542,7 @@ export function registerCallSheetRoutes(app: Express): void {
   registerProprLiveRoutes(app);
   registerProprDeskRoutes(app);
   registerCoachHlRoutes(app);
+  registerHandedRoutes(app);
 
   /** Everything the page draws, but the candles (their own request: they are most of the weight) and the indicator's working document. */
   app.get("/api/call-sheet", async (req: Request, res: Response) => {
