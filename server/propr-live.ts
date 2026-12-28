@@ -74,15 +74,47 @@ const save = (d: ProprLive) => callSheetStore.set("meta", "proprLive", JSON.stri
 let leaving = false;
 /** What this server is doing under the lock, or asking for it: a pass, a press of the owner's. */
 const working = new Set<Promise<unknown>>();
+/** Work that has the lock, or had it until its connection dropped, has not ended. */
+let underWay = false;
 /**
  * Run `fn` as the only server doing so; null when another holds the lock, or when this one is on its way out. The lock
  * goes with the connection, so a server that dies lets go.
  */
 export async function alone<T>(fn: () => Promise<T>): Promise<T | null> {
-  const work = sql.begin(async (tx) => {
-    const [row] = await tx<{ got: boolean }[]>`SELECT pg_try_advisory_xact_lock(${LOCK}) AS got`;
-    return row?.got && !leaving ? await fn() : null;
-  }) as Promise<T | null>;
+  // One whose connection dropped may still be ending, with its lock free for the taking.
+  if (underWay) return null;
+  let mine: Promise<T> | null = null;
+  let dropped = false;
+  const work = sql
+    .begin(async (tx) => {
+      // The driver writes the end of this to its connection, and on one that has dropped that throws where nothing can
+      // catch it and ends the server: such a one is never ended.
+      try {
+        const [row] = await tx<{ got: boolean }[]>`SELECT pg_try_advisory_xact_lock(${LOCK}) AS got`;
+        if (!row?.got || leaving || underWay) return null;
+        underWay = true;
+        mine = (async () => {
+          try {
+            return await fn();
+          } finally {
+            underWay = false;
+          }
+        })();
+        return await mine;
+      } catch (err) {
+        // It may be the drop itself, heard here a moment before `dropped` is set.
+        await new Promise((r) => setTimeout(r, 100));
+        throw err;
+      } finally {
+        if (dropped) await new Promise(() => {});
+      }
+    })
+    // The connection drops and this is refused at once, while the work goes on: how that ends is what the caller hears.
+    .catch((err) => {
+      dropped = true;
+      if (mine) return mine;
+      throw err;
+    }) as Promise<T | null>;
   working.add(work);
   try {
     return await work;
