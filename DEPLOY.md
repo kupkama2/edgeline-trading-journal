@@ -477,6 +477,10 @@ call, needs this message's own link and the usual fields. Once it has them,
 sending the same verdict again adds it. The post is kept either way. Never send these posts to
 `/api/call-sheet/intake`: that door reads them and can open trades.
 
+Each run says it began in `meta/pcRunner`. When it has not for 90 minutes the
+owner is told once on Telegram, and once when it is back; between midnight and
+08:30 in Prague that waits for the morning (`server/run-watch.ts`).
+
 #### The userscript: one pinned tab per channel
 
 It reads only what Discord has already drawn in the tab: no calls to
