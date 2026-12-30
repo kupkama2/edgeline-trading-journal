@@ -2,19 +2,14 @@ import { describe, expect, it } from "vitest";
 import { oneTrade, unguarded, type Place } from "@/lib/one-trade";
 
 const hl: Place = { key: "journal-7", refs: ["journal:7"], source: "Hyperliquid · Journal", side: "long", price: 100, size: 4, stop: 95, pnl: 40, r: 2 };
-const propr: Place = { key: "p-1", refs: ["me:1"], source: "Propr · Manual", side: "long", price: 101, size: 2, stop: 95, pnl: 18, r: 1.5, liveRisk: 12 };
+const propr: Place = { key: "p-1", refs: ["me:1"], source: "Propr · Manual", side: "long", price: 101, size: 2, stop: 95, pnl: 18, r: 1.5, liveRisk: 12, venue: "propr" };
 const board = (...rows: string[][]) => ({ rows: rows.map((refs, i) => ({ id: `r${i}`, cells: { propr: { state: "open", refs: refs.map((id) => ({ id })) } } })) }) as never;
 
 describe("a trade that is on several accounts, on Home", () => {
-  it("is one row, with what it makes and risks added up and each place under it", () => {
+  it("is one row, with what it risks added up, each place under it, and what his own money makes", () => {
     const rows = oneTrade([hl, propr], board(["journal:7", "me:1"]));
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ source: "Hyperliquid + Propr", pnl: 58, liveRisk: 32, size: 6 });
-    expect(rows[0].key).not.toBe(hl.key);
-    expect(rows[0].key).toBe(oneTrade([propr, hl], board(["journal:7", "me:1"]))[0].key);
-    expect(rows[0].price).toBeCloseTo(602 / 6);
-    // $20 risked on one and $12 on the other.
-    expect(rows[0].r).toBeCloseTo(58 / 32);
+    expect(rows[0]).toMatchObject({ source: "Hyperliquid + Propr", pnl: 40, r: 2, price: 100, lead: "journal-7", liveRisk: 32, size: 6 });
     expect(rows[0].places!.map((p) => p.key)).toEqual(["journal-7", "p-1"]);
   });
   it("stays as it was where the board does not know them, says they are two, or one holds trades of two rows", () => {
@@ -34,13 +29,32 @@ describe("a trade that is on several accounts, on Home", () => {
     // The nearest order is what it waits for; no order rests at the average.
     expect(row).toMatchObject({ size: 6, price: 100, average: 99, liveRisk: 24 });
     expect(row.entries).toHaveLength(3);
+    // 1R of the plan is of all its orders, as its size is.
+    expect(oneTrade([{ ...plan, initialRisk: 14 }, { ...propr, price: 100, size: 2, initialRisk: 10, entries: [leg(100, 2)] }], board(["journal:7", "me:1"]))[0].initialRisk).toBe(24);
   });
-  it("retains a breakeven leg's risk and leaves different exits to the individual accounts", () => {
-    const [row] = oneTrade([hl, { ...propr, stop: 100, pnl: 0, r: 0, initialRisk: 12 }], board(["journal:7", "me:1"]));
-    expect(row).toMatchObject({ pnl: 40, r: 1.25, initialRisk: 32, stop: null, levelsDiffer: true });
+  it("tells no risk for the whole that is not known for each, and no profit that is not known where it counts", () => {
+    const of = (...rows: Place[]) => oneTrade(rows, board(["journal:7", "me:1", "o:1"]))[0];
+    expect(of(hl, { ...propr, liveRisk: null, pnl: null })).toMatchObject({ liveRisk: null, pnl: 40, r: 2 });
+    // The firm's result is not told as his.
+    expect(of({ ...hl, pnl: null, r: null }, propr)).toMatchObject({ pnl: null, r: null, lead: "journal-7" });
   });
-  it("tells no risk or profit for the whole that is not known for each", () => {
-    const [row] = oneTrade([hl, { ...propr, liveRisk: null, pnl: null }], board(["journal:7", "me:1"]));
-    expect(row).toMatchObject({ liveRisk: null, pnl: null, r: null });
+  it("shows his own money first, both of his accounts together, and else the account that makes the most", () => {
+    const of = (...rows: Place[]) => oneTrade(rows, board(["journal:7", "me:1", "o:1", "c:1"]))[0];
+    const ownit: Place = { ...propr, key: "o-1", refs: ["o:1"], source: "Ownit", venue: "ownit", price: 102, stop: 96, pnl: 25, r: 0.5 };
+    const coaches: Place = { ...hl, key: "hl-1", refs: ["c:1"], source: "Hyperliquid Coaches", venue: "hl", pnl: -10, r: -1 };
+    // The key stays the first one's: a chart that is open stays open when another account leads.
+    expect(of(propr, ownit)).toMatchObject({ key: "p-1", lead: "o-1", pnl: 25, r: 0.5, price: 102, stop: 96 });
+    expect(of(propr, { ...ownit, pnl: -30 })).toMatchObject({ lead: "p-1", pnl: 18, price: 101 });
+    expect(of({ ...propr, pnl: null }, { ...ownit, pnl: -30 })).toMatchObject({ lead: "o-1", pnl: -30 });
+    expect(of(ownit, propr, hl)).toMatchObject({ key: "o-1", lead: "journal-7", pnl: 40, price: 100, stop: 95 });
+    expect(of(propr, hl, coaches)).toMatchObject({ pnl: 30, r: 30 / 30 });
+    expect(of({ ...hl, venue: "test" }, propr)).toMatchObject({ pnl: 40, lead: "journal-7" });
+  });
+  it("keeps the row's own prices when the account it shows quotes another market", () => {
+    // Propr names the coach's future, 42 above what both venues trade.
+    const es: Place = { ...propr, market: "ES", gap: 42, price: 6000, stop: 5980 };
+    const spx: Place = { ...hl, market: "xyz:SP500", price: 6001, stop: 5979 };
+    expect(oneTrade([es, spx], board(["journal:7", "me:1"]))[0]).toMatchObject({ market: "ES", gap: 42, price: 6001, stop: 5979 });
+    expect(oneTrade([es, { ...spx, market: "ES", price: 6043, stop: 6021 }], board(["journal:7", "me:1"]))[0]).toMatchObject({ price: 6001, stop: 5979 });
   });
 });

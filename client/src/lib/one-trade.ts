@@ -1,4 +1,5 @@
 import type { Board } from "@shared/accounts";
+import { isProp, type Venue } from "./open-risk";
 import { stopRisk } from "./waiting-plans";
 
 export interface Place {
@@ -10,10 +11,6 @@ export interface Place {
   price: number | null;
   size: number | null;
   stop?: number | null;
-  gap?: number;
-  target?: number | null;
-  extraTargets?: number[];
-  levelsDiffer?: boolean;
   pnl?: number | null;
   r?: number | null;
   liveRisk?: number | null;
@@ -24,7 +21,14 @@ export interface Place {
   average?: number;
   guarded?: boolean;
   exits?: (Place & { kind?: string })[];
+  target?: number | null;
+  opened?: number;
+  venue?: Venue;
+  market?: string;
+  gap?: number;
 }
+/** How far a place's prices are below those of the chart its row is on. One quoted by another market is priced as the row's own venue is. */
+export const gapOn = (p: Pick<Place, "market" | "gap">, row: Pick<Place, "market" | "gap">) => (p.market === row.market ? p.gap : row.gap) ?? 0;
 export const riskOf = (r: Place): number | null => (r.liveRisk === undefined ? stopRisk(r as Parameters<typeof stopRisk>[0]) : r.liveRisk);
 /** On, and known to have no stop: any one of its places is enough. */
 export const unguarded = (r: Place & { places?: Place[] }): boolean => (r.places ?? [r]).some((p) => riskOf(p) == null && !p.stop && !p.entries && !p.guarded);
@@ -37,9 +41,10 @@ const sum = (list: (number | null | undefined)[]) => (list.every((x) => x != nul
 
 /**
  * Positions that are one trade on several accounts, as one row: the board says which. One that holds trades of
- * more than one row stays as it is. Plans that wait keep every order, and are as near as the nearest of them.
+ * more than one row stays as it is. Plans that wait keep every order, and are as near as the nearest of them. What an open one makes is what it makes with
+ * his own money, or else on the account where it makes the most; its prices are that account's (`lead`).
  */
-export function oneTrade<T extends Place>(rows: T[], board: Pick<Board, "rows"> | undefined): (T & { places?: T[] })[] {
+export function oneTrade<T extends Place>(rows: T[], board: Pick<Board, "rows"> | undefined): (T & { places?: T[]; lead?: string })[] {
   const row = new Map((board?.rows ?? []).flatMap((r) => Object.values(r.cells).flatMap((c) => (c.refs ?? []).map((x) => [x.id, r.id] as const))));
   const of = (p: T) => {
     const ids = new Set((p.refs ?? []).map((x) => row.get(x)));
@@ -50,34 +55,27 @@ export function oneTrade<T extends Place>(rows: T[], board: Pick<Board, "rows"> 
     const id = of(p) ?? `alone ${p.key}`;
     groups.set(id, [...(groups.get(id) ?? []), p]);
   }
-  return Array.from(groups.values()).map((places) => combined(places));
-}
-
-/** Aggregate only the legs in the current selection. Never inherit a single venue's exits. */
-export function combined<T extends Place>(places: T[]): T & { places?: T[] } {
+  return Array.from(groups.values()).map((places) => {
     const [first] = places;
     if (places.length === 1) return first;
-    const pnl = sum(places.map((p) => p.pnl));
-    const base = sum(places.map(p => {
-      if (p.initialRisk && p.initialRisk > 0) return p.initialRisk;
-      const inferred = p.pnl && p.r ? p.pnl / p.r : null;
-      return inferred && inferred > 0 ? inferred : null;
-    }));
-    const sameStop = places.every(p => p.stop === first.stop && p.gap === first.gap);
-    const sameTarget = places.every(p => p.target === first.target && p.gap === first.gap &&
-      JSON.stringify(p.extraTargets ?? []) === JSON.stringify(first.extraTargets ?? []));
+    const his = places.filter((p) => !isProp(p.venue) && p.venue !== "test");
+    const best = places.reduce((a, b) => ((b.pnl ?? -Infinity) > (a.pnl ?? -Infinity) ? b : a));
+    const shown = his.length ? his : [best];
+    const [lead] = shown;
+    const pnl = sum(shown.map((p) => p.pnl));
+    // What each made in R says what it risked: together they are measured against all of that.
+    const base = sum(shown.map((p) => (p.pnl && p.r ? p.pnl / p.r : null)));
     const size = sum(places.map(sizeOf));
     const paid = sum(places.map((p) => (priceOf(p) != null && sizeOf(p) != null ? priceOf(p)! * sizeOf(p)! : null)));
-    const mark = places.find((p) => p.mark != null)?.mark;
+    const mark = lead.mark ?? places.find((p) => p.mark != null)?.mark;
     const waits = places.every((p) => p.entries) ? places.flatMap((p) => p.entries!) : undefined;
     const away = (p: Place) => (mark && p.price ? Math.abs(p.price - mark) : Infinity);
-    const price = waits?.length ? waits.reduce((a, b) => (away(b) < away(a) ? b : a)).price : size && paid != null ? paid / size : first.price;
-    // The chart uses the key to toggle a selection. The group must differ from its first leg.
-    const key = "joined:" + JSON.stringify(places.map(p => p.key).sort());
-    return { ...first, key, places, mark, price, initialRisk: base ?? undefined,
-      levelsDiffer: !sameStop || !sameTarget, stop: sameStop ? first.stop : null,
-      target: sameTarget ? first.target : null, extraTargets: sameTarget ? first.extraTargets : undefined,
-      desk: undefined, source: Array.from(new Set(places.map((p) => placeName(p.source)))).join(" + "), pnl, r: pnl != null && base ? pnl / base : null, size, liveRisk: sum(places.map(riskOf)), exits: undefined, entries: waits, average: waits && size && paid != null ? paid / size : undefined,
+    const by = gapOn(lead, first) - (first.gap ?? 0);
+    const at = <V,>(v: V) => (typeof v === "number" ? v + by : v);
+    const its = waits ? { price: waits.length ? waits.reduce((a, b) => (away(b) < away(a) ? b : a)).price : first.price }
+      : { lead: lead.key, price: at(lead.price), stop: at(lead.stop), target: at(lead.target), opened: lead.opened };
+    return { ...first, ...its, places, mark, initialRisk: sum((waits ? places : shown).map((p) => p.initialRisk)) ?? undefined, source: Array.from(new Set(places.map((p) => placeName(p.source)))).join(" + "), pnl, r: pnl != null && base ? pnl / base : null, size, liveRisk: sum(places.map(riskOf)), exits: undefined, entries: waits, average: waits && size && paid != null ? paid / size : undefined,
       // A stop moved on the chart would move on one of them alone.
       management: undefined };
+  });
 }

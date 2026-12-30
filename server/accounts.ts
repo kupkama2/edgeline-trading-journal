@@ -3,6 +3,7 @@ import { boardOf, hlView, joinHand, liveView, ownitView, type AccountView, type 
 import type { CoachTrade } from "@shared/call-sheet-view";
 import { positionLedger } from "@shared/fills";
 import { positionQty } from "@shared/metrics";
+import { hlHand } from "@shared/hl-own";
 import { ownitHand } from "@shared/ownit-own";
 import { PROPR_FEE, gotInAt, saidSec } from "@shared/propr";
 import { currentStop } from "@shared/stops";
@@ -37,6 +38,16 @@ async function readCalls(now: number, known: Set<string>): Promise<Call[]> {
     return [{ id: r.id, source: t.source, symbol: t.instrument, side: t.side, entry: t.entry, stop: typeof t.stopInitial === "number" ? t.stopInitial : t.stop, target: t.target, at: at * 1000, to: t.status === "open" || t.status === "planned" ? now : (typeof t.closedAt === "string" && Date.parse(t.closedAt)) || (gotInAt(t, now) ?? at * 1000) }];
   });
 }
+/** What these coaches are called. */
+async function readNames(of: string[]): Promise<Record<string, string>> {
+  try {
+    const { sources = {} } = JSON.parse((await callSheetStore.get("meta", "sources"))?.body ?? "{}") as { sources?: Record<string, { name?: string }> };
+    return Object.fromEntries(Array.from(new Set(of)).flatMap((id) => (sources[id]?.name ? [[id, sources[id].name!]] : [])));
+  } catch {
+    // Without their names the trades are listed all the same.
+    return {};
+  }
+}
 /** What runs on the owner's own Hyperliquid wallets, as the journal follows it. Not the coaches' own (`sub`): that one has a record. */
 async function readHand(now: number, sub?: string | null): Promise<HandTrade[]> {
   const owner = await accounts.owner();
@@ -68,21 +79,22 @@ export async function accountsRoute(_req: Request, res: Response) {
   if (hl) views.push(hlView(hl, coachHlOn(), now));
   // It is shown once something of it was read.
   if (ownit.account || ownit.own) views.push(ownitView(ownit, now, live));
-  // The owner's Accounts override wins. An unresolved daily post or conflicting receipts
-  // must not fall through to a price guess. These choices do not enter the guess cache.
-  const receipts = hand.length && _req.userId ? receiptOwners(await venueLinks(_req.userId)) : {};
-  const identity = { ...receipts, ...said };
+  // What an exchange answered to a sent call is known, not guessed from prices; the owner's own word still comes first.
+  // One sent from a day's plan, or from two calls, names no trade: its prices tell.
+  const receipts = hand.length && _req.userId ? Object.entries(receiptOwners(await venueLinks(_req.userId))).filter(([, id]) => id) : [];
+  const identity: Said = { ...Object.fromEntries(receipts), ...said };
   const known = new Set([...Object.values(before), ...Object.values(identity).filter((x) => x != null)]);
-  const all = joinHand(views, [...hand, ...ownitHand(ownit, now)], await readCalls(now, known), identity, before);
+  const all = joinHand(views, [...hand, ...(hl ? hlHand(hl, coachHlOn(), now) : []), ...ownitHand(ownit, now)], await readCalls(now, known), identity, before);
   if (Object.entries(all.found).some(([ref, row]) => before[ref] !== row)) await keep(FOUND, { ...before, ...all.found });
-  res.json(boardOf(all.views, all.loose) satisfies Board);
+  const board = boardOf(all.views, all.loose);
+  res.json({ ...board, names: await readNames(board.rows.map((r) => r.source)) } satisfies Board);
 }
 
 /** The owner's word on a trade he placed himself: which row it belongs to, none (null), or as its prices say (left out). */
 export async function sameTradeRoute(req: Request, res: Response) {
   const { ref, to } = (req.body ?? {}) as { ref?: unknown; to?: unknown };
   const ok = (x: unknown): x is string => typeof x === "string" && x.length > 0 && x.length <= 200;
-  if (!ok(ref) || !/^(journal|me|ownit):/.test(ref) || (to != null && !ok(to)) || to === ref) return res.status(400).json({ message: "Only a trade you placed yourself can be moved." });
+  if (!ok(ref) || !/^(journal|me|ownit|coaches):/.test(ref) || (to != null && !ok(to)) || to === ref) return res.status(400).json({ message: "Only a trade you placed yourself can be moved." });
   const said = new Map(Object.entries(await read<Said>(SAID)));
   said.delete(ref);
   if (to !== undefined) said.set(ref, to as string | null);

@@ -4,7 +4,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { num } from "@/components/trade-shared";
 import { useToast } from "@/hooks/use-toast";
 import { currentList, marketsOf, useWatchlists, type ListMarket } from "@/lib/watchlists";
-import { setupSnapshot, reactionReason, approach, evidence, canNotify, distanceToDeep, guidesFromChart, reachedDeep, reactions, type Guide, type Reaction } from "@shared/drawing-continuations";
+import { DrawingMatches } from "@/components/drawing-matches";
+import { drawingMatches, setupSnapshot, reactionReason, approach, evidence, canNotify, distanceToDeep, guidesFromChart, reachedDeep, reactions, type Guide, type Reaction } from "@shared/drawing-continuations";
 import { ContinuationHistory, ContinuationScan } from "./continuation-scan";
 import type { Candle } from "@/lib/terminal";
 import { tfMs } from "@/lib/timeframes";
@@ -50,7 +51,7 @@ function preview(idea: Idea, bars: Candle[], ms: number, guides:Guide[]) {
     for (const k of ["val","poc","vah"] as const) lines.push(line(range.to,range[k],"≈ "+k.toUpperCase(),0.68));
   }
   const levels = leg && (leg.state === "untested" || leg.state === "touched") ? leg.levels.map(l => ({
-    ...l, hits:Array.from(new Set([
+    ...l, drawings:drawingMatches(guides,l.price,leg), hits:Array.from(new Set([
       ...nearby(l.price,idea.drawing ? undefined : reference,range,mean),
       ...evidence(guides,leg,l.price).map(g=>g.name),
     ])),
@@ -296,10 +297,13 @@ export function useRetracementAssist(market:string, interval:string, recent:Cand
             {view.leg && view.leg.start !== view.leg.end && <div className="flex items-center justify-between text-muted-foreground">
               <span>{interval} move</span><span>{num(view.leg.from)} → {num(view.leg.to)}</span>
             </div>}
-            {view.levels.map(l => <div key={l.ratio} className="flex justify-between gap-2">
+            {view.levels.map(l => <div key={l.ratio}>
+              <div className="flex justify-between gap-2">
               <strong>{l.ratio}</strong>
               <span className="text-muted-foreground">{l.hits.join(" + ")}</span>
               <span>{l.touch == null ? "Untested" : "Tested"}</span>
+              </div>
+              <DrawingMatches matches={l.drawings}/>
             </div>)}
             {view.mean == null && <p className="text-muted-foreground">AVWAP unavailable · check anchor and volume</p>}
             {idea.vwap && <button type="button" className="text-primary" onClick={() => setIdea({...idea,vwap:undefined})}>Reset VWAP to move</button>}

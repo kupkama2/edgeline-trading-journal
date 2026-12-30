@@ -1,3 +1,4 @@
+import { videoLookup } from "./video-library";
 import { AuditButton } from "./audit";
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -124,11 +125,12 @@ const when = (iso?: unknown): string => {
 function CoachBrief({ ctx, row, videos, levels }: { ctx: CallSheet["ctx"]; row: BoardRow; videos: CallVideo[]; levels: number }) {
   const { call, it } = row;
   const posted = when(it.at ?? call.at);
-  const video = call.format === "video" || /youtu/.test(String(call.link ?? "")) ? videos.find((v) => (call.link && v.url === call.link) || (v.source === row.src && v.date === call.date)) : undefined;
+  const findVideo = useMemo(() => videoLookup(videos), [videos]);
+  const video = findVideo(call);
   const tldr = typeof video?.tldr === "string" ? video.tldr : null;
   const plan = Array.isArray(it.plan) ? it.plan.map(String) : [];
   return (
-    <div className="flex flex-col gap-2 rounded-md border-l-2 border-[#ff9800] bg-[#1e222d] p-3" data-testid={`coach-brief-${row.src}`}>
+    <div className="flex flex-col gap-2 rounded-md border-l-2 border-[#ff9800] bg-card p-3 [overflow-wrap:anywhere]" data-testid={`coach-brief-${row.src}`}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <CoachTag ctx={ctx} id={row.src} />
         <BiasBadge bias={it.bias} />

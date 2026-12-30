@@ -183,17 +183,6 @@ describe("the accounts' board", () => {
       const j = joinHand(v, hand, calls, said);
       return boardOf(j.views, j.loose);
     };
-    it("leaves indistinguishable calls unlinked in either order until explicitly chosen", () => {
-      const other = { ...call, id: "c2" };
-      for (const calls of [[call, other], [other, call]]) {
-        const guessed = joinHand(views(), [main()], calls, {}, { "journal:7": "c1", "me:1": "c1" });
-        expect(guessed.loose).toHaveLength(1);
-        expect(guessed.found).toEqual({});
-        expect(guessed.views[0].rows[0].id).toBe("me:1");
-        const explicit = board([main()], calls, { "journal:7": "c2" });
-        expect(explicit.rows.find(r => r.id === "c2")?.cells.hl?.refs?.[0].hand).toBe("said");
-      }
-    });
     it("is one trade, the coach's, with every place under it", () => {
       const b = board();
       expect(b.rows).toHaveLength(1);

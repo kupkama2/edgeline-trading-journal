@@ -41,7 +41,17 @@ export interface FibLeg {
 export type EntryFrom = "drawn" | "ai" | "chat" | "typed" | "pegged" | "watch";
 
 /** Observation at order submission. Never reclassified after a later fill. */
+export type DrawingMatch = {
+  label: string;
+  price: number;
+  /** Signed distance from the contemplated entry, in basis points. */
+  bps: number;
+  since: number;
+  until?: number;
+};
+
 export type SetupSnapshot = {
+  drawings?: DrawingMatch[];
   ratio: ".786" | ".66" | ".618" | null;
   touch: "untested" | "tested" | null;
   avwap: boolean;
@@ -54,7 +64,14 @@ function cleanSetup(raw: unknown): SetupSnapshot | undefined {
   if (!x || typeof x.avwap !== "boolean" || typeof x.profile !== "boolean") return;
   const ratio = x.ratio === ".786" || x.ratio === ".66" || x.ratio === ".618" ? x.ratio : null;
   const touch = ratio && (x.touch === "untested" || x.touch === "tested") ? x.touch : null;
-  return {ratio, touch, avwap:x.avwap, profile:x.profile,
+  const drawings = Array.isArray(x.drawings) ? x.drawings.slice(0, 5).flatMap(d => {
+    if (!d || typeof d.label !== "string" || !/^(?:Fib \.(?:382|5|618|66|7275|757|786)|AVWAP|≈ (?:VAL|POC|VAH)|Line)$/.test(d.label)
+        || !pos(d.price) || !Number.isFinite(d.bps) || Math.abs(d.bps)>10.00001
+        || !Number.isSafeInteger(d.since) || d.since<=0 || d.since>8.64e15) return [];
+    const until = d.until != null && Number.isSafeInteger(d.until) && d.until>d.since && d.until<=8.64e15 ? d.until : undefined;
+    return [{label:d.label, price:d.price, bps:d.bps, since:d.since, ...(until ? {until} : {})}];
+  }) : [];
+  return {ratio, touch, avwap:x.avwap, profile:x.profile, ...(drawings.length ? {drawings} : {}),
     higherTf:typeof x.higherTf === "string" && /^\d{1,3}[mhdw]$/.test(x.higherTf) ? x.higherTf : null};
 }
 

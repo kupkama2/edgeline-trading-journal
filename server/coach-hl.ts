@@ -24,6 +24,7 @@ import { z } from "zod";
 import { ownOf, postedAtSec } from "@shared/call-sheet-trades";
 import type { CoachTrade } from "@shared/call-sheet-view";
 import { HL_COACHES, HL_DAY_LOSSES, HL_LEAST, HL_RISK_MAX, HL_RISK_MIN, HL_SUB_NAME, besideCrypto, emptyHlCoach, heldOf, hlLeverage, hlFits, hlMissing, hlTarget, pxOrder, pxPosition, wholeOf, type HlCoachDoc, type HlHeld, type HlOp, type HlTrade } from "@shared/coach-hl";
+import { hlOwnNow, seeHlOwn } from "@shared/hl-own";
 import { hlCancelAction, hlCloseOrder, hlExitOrder, hlLeverageAction, hlOrderAction, hlPlanOrders, hlPrice, hlSize, hlStatusWord, hlWire, type HlOrderWire } from "@shared/hl-orders";
 import { parseClearinghouseState, type HlOpenOrder } from "@shared/hyperliquid";
 import type { DeskAct, DeskCheck } from "@shared/propr-desk";
@@ -62,6 +63,15 @@ export async function readHl(fresh = false): Promise<HlCoachDoc | null> {
   const d = JSON.parse(row.body) as HlCoachDoc;
   if (!Array.isArray(d.trades) || !Array.isArray(d.decisions)) throw new Error("meta/hlCoach is not readable");
   return d;
+}
+/** What the owner opened there himself, only to be shown: nothing in it holds up a pass. */
+function ownOn(doc: HlCoachDoc, acct: Parameters<typeof seeHlOwn>[1], now: number): HlCoachDoc["own"] {
+  try {
+    return seeHlOwn(doc.own, acct, doc.trades, now, doc.readAt);
+  } catch (err) {
+    console.error("[coach-hl] own positions:", said(err));
+    return doc.own;
+  }
 }
 /** The database session the lock of the work under way hangs on: each knows its own, so none passes on another's. */
 const held = new AsyncLocalStorage<number>();
@@ -771,6 +781,7 @@ async function pass(now: number, force?: Forced): Promise<void> {
     x.acct = await readAccount(x.sub);
     readAs = writes;
     doc.positions = livePositions(x.acct.positions);
+    doc.own = ownOn(doc, x.acct, now);
     doc.equity = x.acct.equity;
     doc.readAt = now;
   };
@@ -1286,7 +1297,7 @@ async function pressed(p: z.infer<typeof press>): Promise<{ message?: string }> 
     if (!known.ok || (known.validUntil != null && known.validUntil <= Date.now())) return { message: "Hyperliquid no longer knows the trading key." };
     const a = await readAccount(sub);
     if (Math.max(a.equity.crypto, a.equity.other) < TEST_SIZE) return { message: "There is no money in Coaches." };
-    Object.assign(doc, { equity: a.equity, positions: livePositions(a.positions), readAt: Date.now() });
+    Object.assign(doc, { equity: a.equity, positions: livePositions(a.positions), own: ownOn(doc, a, Date.now()), readAt: Date.now() });
     Object.assign(doc, { on: true, from: Math.floor(Date.now() / 1000) });
   } else if (p.do === "stop") {
     doc.on = false;
@@ -1431,7 +1442,7 @@ export function registerCoachHlRoutes(app: Express): void {
   app.get("/api/call-sheet/hl-coach", async (_req: Request, res: Response) => {
     res.setHeader("Cache-Control", "private, no-cache");
     const d = (await readHl()) ?? emptyHlCoach();
-    res.json({ enabled: coachHlOn(), on: d.on, test: d.test ?? null, other: !!d.other, equity: d.equity ?? null, at: d.readAt ?? null, sub: d.sub, risk: { ...HL_COACHES, ...d.risk }, positions: (d.on && coachHlOn()) || d.trades.some((t) => t.state === "open") ? d.positions ?? [] : [], trades: d.trades, decisions: d.decisions.filter((x) => !x.ticket), waiting: d.on ? d.waiting ?? [] : [] });
+    res.json({ enabled: coachHlOn(), on: d.on, test: d.test ?? null, other: !!d.other, equity: d.equity ?? null, at: d.readAt ?? null, sub: d.sub, risk: { ...HL_COACHES, ...d.risk }, positions: (d.on && coachHlOn()) || d.trades.some((t) => t.state === "open") ? d.positions ?? [] : [], own: hlOwnNow(d, coachHlOn()), trades: d.trades, decisions: d.decisions.filter((x) => !x.ticket), waiting: d.on ? d.waiting ?? [] : [] });
   });
   app.post("/api/call-sheet/hl-coach", async (req: Request, res: Response) => {
     const want = press.safeParse(req.body);

@@ -10,7 +10,6 @@ import type { Feed } from "./terminal";
 /** What a chart draws of a trade, in the chart's own prices. */
 export type TradeView = {
   key: string;
-  scope?: string;
   /** What its accounts call it, to know it again when its row changes. */
   refs?: string[];
   /** The market its prices are in, and what those are above its account's own. */

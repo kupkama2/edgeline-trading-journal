@@ -477,6 +477,10 @@ call, needs this message's own link and the usual fields. Once it has them,
 sending the same verdict again adds it. The post is kept either way. Never send these posts to
 `/api/call-sheet/intake`: that door reads them and can open trades.
 
+Each run says it began in `meta/pcRunner`. When it has not for 90 minutes the
+owner is told once on Telegram, and once when it is back; between midnight and
+08:30 in Prague that waits for the morning (`server/run-watch.ts`).
+
 #### The userscript: one pinned tab per channel
 
 It reads only what Discord has already drawn in the tab: no calls to
@@ -567,7 +571,11 @@ server, three buttons there do it for real:
   the last seven days that are still on, and new ones: a waiting call rests as an
   order once price is within 10% of its entry (and once its own condition price,
   if it has one, was reached); one the coach is in is taken at the price now,
-  only near his entry and if he has not moved his stop or taken profit since.
+  if price has not left towards the target and he has not moved his stop or taken
+  profit since. On its way to his stop, it goes in at full risk up to halfway,
+  at half of that with every further tenth of the way, and not at all from 90%
+  on: the call is put aside then. A call with a zone goes in whole anywhere
+  inside the zone, with no part past those 90%.
   An order goes out while its own stop, on top of what the day has lost, stays
   within 2.2% of the account, and while the stops of all that is filled, with
   it, stay within 5.5% in all; resting orders that no longer fit are pulled.

@@ -3,6 +3,7 @@ import { fmtMoney, fmtR } from "@shared/metrics";
 import { PlaybookReview, ReviewResults } from "./playbook";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { HistoryTools } from "./signal-replay";
 import { FileSearch, ExternalLink } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { usePublicMode } from "@/lib/public-mode";
@@ -70,7 +71,7 @@ function Message({ post: p }: { post: SourcePost }) {
         <span className="text-muted-foreground">{p.channelName} · {when(p.postedAt)}</span>
         {link && <a className="ml-auto inline-flex items-center gap-1 hover:underline" href={link} target="_blank" rel="noreferrer">Open Discord <ExternalLink size={12}/></a>}
       </div>
-      {discord && (delivery || processing) && <p className="text-xs text-muted-foreground">
+      {discord && !p.archived && (delivery || processing) && <p className="text-xs text-muted-foreground">
         {[delivery && "Delivery " + delivery, processing && "Queue + parsing " + processing].filter(Boolean).join(" · ")}
       </p>}
       <blockquote className="max-h-56 overflow-y-auto whitespace-pre-wrap rounded-md border-l-2 border-primary bg-secondary/60 p-3 text-sm">{p.text || "No text captured"}{p.images > 0 && <span className="block text-xs text-muted-foreground">{p.images} image(s) attached</span>}</blockquote>
@@ -144,6 +145,7 @@ export function AuditButton({ id, instrument, call = false, expectedPost, label 
           <PlaybookReview id={id} instrument={instrument} kind={call ? "call" : "trade"} />
           {data.records.map((r,i) => <section key={i} className="space-y-2">
             <h3 className="text-sm font-semibold">{data.records.length > 1 || !data.posts.some(p => p.reading?.trades.length) ? r.label : "Decisions"}</h3>
+            <HistoryTools data={data} record={r} instrument={instrument}/>
             {levels(r) && !data.posts.at(-1)?.reading?.trades.some(t => levels(t) === levels(r) && [t.instrument, t.side, t.status].join(" · ") === r.label) &&
               <p className="text-xs tabular-nums">Call Sheet · {r.label} · {levels(r)}</p>}
             {!!r.inferred?.length && <p className="text-xs text-amber-500">Inferred · {r.inferred.join(", ")}</p>}
