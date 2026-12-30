@@ -1,14 +1,13 @@
 import { ACCOUNTS, type Board } from "./accounts";
 
-/** Recency is evidence of a reading only. A halted or unprotected account needs attention even when fresh; one that
- * is switched off does not, nor does the age of its reading. */
-export function executionHealth(board:Board,now:number) {
-  return board.accounts.filter(a=>!a.own && (a.on || a.live || a.halted || a.extra)).map(a=>{
-    const timeout=a.id==="ownit" ? a.on ? 90_000 : 600_000 : 360_000;
-    const stale=!a.at || a.at>now+30_000 || now-a.at>timeout;
-    const issues=[a.halted,a.on && stale && "Stale",a.unknown && a.unknown+" stop unconfirmed",
-      a.extra && a.extra+" untracked"].filter(Boolean);
-    return {id:a.id,name:ACCOUNTS[a.id],at:a.at,stale,attention:!!issues.length,
-      status:issues.join(" · ") || (a.on ? "On" : "Off")};
-  });
+/** What needs a look now: an account that stopped itself, or a position whose stop is not confirmed. The age of a
+ * reading and positions nobody follows are said elsewhere on Home and on Accounts, and are normal for hours. */
+export function executionHealth(board: Board) {
+  return board.accounts.filter((a) => !a.own && (a.on || a.live || a.halted)).map((a) => ({
+    id: a.id,
+    name: ACCOUNTS[a.id],
+    at: a.at,
+    attention: !!a.halted || a.unknown > 0,
+    status: [a.halted, a.unknown > 0 && `${a.unknown} stop${a.unknown === 1 ? "" : "s"} unconfirmed`].filter(Boolean).join(" · ") || (a.on ? "On" : "Off"),
+  }));
 }
