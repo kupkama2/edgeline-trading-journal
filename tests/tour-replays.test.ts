@@ -48,9 +48,13 @@ describe("public paper call projection", () => {
       expect(Object.keys(read).sort()).toEqual(["levels", "minutes", "score"]);
       expect(read.levels).toHaveLength(3);
     }
-    expect(JSON.stringify(row)).not.toMatch(/private|2026|10000|10200|9900|12345|24690|https|17\d{8}/);
+    expect(JSON.stringify(row)).not.toMatch(/private|source|coach|text|image|2026|10000|10200|9900|12345|24690|https|17\d{8}/);
   });
 
+  it.each(["ZEC", "ES", "NQ"])("leaves out %s, not on the public list", (instrument) => {
+    expect(publicReplay({ ...pos, instrument }, { ...source, trade: { ...trade, instrument } }, null, now)).toBeNull();
+    expect(publicReplay({ ...pos, instrument: "ETH" }, { ...source, trade: { ...trade, instrument: "ETH" } }, null, now)).not.toBeNull();
+  });
   it("preserves price orientation for shorts, with the result in trade direction", () => {
     const short = { ...pos, side: "short", stop0: 10100, target: 9800, exit: 9800, tier: 2, chased: true } as const;
     expect(publicReplay(short, { ...source, trade: { ...trade, side: "short" } }, null, now))
@@ -129,17 +133,17 @@ describe("anonymous tour read", () => {
   it("has no request selectors, ignores the Host header, shares one cached read and respects both switches", async () => {
     let enabled = true;
     const load = vi.fn(async () => [publicReplay(pos, source, null, now)!]);
-    vi.stubEnv("TOUR_REPLAYS", undefined);
+    vi.stubEnv("TOUR_REPLAYS", "off");
     const app = express();
     registerTourReplays(app, () => enabled, load);
     const server = app.listen(0, "127.0.0.1");
     try {
       await once(server, "listening");
       const url = "http://127.0.0.1:" + (server.address() as AddressInfo).port + "/tour/replays.json";
-      // Off by itself, on the live server too: only the owner turns it on.
+      // Off when the owner says so, on by itself.
       vi.stubEnv("RENDER_EXTERNAL_HOSTNAME", "edgeline-sizb.onrender.com");
       expect((await fetch(url, { headers: { Host: "edgeline-sizb.onrender.com" } })).status).toBe(404);
-      vi.stubEnv("TOUR_REPLAYS", "on");
+      vi.stubEnv("TOUR_REPLAYS", undefined);
       expect((await fetch(url + "?id=other")).status).toBe(404);
       expect((await fetch(url, { method: "POST" })).status).toBe(404);
       expect(load).not.toHaveBeenCalled();
