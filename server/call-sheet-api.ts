@@ -84,6 +84,13 @@ async function sendCoachPine(req: Request, res: Response): Promise<void> {
 /** Documents that hold code: written only with CALL_SHEET_CODE_TOKEN, or by the owner's own import. */
 export const CODE_META: readonly string[] = ["pinegen", "pinepost", "pinepatch", "tools", "addon"];
 
+/** The document a write builds on. A read that came back empty for one that is there would have the write drop all it holds. */
+async function standing(collection: string, id: string): Promise<{ body: string } | null> {
+  const have = (await callSheetStore.get(collection, id)) ?? (await callSheetStore.get(collection, id, true));
+  if (!have && (await callSheetStore.has(collection, id))) throw new Error(`${collection}/${id} could not be read`);
+  return have;
+}
+
 /** Apply writes in order. An update merges top-level fields into what is there; a field given as null is removed. */
 export async function applyCallWrites(writes: CallWrite[], now = new Date().toISOString(), mayWriteCode = false): Promise<{ collection: string; id: string; op: string; version: number | null }[]> {
   const out: { collection: string; id: string; op: string; version: number | null }[] = [];
@@ -99,7 +106,7 @@ export async function applyCallWrites(writes: CallWrite[], now = new Date().toIS
     }
     let data = w.data ?? {};
     if (w.op === "update") {
-      const have = await callSheetStore.get(w.collection, w.id);
+      const have = await standing(w.collection, w.id);
       const merged = { ...(have ? parse(have.body) : {}) };
       Object.entries(data).forEach(([k, v]) => {
         if (v === null) delete merged[k];
@@ -108,7 +115,7 @@ export async function applyCallWrites(writes: CallWrite[], now = new Date().toIS
       data = merged;
     } else if (w.collection === "trades" && !("own" in data)) {
       // The reader's own stop and target live on the trade under `own`: a task rewriting the trade keeps them.
-      const have = await callSheetStore.get(w.collection, w.id);
+      const have = await standing(w.collection, w.id);
       const own = have ? parse(have.body).own : undefined;
       if (own && typeof own === "object") data = { ...data, own };
     }
