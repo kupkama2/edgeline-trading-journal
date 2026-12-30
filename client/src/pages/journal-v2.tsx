@@ -90,7 +90,7 @@ function Fig({
 }) {
   return (
     <div className="min-w-0">
-      <div className={`font-mono text-base font-bold leading-none tabular-nums ${tone}`} data-testid={testId}>
+      <div className={`font-mono text-sm font-medium leading-tight tabular-nums [overflow-wrap:anywhere] sm:text-base lg:text-lg ${tone}`} data-testid={testId}>
         {value}
       </div>
       <div className="mt-1 truncate text-[11px] uppercase tracking-wide text-muted-foreground">
@@ -124,8 +124,8 @@ function FiguresStrip({ trades }: { trades: TradeWithTags[] }) {
   const card = useMemo(() => scorecard(statTrades(trades)), [trades]);
 
   return (
-    <Card className="p-3 sm:p-4" data-testid="card-figures" data-tour="journal-figures">
-      <div className="grid grid-cols-3 gap-4 sm:grid-cols-6">
+    <Card className="rounded-none border-x-0 border-y border-border bg-transparent py-3" data-testid="card-figures" data-tour="journal-figures">
+      <div className="grid grid-cols-3 gap-x-2 gap-y-4 sm:grid-cols-6">
         <Fig
           label="today"
           value={s.total ? fmtMoney(s.pnl) : "—"}
@@ -180,7 +180,7 @@ function FiguresStrip({ trades }: { trades: TradeWithTags[] }) {
           className="text-[12px] text-foreground/80 underline underline-offset-2 transition-colors hover:text-foreground hover:underline"
           data-testid="link-full-scorecard"
         >
-          the working →
+          View stats →
         </Link>
       </div>
     </Card>
@@ -254,7 +254,7 @@ export function AttentionRow({
             aria-expanded={open === "owed"}
             data-testid="chip-owed"
           >
-            {owed.length} target or stop?
+            {owed.length} {owed.length === 1 ? "outcome" : "outcomes"} to check
           </Chip>
         )}
         {missing > 0 && (
@@ -532,7 +532,7 @@ export default function JournalV2() {
 
   return (
     <div className="space-y-5">
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-xl font-bold tracking-tight">Journal</h1>
         <div className="flex items-center gap-1">
           <Button
@@ -660,7 +660,7 @@ export default function JournalV2() {
           ) : open.length === 0 ? (
             <p className="px-3 py-2 text-xs text-muted-foreground">Nothing open.</p>
           ) : (
-            <div className="space-y-1.5">
+            <div className="border-t border-border">
               {openRows(toManage)}
               {toManage.length === 0 && (
                 <p className="px-3 py-1.5 text-xs text-muted-foreground" data-testid="text-nothing-to-manage">
@@ -679,7 +679,7 @@ export default function JournalV2() {
                   {managed.length} running · majority out or risk off
                 </span>
               </div>
-              <div className="space-y-1.5 opacity-80 transition-opacity hover:opacity-100">
+              <div className="opacity-80 transition-opacity hover:opacity-100">
                 {openRows(managed.map((m) => m.t), (t) => managed.find((m) => m.t.id === t.id)?.why ?? null)}
               </div>
             </div>

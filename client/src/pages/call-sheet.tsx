@@ -203,13 +203,6 @@ export default function CallSheetPage() {
   const { tab, arg } = under.current;
   const tracking = focus && tracked(tab);
   const tabs = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const bar = tabs.current;
-    const selected = bar?.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (bar && selected && bar.scrollWidth > bar.clientWidth) {
-      bar.scrollLeft = selected.offsetLeft - (bar.clientWidth - selected.offsetWidth) / 2;
-    }
-  }, [tab]);
   const go = (t: TabId, a?: string | null) => navigate(`/calls/${t}${a ? `/${encodeURIComponent(a)}` : ""}`);
   const feed = sheet.data?.meta.feed as { lastRunAt?: string | number; lastChangeAt?: string | number } | undefined;
   const prices = sheet.prices;
@@ -258,13 +251,10 @@ export default function CallSheetPage() {
 
   return (
     <div className="mx-auto w-full max-w-[1500px] space-y-4" data-testid="page-call-sheet">
-      <header className="flex flex-wrap items-end gap-x-4 gap-y-2">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight">{tracking ? TABS.find((t) => t.id === tab)!.label : "Call sheet"}</h1>
-          {!focus && <p className="text-xs text-muted-foreground max-sm:hidden">Bias and levels from every coach, charted and tracked.</p>}
-        </div>
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <h1 className="mr-auto">{tracking ? TABS.find((t) => t.id === tab)!.label : "Call sheet"}</h1>
         {/* When each half last ran, so a quiet page is told apart from a stopped one. */}
-        <p className="ml-auto text-xs text-muted-foreground" data-testid="text-call-status">
+        <p className="text-xs text-muted-foreground max-sm:order-last max-sm:w-full" data-testid="text-call-status">
           {lastPost && <span title="Most recent Discord message received, including posts awaiting interpretation">Discord post {ago(lastPost)} · </span>}
           {(scanAge != null || !lastPost) && <span className={stale ? "font-medium text-amber-500" : ""} title="Last scheduled coach scan">
             Coach scan {ago(feed?.lastRunAt)} ·{" "}
@@ -288,12 +278,12 @@ export default function CallSheetPage() {
         )}
         {!tracking && <IntakeHealth beat={Object.values(intake?.tabs ?? {}).map(t => t.seenAt).sort().at(-1)} />}
       </header>
-      {!tracking && <div ref={tabs} className="relative flex gap-1 overflow-x-auto rounded-lg border border-border bg-muted/40 p-1 [scrollbar-width:none]" role="tablist" aria-label="Call sheet sections">
+      {!tracking && <div ref={tabs} className="section-tabs relative" role="tablist" aria-label="Call sheet sections">
         {visibleTabs.map((t) => (
-          <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} tabIndex={tab === t.id ? 0 : -1} onClick={() => go(t.id)} className={`flex shrink-0 grow items-center justify-center whitespace-nowrap rounded-md px-2 py-2 text-[13px] font-medium transition-colors ${tab === t.id ? "bg-card font-semibold text-foreground shadow-sm ring-1 ring-inset ring-border" : "text-muted-foreground hover:bg-secondary hover:text-foreground"}`} data-testid={`tab-calls-${t.id}`}>
+          <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} tabIndex={tab === t.id ? 0 : -1} onClick={() => go(t.id)} className="whitespace-nowrap" data-testid={`tab-calls-${t.id}`}>
             {t.label}
             {!focus && <kbd className="ml-2 hidden font-mono text-[11px] font-normal text-muted-foreground xl:inline">{TABS.indexOf(t) + 1}</kbd>}
-            {t.id === "videos" && newVideos > 0 && <span className="ml-1.5 text-[11px] tabular-nums text-primary">{newVideos}</span>}
+            {t.id === "videos" && newVideos > 0 && <span className="ml-1.5 font-mono text-xs text-primary">{newVideos}</span>}
           </button>
         ))}
       </div>}

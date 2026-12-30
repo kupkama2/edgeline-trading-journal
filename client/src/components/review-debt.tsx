@@ -136,22 +136,16 @@ export function ReviewTabBadge() {
  * messages about one debt is the second one being ignored.
  */
 export function ReviewDebtBanner({ pressure }: { pressure: ReviewPressure }) {
-  const focus = useLayout().version === "v5";
   const { mode, debt, shut } = pressure;
   if (mode === "off" || shut || debt.level === "clear") return null;
   const late = debt.level === "overdue";
   const quiet = debt.level === "today";
   const target = debt.next ?? dayKey(new Date());
   const name = debt.days.length ? owedDayName(debt.days[0]) : "today";
+  const count = quiet ? debt.today.length : debt.owed;
   return (
     <Card
-      className={`p-3 ${
-        late
-          ? "border-destructive/60 bg-destructive/10"
-          : quiet
-            ? "border-border bg-secondary/20"
-            : "border-amber-500/40 bg-amber-500/5"
-      }`}
+      className={`rounded-none border-0 border-l-2 bg-secondary/30 px-3 py-2 ${quiet ? "border-muted-foreground" : "border-amber-500"}`}
       data-testid="card-review-debt"
       data-level={debt.level}
     >
@@ -159,27 +153,20 @@ export function ReviewDebtBanner({ pressure }: { pressure: ReviewPressure }) {
         {quiet ? (
           <CalendarCheck className="h-4 w-4 shrink-0 text-muted-foreground" />
         ) : (
-          <CalendarClock className={`h-4 w-4 shrink-0 ${late ? "text-destructive" : "text-amber-500"}`} />
+          <CalendarClock className="h-4 w-4 shrink-0 text-amber-500" />
         )}
         <div className="min-w-0 flex-1">
-          <p
-            className={`text-sm font-semibold tracking-tight ${
-              late ? "text-destructive" : quiet ? "text-foreground" : "text-amber-500"
-            }`}
-            data-testid="text-review-debt"
-          >
-            {debtSentence(debt)}
+          <p className="text-sm font-medium" data-testid="text-review-debt">
+            {count} {count === 1 ? "trade" : "trades"} to review
+            <span className="text-muted-foreground">
+              {debt.days.length > 1 ? ` · ${debt.days.length} days` : ` · ${name}`}
+              {late && " · overdue"}
+            </span>
           </p>
-          {(!focus || (late && mode === "enforce")) && <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">
-            {quiet
-              ? "Tonight, while you still remember why. A minute a trade."
-              : late && mode === "enforce" && debt.gate
-                ? "These are past the grace. The record and the stats will stay shut until they are gone over."
-                : late && mode === "enforce"
-                  ? "Late, but from before you switched enforcement on — they lock nothing. Anything from now on will."
-                  : late
-                  ? "Every day it waits, the reasons get harder to remember and easier to invent."
-                  : "Yesterday's, while it is still yesterday."}
+          {late && mode === "enforce" && <p className="mt-0.5 text-xs text-muted-foreground">
+            {debt.gate
+              ? "Review overdue trades to unlock your record and stats."
+              : "These predate enforcement. Only new overdue trades can lock your record."}
           </p>}
         </div>
         <Button asChild size="sm" variant={quiet ? "outline" : "default"} className="h-8 shrink-0 text-[12px]">

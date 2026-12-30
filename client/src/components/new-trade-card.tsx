@@ -25,7 +25,7 @@ import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { useGuardRails } from "@/lib/prefs";
-import { ArrowDownRight, ArrowUpRight, Ban, CheckCircle2, ChevronDown, Clock3, Loader2, Skull, Sparkles } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, Ban, CheckCircle2, ChevronDown, Clock3, Loader2, Skull, Crosshair } from "lucide-react";
 import { useTrades, useMistakeTags, useStyles, useCreateTrade, useAddTradeImage, archiveDataUrl, parseScreenshot, fileToDownscaledDataUrl, analyzeRationale } from "@/lib/data";
 import { OWN_IDEA, styleName, useStyleFilter } from "@/lib/style-filter";
 import { missingRisk } from "@shared/trade-helpers";
@@ -1113,7 +1113,7 @@ export function NewTradeCard({
           className="group flex min-w-0 items-center gap-2 text-left"
           data-testid="button-toggle-entry"
         >
-          <Sparkles className="h-4 w-4 shrink-0 text-primary" />
+          <Crosshair className="h-4 w-4 shrink-0 text-primary" />
           <h2 className="text-sm font-semibold tracking-tight">
             {compact && !expanded ? "Setup" : "Log a setup"}
           </h2>

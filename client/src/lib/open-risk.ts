@@ -64,6 +64,19 @@ export function closedNow<T extends Held & { fee?: number; multiplier?: number }
 }
 
 const placesOf = (row: Held, money: Money) => (row.places ?? [row]).filter((p) => p.venue !== "test" && isProp(p.venue) === (money === "prop"));
+
+/** Display a real zero for a flat book. With only missing sources or excluded positions, show a dash instead. */
+export function openCoverage(rows: Held[], money: Money, missing: boolean) {
+  const held = rows.flatMap(row => placesOf(row, money));
+  const flat = !held.length && !missing;
+  const priced = held.filter(p => p.pnl != null && !p.old);
+  return {
+    pnl: flat || priced.length > 0,
+    pnlR: flat || priced.some(p => !!unitOf(p)),
+    risk: flat || held.some(p => riskOf(p) != null),
+  };
+}
+
 /** Several trades can share one position: they were sent to risk 1R each. */
 const tradesIn = (places: Held[]) => Math.max(1, ...places.map((p) => p.refs?.length ?? 1));
 

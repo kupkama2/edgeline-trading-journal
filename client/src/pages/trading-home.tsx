@@ -1,6 +1,6 @@
 import { waitingPlans, waitingSetId } from "@/lib/waiting-plans";
 import { oneTrade, placeName, riskOf, unguarded } from "@/lib/one-trade";
-import { HOME_FILTERS, moneyOf, listed, closedNow, openPnl, openRisk, stillOn, type HomeFilter, type Venue } from "@/lib/open-risk";
+import { HOME_FILTERS, moneyOf, listed, closedNow, openCoverage, openPnl, openRisk, stillOn, type HomeFilter, type Venue } from "@/lib/open-risk";
 import { OpenSums } from "@/components/open-sums";
 import { feeOf, type Board } from "@shared/accounts";
 import { PROPR_FEE } from "@shared/propr";
@@ -18,7 +18,7 @@ import { plannedRisk, positionLedger } from "@shared/fills";
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
-import { ArrowDown, ArrowDownUp, ArrowUp, ArrowUpRight, BookOpen, ChartCandlestick, ChevronDown, ChevronRight, Plus } from "lucide-react";
+import { ArrowDown, ArrowDownUp, ArrowUp, ArrowUpRight, ChevronDown, ChevronRight, Plus } from "lucide-react";
 import { HEALTH_LABELS, journalHealth } from "@shared/health";
 import { useAccountSettings, useAllTrades, useMarks, useTrades } from "@/lib/data";
 import { useOrderMids } from "@/lib/order-mids";
@@ -53,9 +53,11 @@ const closes = (o: Book["orders"][number]) => o.closePosition || o.reduceOnly ||
 const tone = (v?: number | null) => !v ? "" : v > 0 ? "text-gain" : "text-loss";
 const marketLink = (symbol: string, account: string, side: string) =>
   "/terminal/" + [symbol, account, side].map(encodeURIComponent).join("/");
-const panel = "min-w-0 overflow-hidden rounded-xl border border-card-border bg-card";
-const title = "px-4 py-3 text-sm font-semibold";
-const link = "inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-2 text-xs font-medium hover:bg-secondary";
+const panel = "min-w-0 border-t border-foreground/30";
+const title = "font-display text-lg font-semibold leading-6";
+const link = "inline-flex min-h-9 items-center gap-1 text-[13px] font-medium text-primary underline-offset-4 hover:underline";
+const columns = "grid min-w-0 items-start gap-5 lg:grid-cols-2 lg:gap-7";
+const figure = "mt-1 block font-mono text-base font-medium leading-6 tabular-nums [overflow-wrap:anywhere]";
 
 /** An open trade without a stop says so in red. Nothing is claimed while a source is missing or loading, for an order not yet filled, or with a trailing stop on. */
 function Risk({ row: r, partial }: { row: Row; partial: boolean }) {
@@ -94,7 +96,7 @@ function BookRows({ rows: given, fold: [unfolded, toggle], alone, venueOf, filte
   const Turn = sort?.desc ? ArrowDown : ArrowUp;
   const head = (key: SortBy, label: ReactNode, side: string) => (
     <span className={side}>
-      <button type="button" title={"Sort by " + SORTS[key]} onClick={() => by(nextSort(sort, key))} className={`inline-flex items-center gap-0.5 hover:text-foreground ${sort?.by === key ? "text-foreground" : ""}`}>
+      <button type="button" title={"Sort by " + SORTS[key]} onClick={() => by(nextSort(sort, key))} className={`inline-flex min-h-9 items-center gap-0.5 hover:text-foreground ${sort?.by === key ? "text-foreground" : ""}`}>
         {label}{sort?.by === key && <Turn size={11}/>}
       </button>
     </span>
@@ -106,16 +108,19 @@ function BookRows({ rows: given, fold: [unfolded, toggle], alone, venueOf, filte
   const layout = tradeGrid;
   return (
     <section className={`${panel} ${wide || alone ? "lg:col-span-full" : ""} ${first ? "lg:order-first" : ""}`} aria-label={name}>
-      <div className="flex items-center justify-between">
-        <h2 className="min-w-0 flex-1 text-sm font-semibold">
-          <button type="button" data-fold aria-expanded={unfolded} onClick={() => { setPicked(undefined); toggle(); }} className="flex w-full items-center gap-1.5 px-4 py-3 text-left">
-            <Chevron size={14} className="shrink-0 text-muted-foreground"/>
-            {name} <span className="font-normal text-muted-foreground">{loading ? "…" : rows.length}</span>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className={`min-w-0 flex-1 ${title}`}>
+          <button type="button" data-fold aria-expanded={unfolded} onClick={() => { setPicked(undefined); toggle(); }} className="flex min-h-12 w-full items-center gap-2 text-left hover:text-primary">
+            <Chevron size={15} className="shrink-0 text-muted-foreground"/>
+            {name} <span className="font-mono text-[13px] font-normal text-muted-foreground">{loading ? "…" : rows.length}</span>
           </button>
         </h2>
-        {unfolded && !!rows.length && <span className={`hidden text-[11px] text-muted-foreground sm:inline ${rows.length > 1 ? "" : "mr-5"}`}>● Now　│ Entry</span>}
+        {unfolded && !!rows.length && <span className="hidden items-center gap-1.5 text-xs text-muted-foreground sm:inline-flex">
+          <span className="size-2 rounded-full bg-foreground" />Now
+          <span className="ml-2 h-3 w-px bg-foreground" />Entry
+        </span>}
         {unfolded && rows.length > 1 && <DropdownMenu>
-          <DropdownMenuTrigger data-fold aria-label={`Sort ${name}`} className="ml-3 mr-2 inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground sm:mr-3">
+          <DropdownMenuTrigger data-fold aria-label={`Sort ${name}`} className="inline-flex min-h-9 items-center gap-1 px-1 text-xs text-muted-foreground hover:text-foreground sm:ml-2">
             {sort ? <>{SORTS[sort.by]}<Turn size={12}/></> : <><ArrowDownUp size={12}/>Sort</>}
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
@@ -125,12 +130,12 @@ function BookRows({ rows: given, fold: [unfolded, toggle], alone, venueOf, filte
         </DropdownMenu>}
       </div>
       {!unfolded ? null : !rows.length ? (
-        <p className="border-t border-border px-4 py-4 text-sm text-muted-foreground">
+        <p className="border-t border-border py-3 text-sm text-muted-foreground">
           {loading ? "Checking accounts…" : partial ? "No entries from available accounts." : orders ? "No trades waiting to fill." : "No open positions."}
         </p>
       ) : (
         <>
-          <div className={`${layout} bg-secondary/40 py-2 text-xs text-muted-foreground`}>
+          <div className={`${layout} border-y border-border bg-secondary/30 text-xs text-muted-foreground`}>
             {head("market", "Market", "text-left")}
 
             <span className="text-center max-sm:hidden">Stop · Entry · Target</span>
@@ -147,18 +152,17 @@ function BookRows({ rows: given, fold: [unfolded, toggle], alone, venueOf, filte
               return (
                 <div key={r.key}>
                   <button type="button" onPointerEnter={() => warmRow(c, !!orders)} onFocus={() => warmRow(c, !!orders)} aria-expanded={active} onClick={() => setPicked(active ? undefined : r.key)}
-                    className={`${layout} py-2.5 text-xs tabular-nums hover:bg-secondary/40 sm:text-sm ${active ? "bg-secondary/50" : ""}`}>
-                    <span className="flex min-w-0 items-center gap-1 text-left">
-                      <SymbolIcon symbol={r.market} size={25}/>
+                    className={`${layout} min-h-14 py-2.5 text-xs tabular-nums hover:bg-secondary/40 sm:text-sm ${active ? "bg-secondary/50" : ""}`}>
+                    <span className="flex min-w-0 items-center gap-2 text-left">
+                      <SymbolIcon symbol={r.market} size={22}/>
                       <span className="min-w-0">
                         <span className="flex flex-wrap items-center gap-x-2">
-                          <b className="truncate">{r.market}</b>
-                          <span className={`text-xs capitalize ${r.side === "long" || r.side === "buy" ? "text-gain" : "text-loss"}`}>{r.side}</span>
-                          <ChartCandlestick size={14} className="hidden text-muted-foreground sm:max-lg:block xl:block"/>
+                          <b className="truncate text-sm font-semibold">{r.market}</b>
+                          <span className={`text-xs font-medium capitalize ${r.side === "long" || r.side === "buy" ? "text-gain" : "text-loss"}`}>{r.side}</span>
                         </span>
                         <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-[11px]">
                           {openedOn(r, board).map((by) => <span key={by.who} className="flex min-w-0 items-center gap-1.5">
-                            <span className="text-foreground/80">{by.who}</span>
+                            <span className="min-w-0 truncate text-muted-foreground" title={by.who}>{by.who}</span>
                             <span className="flex min-w-0 items-center gap-1 text-muted-foreground">{by.where.map((name) => <AccountLogo key={name} name={name} venue={venueOf(name)}/>)}</span>
                           </span>)}
                         </span>
@@ -168,14 +172,14 @@ function BookRows({ rows: given, fold: [unfolded, toggle], alone, venueOf, filte
                       <TradeRange entry={r.price} mark={r.mark} stop={r.stop} target={r.target}
                         waiting={orders} entries={r.entries?.map(e => e.price)} short={r.short ?? r.side === "short"} />
                     </span>
-                    {orders ? <span>
+                    {orders ? <span className="font-mono">
                       <EntryGap entry={r.price} mark={r.mark} />
                       {(r.entries?.length ?? 0) > 1 && <span className="ml-1 text-[11px] text-muted-foreground" title={`${r.entries!.length} entries, the nearest shown`}>×{r.entries!.length}</span>}
-                    </span> : <span>
-                      <b className={tone(r.pnl)}>{r.pnl == null ? "—" : fmtMoney(r.pnl)}</b>
+                    </span> : <span className="font-mono">
+                      <b className={`font-medium ${tone(r.pnl)}`}>{r.pnl == null ? "—" : fmtMoney(r.pnl)}</b>
                       <span className={`block text-xs ${tone(r.r)}`}>{r.r == null ? "—" : fmtR(r.r)}</span>
                     </span>}
-                    <span className="font-medium" title={orders ? "Estimated risk if all entries fill, before costs" : "Estimated result at the current stop, before costs"}><Risk row={r} partial={partial || loading}/></span>
+                    <span className="font-mono font-medium" title={orders ? "Estimated risk if all entries fill, before costs" : "Estimated result at the current stop, before costs"}><Risk row={r} partial={partial || loading}/></span>
                   </button>
                   {active && (
                     <TradeExpansion symbol={r.market} onClose={() => setPicked(undefined)}>
@@ -188,12 +192,12 @@ function BookRows({ rows: given, fold: [unfolded, toggle], alone, venueOf, filte
                           fallback={<p className="p-3 text-xs text-muted-foreground">No chart available for this market.</p>}/>
                       </Suspense>
                       {r.places && <div className="divide-y divide-border/60 text-xs tabular-nums" data-testid="home-places">
-                        {r.places.map((p) => <div key={p.key} className="flex items-center gap-x-4 py-2">
+                        {r.places.map((p) => <div key={p.key} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2">
                           <span className="w-24 font-medium">{placeName(p.source)}</span>
                           <span className="text-muted-foreground">{openedOf(p, board).who}</span>
                           <span className={tone(p.pnl)}>{p.pnl == null ? "—" : fmtMoney(p.pnl)}</span>
                           <span title="Estimated result at the current stop, before costs"><Risk row={p} partial={partial}/></span>
-                          <Link className="ml-auto text-sky-400 underline-offset-2 hover:underline" href={p.href}>Manage</Link>
+                          <Link className={`${link} ml-auto`} href={p.href}>Manage</Link>
                         </div>)}
                       </div>}
                       <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
@@ -203,7 +207,7 @@ function BookRows({ rows: given, fold: [unfolded, toggle], alone, venueOf, filte
                         {r.initialRisk != null && <span title="Basis for R">Initial risk {fmtAmount(r.initialRisk)}</span>}
                         {!r.places && !r.management && !orders && r.source.startsWith("Propr") && <span>Read-only chart · manage in Propr</span>}
                         {size != null && !r.initialRisk && <span>Size {number(size)}</span>}
-                        <Link className={`${link} ml-auto text-foreground`} href={r.places ? "/calls/accounts" : r.href}>
+                        <Link className={`${link} ml-auto`} href={r.places ? "/calls/accounts" : r.href}>
                           {r.places ? "Open Accounts" : r.href.startsWith("/terminal") ? "Open Terminal" : r.href === "/calls/propr" && r.source !== OWNIT ? "Open Propr" : r.source === COACHES_HL ? "Open Hyperliquid" : r.source === OWNIT ? "Open Ownit" : "View trade"} <ArrowUpRight size={14}/>
                         </Link>
                       </div>
@@ -461,7 +465,16 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
   const shown = positions.filter((r) => listed(filter, r.venue, !!r.copied));
   const pendingOrders = orders.filter((r) => listed(filter, r.venue, !!r.copied));
   const { open, plans, waiting, unmatched } = bookOf(shown, pendingOrders, board);
-  const sums = (["real", "prop"] as const).filter((m) => (m === "prop" ? hasProp && ["All", "Prop", OWNIT].includes(filter) : !["Prop", OWNIT].includes(filter))).map((money) => ({ money, missing: silent.filter((x) => listed(money === "prop" ? "Prop" : "Personal", x.venue) && (listed(filter, x.venue) || x.name === "Journal")).map((x) => x.name), risk: openRisk(open, money), pnl: openPnl(open, money) }));
+  const sums = (["real", "prop"] as const)
+    .filter(m => m === "prop" ? hasProp && ["All", "Prop", OWNIT].includes(filter) : !["Prop", OWNIT].includes(filter))
+    .map(money => {
+      const missing = silent.filter(x => listed(money === "prop" ? "Prop" : "Personal", x.venue) &&
+        (listed(filter, x.venue) || x.name === "Journal")).map(x => x.name);
+      return {
+        money, missing, coverage: openCoverage(open, money, missing.length > 0),
+        risk: openRisk(open, money), pnl: openPnl(open, money),
+      };
+    });
   const charted = open.some((r) => r.key === openPicked) || waiting.some((r) => r.key === waitingPicked);
   usePositionBars(terminal && !isPublic, shown.map(onChart), plans.map(onChart));
   const partial = otherIssues(issues.filter((x) => x !== "Prices" && x !== "Accounts"), !!ownit);
@@ -473,50 +486,56 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
   const props = { alone, venueOf, filter, board, loading, partial, open: terminal ? { account: accounts[0]?.name } : undefined };
   if (isPublic) return <div className="space-y-4"><h1>Home</h1><p>Account details are hidden in public mode.</p><Link className={link} href="/journal">Journal</Link></div>;
   return (
-    <div className="space-y-4" data-testid="trading-home">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-bold">Home</h1>
-        <div className="flex flex-wrap gap-2">
-          <Link className={link} href="/journal"><BookOpen size={15}/>Journal</Link>
-          <Link className={link} href="/journal/log"><Plus size={15}/>Log trade</Link>
+    <div className="space-y-5 lg:space-y-7" data-testid="trading-home">
+      <div className={columns}>
+        <div className="min-w-0 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h1 className="font-display text-2xl font-semibold">Home</h1>
+            <div className="flex items-center gap-4">
+              <Link className={link} href="/journal">Journal <ArrowUpRight size={14}/></Link>
+              <Link className="inline-flex min-h-9 items-center gap-1 rounded-sm bg-primary px-3 text-[13px] font-semibold text-primary-foreground hover:bg-primary/90" href="/journal/log"><Plus size={15}/>Log trade</Link>
+            </div>
+          </div>
+          <div role="group" aria-label="Filter positions and orders" className="flex flex-wrap gap-x-4 sm:gap-x-5">
+            {filters.map((f) => <button key={f} type="button" aria-pressed={f === filter} onClick={() => setFilter(f)} className={`min-h-10 border-b-2 text-[13px] font-medium ${f === filter ? "border-primary" : "border-transparent text-muted-foreground hover:text-foreground"}`}>{f}</button>)}
+          </div>
         </div>
+        <OpenSums loading={loading || unsummed} sums={sums}/>
       </div>
-      <div role="group" aria-label="Filter positions and orders" className="flex gap-1">
-        {filters.map((f) => <button key={f} type="button" aria-pressed={f === filter} onClick={() => setFilter(f)} className={`rounded-md px-3 py-1.5 text-xs font-medium ${f === filter ? "bg-secondary" : "text-muted-foreground hover:text-foreground"}`}>{f}</button>)}
-      </div>
-      <OpenSums loading={loading || unsummed} sums={sums}/>
       <ExecutionHealth board={board}/>
       {old && <p role="status" className="text-xs text-amber-500" data-testid="ownit-age">{old}</p>}
       {unsure.length > 0 && <p role="status" className="text-xs text-amber-500">Data may be incomplete or out of date for {unsure.join(", ")}.</p>}
-      <div className="grid items-start gap-4 lg:grid-cols-2">
+      <div className={columns}>
         <BookRows rows={open} fold={[openFold[0], () => { if (!charted) setWaitingLeads(false); openFold[1](); }]} picked={openPicked} setPicked={(key) => { if (!charted && !alone) setWaitingLeads(false); setOpenPicked(key); }} {...props}/>
         <BookRows rows={waiting} orders fold={[waitingFold[0], () => { if (!charted) setWaitingLeads(true); waitingFold[1](); }]} picked={waitingPicked} setPicked={(key) => { if (!charted && !alone) setWaitingLeads(true); setWaitingPicked(key); }} first={waitingLeads && (charted || alone)} {...props}/>
       </div>
       {!!unmatched.length && <details className={panel}>
-        <summary className="cursor-pointer px-4 py-3 text-sm hover:bg-secondary">Unlinked orders ({unmatched.length})</summary>
+        <summary className={`${title} cursor-pointer py-3 hover:text-primary`}>Unlinked orders <span className="ml-1 font-mono text-[13px] font-normal text-muted-foreground">{unmatched.length}</span></summary>
         {unmatched.map(o => <Link key={o.key} className="flex flex-wrap gap-3 px-4 py-2 text-xs hover:bg-secondary" href={o.href}>
           <b>{o.market}</b> {o.side} · {orderName(o.kind)} · {number(o.price)} · {o.source} ↗
         </Link>)}
       </details>}
-      <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
+      <div className={columns}>
         <section className={panel}>
-          <div className="flex items-center justify-between pr-4"><h2 className={title}>Performance</h2><Link className="text-xs text-muted-foreground hover:underline" href="/stats">Stats ↗</Link></div>
-          <div className="grid grid-cols-2 gap-4 border-t border-border px-4 py-4 text-xs text-muted-foreground sm:grid-cols-4">
-            <div>Chapter P&amp;L<b className={`mt-1 block text-lg ${tone(stats.totalPnL)}`}>{stats.count ? fmtMoney(stats.totalPnL) : "—"}</b></div>
-            <div>Closed trades<b className="mt-1 block text-lg text-foreground">{journal.data ? stats.count : "—"}</b></div>
-            <div>Win rate<b className="mt-1 block text-lg text-foreground">{stats.measured ? Math.round(stats.winRate * 100) + "%" : "—"}</b></div>
-            <div>Propr today<b className={`mt-1 block text-lg ${tone(live?.day)}`}>{live?.day == null ? "—" : fmtMoney(live.day)}</b></div>
-          </div>
+          <div className="flex min-h-12 items-center justify-between"><h2 className={title}>Performance</h2><Link className={link} href="/stats">Stats <ArrowUpRight size={14}/></Link></div>
+          <dl className="grid grid-cols-2 gap-3 border-t border-border py-3 text-xs [&_dt]:text-muted-foreground sm:grid-cols-[1.4fr_1fr_0.8fr_1.2fr]">
+            <div><dt>Chapter P&amp;L</dt><dd className={`${figure} ${tone(stats.totalPnL)}`}>{stats.count ? fmtMoney(stats.totalPnL) : "—"}</dd></div>
+            <div><dt>Closed trades</dt><dd className={figure}>{journal.data ? stats.count : "—"}</dd></div>
+            <div><dt>Win rate</dt><dd className={figure}>{stats.measured ? Math.round(stats.winRate * 100) + "%" : "—"}</dd></div>
+            <div><dt>Propr today</dt><dd className={`${figure} ${tone(live?.day)}`}>{live?.day == null ? "—" : fmtMoney(live.day)}</dd></div>
+          </dl>
         </section>
         <section className={panel}>
-          <h2 className={title}>Personal journal</h2>
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border p-4 text-sm">
-            <span>{!journal.data ? "Journal unavailable" : missing.length ? `${missing.length} closed ${missing.length === 1 ? "trade" : "trades"} to review` : "All closed trades reviewed"}</span>
+          <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-2">
+            <h2 className={title}>Personal journal</h2>
             <Link href={missing.length ? "/journal/review" : "/journal"} className={link}>{missing.length ? "Review trades" : "View journal"} <ArrowUpRight size={14}/></Link>
           </div>
+          <p className="border-t border-border py-3 text-sm">{!journal.data ? "Journal unavailable" : missing.length ? `${missing.length} closed ${missing.length === 1 ? "trade" : "trades"} to review` : "All closed trades reviewed"}</p>
           {gaps.length > 0 && (
-            <div className="flex flex-wrap gap-2 px-4 pb-4">
-              {gaps.map((g) => <Link key={g.kind} href={`/trade/${g.trades[0].id}/edit`} title={HEALTH_LABELS[g.kind].why} className="rounded bg-secondary px-2 py-1 text-xs hover:underline">{g.trades.length} · {HEALTH_LABELS[g.kind].title}</Link>)}
+            <div className="divide-y divide-border/60 border-t border-border/60">
+              {gaps.map((g) => <Link key={g.kind} href={`/trade/${g.trades[0].id}/edit`} title={HEALTH_LABELS[g.kind].why} className="flex min-h-10 items-center justify-between gap-3 text-[13px] hover:text-primary">
+                {HEALTH_LABELS[g.kind].title}<span className="font-mono tabular-nums">{g.trades.length}</span>
+              </Link>)}
             </div>
           )}
         </section>

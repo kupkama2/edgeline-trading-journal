@@ -1,6 +1,6 @@
 import { coachInterval } from "@shared/coach-interval";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { CANDLE_DOWN, CANDLE_UP } from "@/lib/chart-theme";
+import { PRICE_FONT, CANDLE_DOWN, CANDLE_UP } from "@/lib/chart-theme";
 import { CandlestickSeries, ColorType, CrosshairMode, LineSeries, LineStyle, createChart, createSeriesMarkers, type AutoscaleInfo, type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type Time, type SeriesMarker, type SeriesType, type UTCTimestamp } from "lightweight-charts";
 import type { CandleDoc } from "@shared/call-sheet";
 import { aggregateBars } from "@shared/call-sheet-desk";
@@ -484,7 +484,7 @@ function CallChartNow({
     offRef.current = off;
     const chart = createChart(host, {
       autoSize: true,
-      layout: { background: { type: ColorType.Solid, color: colors.bg }, textColor: colors.text, fontSize: 11 },
+      layout: { background: { type: ColorType.Solid, color: colors.bg }, textColor: colors.text, fontFamily: PRICE_FONT, fontSize: 11 },
       grid: { vertLines: { color: colors.grid }, horzLines: { color: colors.grid } },
       rightPriceScale: { borderColor: colors.grid, scaleMargins: { top: 0.12, bottom: 0.12 } },
       timeScale: { borderColor: colors.grid, timeVisible: !daily, secondsVisible: false },

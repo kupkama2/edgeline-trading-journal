@@ -1006,7 +1006,7 @@ export function TradeBody({
       <div
         className={`flex flex-wrap items-center gap-2 ${
           onDismiss
-            ? "sticky top-14 z-20 -mx-3 -mt-3 border-b border-border/70 bg-card/95 px-3 py-2 backdrop-blur sm:-mx-4 sm:-mt-4 sm:px-4"
+            ? "sticky top-14 z-20 -mx-3 -mt-3 border-b border-border bg-card px-3 py-2 sm:-mx-4 sm:-mt-4 sm:px-4"
             : "pr-8"
         }`}
         data-testid={`trade-header-${trade.id}`}
@@ -1025,12 +1025,12 @@ export function TradeBody({
           )}
           {trade.direction}
         </span>
-        <h1 className="min-w-0 font-mono text-xl font-bold tracking-tight"><SymbolIcon symbol={trade.symbol} size={20} />{trade.symbol}</h1>
-        <Badge variant="outline" className="text-[11px] uppercase">
+        <h1 className="min-w-0 font-display text-2xl font-semibold leading-tight [overflow-wrap:anywhere]"><SymbolIcon symbol={trade.symbol} size={20} />{trade.symbol}</h1>
+        <span className="border-l border-border pl-2 text-xs font-medium capitalize text-muted-foreground">
           {trade.status}
-        </Badge>
+        </span>
         {trade.account && (
-          <span className="max-w-full text-xs text-muted-foreground">{trade.account}</span>
+          <span className="max-w-full text-xs text-muted-foreground [overflow-wrap:anywhere]">{trade.account}</span>
         )}
         <StyleChip styleId={trade.styleId} />
         {/* The verdict on the entry, flippable here because this is where a
@@ -1044,7 +1044,7 @@ export function TradeBody({
               ? "In the tilt book — click to put it back in the plan"
               : "Mark as tilt: it should not have been taken"
           }
-          className={`flex shrink-0 items-center gap-1 rounded-full border min-h-8 px-2.5 py-0.5 text-[12px] sm:min-h-0 sm:px-1.5 sm:text-[11px] transition-colors ${
+          className={`flex shrink-0 items-center gap-1 rounded-md border min-h-8 px-2.5 py-0.5 text-[12px] sm:min-h-0 sm:px-1.5 sm:text-[11px] transition-colors ${
             trade.tilt
               ? "border-primary/50 bg-primary/10 text-primary"
               : "border-border text-muted-foreground hover:border-primary/50 hover:text-primary"
@@ -1071,7 +1071,7 @@ export function TradeBody({
                 ? "Traded well — click to take it back"
                 : "Mark as traded well: waited for it, sized it, left it alone. Whatever it paid."
             }
-            className={`flex shrink-0 items-center gap-1 rounded-full border min-h-8 px-2.5 py-0.5 text-[12px] sm:min-h-0 sm:px-1.5 sm:text-[11px] transition-colors ${
+            className={`flex shrink-0 items-center gap-1 rounded-md border min-h-8 px-2.5 py-0.5 text-[12px] sm:min-h-0 sm:px-1.5 sm:text-[11px] transition-colors ${
               trade.wellTraded
                 ? "border-amber-500/50 bg-amber-500/10 text-amber-400"
                 : "border-border text-muted-foreground hover:border-amber-500/50 hover:text-amber-400"
@@ -1094,7 +1094,7 @@ export function TradeBody({
               ? "Traded poorly — click to take it back"
               : "Mark as traded poorly: chased it, sized it wrong, managed it badly. Whatever it paid."
           }
-          className={`flex shrink-0 items-center gap-1 rounded-full border min-h-8 px-2.5 py-0.5 text-[12px] sm:min-h-0 sm:px-1.5 sm:text-[11px] transition-colors ${
+          className={`flex shrink-0 items-center gap-1 rounded-md border min-h-8 px-2.5 py-0.5 text-[12px] sm:min-h-0 sm:px-1.5 sm:text-[11px] transition-colors ${
             trade.tradedPoorly
               ? "border-orange-500/50 bg-orange-500/10 text-orange-400"
               : "border-border text-muted-foreground hover:border-orange-500/50 hover:text-orange-400"
@@ -1141,7 +1141,7 @@ export function TradeBody({
                 ? "Logged as a scalp — click to read it from its prices instead"
                 : "Treat this as a scalp: a result rather than a set of prices"
             }
-            className={`flex shrink-0 items-center gap-1 rounded-full border min-h-8 px-2.5 py-0.5 text-[12px] sm:min-h-0 sm:px-1.5 sm:text-[11px] transition-colors ${
+            className={`flex shrink-0 items-center gap-1 rounded-md border min-h-8 px-2.5 py-0.5 text-[12px] sm:min-h-0 sm:px-1.5 sm:text-[11px] transition-colors ${
               trade.scalp
                 ? "border-amber-500/40 bg-amber-500/10 text-amber-400"
                 : "border-border text-muted-foreground hover:border-amber-500/40 hover:text-amber-400"
@@ -1171,7 +1171,7 @@ export function TradeBody({
                 ? "Entered at market: took liquidity (a market order, a stop, or a limit through the book). Click to clear."
                 : "How was it entered? Click to mark it a limit entry; again for market."
           }
-          className={`flex shrink-0 items-center gap-1 rounded-full border min-h-8 px-2.5 py-0.5 text-[12px] sm:min-h-0 sm:px-1.5 sm:text-[11px] transition-colors ${
+          className={`flex shrink-0 items-center gap-1 rounded-md border min-h-8 px-2.5 py-0.5 text-[12px] sm:min-h-0 sm:px-1.5 sm:text-[11px] transition-colors ${
             trade.entryType === "limit"
               ? "border-sky-500/50 bg-sky-500/10 text-sky-400"
               : trade.entryType === "market"
@@ -1955,7 +1955,7 @@ export function TradeBody({
                   .map((f) => (
                     <li
                       key={f.id}
-                      className="flex flex-wrap items-center gap-2 rounded-md border border-border/60 px-2.5 py-1.5 text-xs"
+                      className="flex flex-wrap items-center gap-2 border-b border-border/60 py-2 text-xs"
                       data-testid={`view-fill-${f.id}`}
                     >
                       <Badge

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { callsByVideo, videoLookup, videoSearch } from "../client/src/components/call-sheet/video-library";
+import { callsByVideo, extraSignals, videoLookup, videoSearch } from "../client/src/components/call-sheet/video-library";
 
 import type { CallDoc } from "../shared/call-sheet-view";
 import type { VideoDoc } from "../shared/call-sheet-stats";
@@ -18,6 +18,15 @@ const call = { source, date, id: "call", format: "video", items: [{ instrument: 
 const linked = { ...call, link: "https://www.youtube.com/watch?v=ZYXWVUTSRQP&t=123s" };
 
 describe("Video sources", () => {
+  it("only elides signals already visible with their stored call", () => {
+    const row = { instrument: "ABC", bias: "long", context: "Wait for reclaim" };
+    const same = { ...stream.signals[0], bias: row.bias };
+    const others = [{ ...same, bias: "short" }, { ...same, text: "Wait for breakout" }, { ...same, instrument: "XYZ" }, { text: row.context }];
+    expect(extraSignals([same, ...stream.signals, ...others], [row])).toEqual(others);
+    expect(extraSignals([same], [])).toEqual([same]);
+    expect(extraSignals(undefined, [row])).toEqual([]);
+  });
+
   it("finds the edit despite a different URL format or earlier stream", () => {
     const videos = [other, stream];
     expect(videoForCall(linked, videos)).toBe(stream);
