@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe,expect,it } from "vitest";
-import { approach, canNotify, distanceToDeep, evidence, guidesFromChart, keepClear, reachedDeep, reactions, reviewResult, scanFresh } from "../shared/drawing-continuations";
+import { drawingMatches, approach, canNotify, distanceToDeep, evidence, guidesFromChart, keepClear, reachedDeep, reactions, reviewResult, scanFresh } from "../shared/drawing-continuations";
 import { firstPullback } from "../shared/retracement-assist";
 
 const ms = 60_000;
@@ -51,6 +51,15 @@ describe("chart drawings as independent evidence",()=>{
     expect(guides[0].range).toMatchObject({from:ms,to:3*ms});
     expect(reactions(bars,guides).every(r=>r.t>3*ms)).toBe(true);
     expect(guidesFromChart(JSON.stringify([vwap,profile]),bars.map(b=>({...b,v:undefined})),"1m",ms)).toEqual([]);
+  });
+  it("shows a profile once, nearest first, with the original anchors and no duplicate move", () => {
+    const [f] = read(fib);
+    const [p] = read(profile);
+    const near = [{...p,price:100.04}, {...p,name:"≈ POC",price:99.99}, {...f,price:100}, {...p,id:"far",price:102}];
+    expect(drawingMatches(near,100,leg)).toMatchObject([{label:"≈ POC",since:ms,until:3*ms}]);
+    expect(drawingMatches(near,100)[0]).toEqual({label:"Fib .786",since:ms,until:3*ms,price:100,bps:0});
+    expect(drawingMatches(near,100)[1].bps).toBeCloseTo(-1);
+    expect(drawingMatches([{...f,price:100},{...f,id:"redrawn",price:100}],100)).toHaveLength(1);
   });
   it("keeps a horizontal line drawn right of the last candle",()=>{
     expect(evidence(read({...line,points:[point(8,102.2)]}),leg,102.14).map(g=>g.name)).toEqual(["Line"]);

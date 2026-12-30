@@ -34,6 +34,7 @@ import { parseTerminalRef, rAt } from "@shared/terminal";
 import { isReviewed } from "@shared/review";
 import { isHand, type Desk } from "@shared/propr-desk";
 import { COACHES_HL, coachRows, coachTrade, coachesStale, type HlCoachLive } from "@/lib/coach-rows";
+import { ExecutionHealth } from "@/components/execution-health";
 import { OWNIT, otherIssues, ownitAge, ownitListed, ownitMarked, ownitRows, ownitStale } from "@/lib/ownit-rows";
 import { useFollow } from "@/components/ownit-runner";
 import { AccountLogo, type Venue as Logo } from "@/components/account-logo";
@@ -484,6 +485,7 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
         {filters.map((f) => <button key={f} type="button" aria-pressed={f === filter} onClick={() => setFilter(f)} className={`rounded-md px-3 py-1.5 text-xs font-medium ${f === filter ? "bg-secondary" : "text-muted-foreground hover:text-foreground"}`}>{f}</button>)}
       </div>
       <OpenSums loading={loading || unsummed} sums={sums}/>
+      <ExecutionHealth board={board}/>
       {old && <p role="status" className="text-xs text-amber-500" data-testid="ownit-age">{old}</p>}
       {unsure.length > 0 && <p role="status" className="text-xs text-amber-500">Data may be incomplete or out of date for {unsure.join(", ")}.</p>}
       <div className="grid items-start gap-4 lg:grid-cols-2">

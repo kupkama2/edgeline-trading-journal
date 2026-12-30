@@ -18,6 +18,7 @@
 import type { Express, NextFunction, Request, Response } from "express";
 import fs from "node:fs";
 import path from "node:path";
+import { registerTourReplays } from "./tour-replays";
 import { accounts, storageFor } from "./storage";
 import { hlInfo } from "./hyperliquid";
 import { parseScreenerCandles, type ScreenerCandle } from "@shared/screener";
@@ -169,6 +170,7 @@ export const landing = (to: unknown, tour?: unknown): string => {
 
 /** The door: /demo and /api/auth/demo sign a visitor into the demo journal. Registered before the sign-in wall. */
 export function registerDemoDoor(app: Express): void {
+  registerTourReplays(app, demoEnabled);
   const enter = async (req: Request, res: Response) => {
     if (!demoEnabled()) return res.status(404).send("Not found");
     try {

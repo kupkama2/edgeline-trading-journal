@@ -4,6 +4,7 @@ import { contextLine, parseEntryContext } from "@shared/entry-context";
 import type { TradeWithTags } from "@shared/schema";
 import { evidenceGroups, evidenceLabels, pairedResult } from "@/lib/trade-evidence";
 import { SymbolIcon } from "./symbol-icon";
+import { ExecutionRead } from "./execution-read";
 import { ManagementCard } from "./management-card";
 
 const Chart=lazy(()=>import("./trade-chart").then(m=>({default:m.TradeChart})));
@@ -13,10 +14,11 @@ export function EntryReason({trade:t}:{trade:TradeWithTags}) {
   const labels=evidenceLabels(t);
   const line=c && c.side===t.direction && contextLine(c);
   const evidence=labels.filter(l=>!l.includes(" + ") && (!l.endsWith(" retracement") || !c?.setup?.touch));
-  if (!evidence.length && !line && !t.rationale) return null;
+  if (!evidence.length && !line && !t.rationale) return <ExecutionRead trade={t}/>;
   return <section className="space-y-1 text-xs leading-relaxed [overflow-wrap:anywhere]">
     {(line || evidence.length>0) && <p className="text-muted-foreground"><span className="font-medium text-foreground">At placement</span>
       {" · "}{evidence.length ? [c?.tf,...evidence].filter(Boolean).join(" · ") : line}</p>}
+    <ExecutionRead trade={t}/>
     {t.rationale && <p className="whitespace-pre-line">{t.rationale}</p>}
   </section>;
 }
