@@ -1,5 +1,5 @@
 import type { Request, Response } from "express";
-import { boardOf, hlView, joinHand, liveView, ownitView, type AccountView, type Board, type Call, type HandTrade, type Said } from "@shared/accounts";
+import { boardOf, hlView, joinHand, liveView, ownitView, withOf, type AccountView, type Board, type Call, type HandTrade, type Said } from "@shared/accounts";
 import type { CoachTrade } from "@shared/call-sheet-view";
 import { positionLedger } from "@shared/fills";
 import { positionQty } from "@shared/metrics";
@@ -77,10 +77,16 @@ export async function accountsRoute(_req: Request, res: Response) {
   if (hl) views.push(hlView(hl, coachHlOn(), now));
   // It is shown once something of it was read.
   if (ownit.account || ownit.own) views.push(ownitView(ownit, now, live));
-  const all = joinHand(views, [...hand, ...(hl ? hlHand(hl, coachHlOn(), now) : []), ...ownitHand(ownit, now)], await readCalls(now, new Set([...Object.values(before), ...Object.values(said).filter((x) => x != null)])), said, before);
+  const calls = await readCalls(now, new Set([...Object.values(before), ...Object.values(said).filter((x) => x != null)]));
+  const all = joinHand(views, [...hand, ...(hl ? hlHand(hl, coachHlOn(), now) : []), ...ownitHand(ownit, now)], calls, said, before);
   if (Object.entries(all.found).some(([ref, row]) => before[ref] !== row)) await keep(FOUND, { ...before, ...all.found });
   const board = boardOf(all.views, all.loose);
-  res.json({ ...board, names: await readNames(board.rows.map((r) => r.source)) } satisfies Board);
+  const sent = [...(live?.trades ?? []), ...(hl?.trades ?? []), ...ownit.trades];
+  const source = new Map([...sent, ...calls].map((x) => [x.id, x.source]));
+  const beside = withOf({ ...before, ...all.found }, said, (id) => source.get(id));
+  // Home lists what is over too, by the coach's name.
+  const names = await readNames([...board.rows, ...sent, ...Object.values(beside)].flatMap((x) => x.source ?? []));
+  res.json({ ...board, names, with: beside } satisfies Board);
 }
 
 /** The owner's word on a trade he placed himself: which row it belongs to, none (null), or as its prices say (left out). */

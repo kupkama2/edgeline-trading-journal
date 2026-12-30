@@ -1,0 +1,113 @@
+import { describe, expect, it } from "vitest";
+import { withOf } from "@shared/accounts";
+import type { HlTrade } from "@shared/coach-hl";
+import { emptyFollow, type FollowTrade } from "@shared/ownit-follow";
+import { seeOwn } from "@shared/ownit-own";
+import type { LiveTrade } from "@shared/propr-live";
+import type { TradeWithTags } from "@shared/schema";
+import { closedPlaces, closedTogether, type ClosedOf } from "../client/src/lib/closed-rows";
+import { closedView } from "../client/src/lib/home-trade";
+import { listed, type HomeFilter } from "../client/src/lib/open-risk";
+
+const NOW = Date.UTC(2026, 0, 5, 12);
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const at = (ms: number) => new Date(ms).toISOString();
+const sent = (id: string, x: Partial<LiveTrade> = {}): LiveTrade => ({ id, source: "coach-a", instrument: "ABC", ticket: { coin: "ABC", side: "long", entry: 100, stop: 95, target: 115, size: 20, risk: 100 }, leverage: 2, at: NOW - 3 * HOUR, posted: 1, plan: { entry: 100, stop: 95 }, state: "done", stop: 98, took: [], sends: [], n: 0, filledAt: NOW - 2 * HOUR, closedAt: NOW - HOUR, fill: 100, qty: 20, pnl: 60, ...x });
+const hl = (id: string, x: Partial<LiveTrade> = {}) => ({ ...sent(id, x), hl: { asset: 1, max: 10 } }) as HlTrade;
+const mine = (id: number, x: Partial<TradeWithTags> = {}) => ({ id, symbol: "ABC", direction: "long", status: "closed", paper: false, scalp: false, account: "Main", entryPrice: 100, exitPrice: 110, initialStop: 95, initialTarget: 120, size: 10, sizeUnit: "base", pointValue: 1, fees: 0, funding: 0, entryTime: at(NOW - 2 * HOUR), exitTime: at(NOW - HOUR), fills: [], ...x }) as unknown as TradeWithTags;
+const settings = [
+  { name: "Main", wallet: "0xmain", kind: "live", feeMode: "percent", takerFee: 0 },
+  { name: "Firm", wallet: null, kind: "evaluation", feeMode: "percent", takerFee: 0 },
+] as ClosedOf["settings"];
+const list = (of: ClosedOf, filter: HomeFilter = "All") => closedTogether(closedPlaces({ settings, ...of }).filter((r) => listed(filter, r.venue, !!r.copied)), of.with);
+
+describe("closed trades on Home", () => {
+  it("lists what was filled and is over, the last closed first, with its result and exit", () => {
+    const rows = list({
+      journal: [mine(1), mine(2, { status: "open" }), mine(3, { paper: true }), mine(4, { exitPrice: null }), mine(5, { exitTime: at(NOW - 5 * HOUR), entryTime: at(NOW - 6 * HOUR), exitPrice: 95 })],
+      propr: [sent("a", { closedAt: NOW, did: { in: { q: 20, px: 101, oid: "1" }, half: { q: 10, px: 104, out: true, oid: "2" }, rest: { q: 10, px: 106, out: true, oid: "3" } } }), sent("never", { filledAt: undefined }), sent("on", { state: "open", closedAt: undefined })],
+    });
+    expect(rows.map((r) => r.key)).toEqual([`propr-a-${NOW - 3 * HOUR}`, "journal-1", "journal-5"]);
+    // The stop it was got into with: its 1R.
+    expect(rows[0]).toMatchObject({ price: 101, mark: 105, stop: 95, pnl: 60, r: 0.6, source: "Propr" });
+    expect(rows[1]).toMatchObject({ price: 100, mark: 110, pnl: 100, r: 2, by: [{ me: true }] });
+    expect(rows[2]).toMatchObject({ pnl: -50, r: -1 });
+  });
+  it("goes by the same groups as the open trades", () => {
+    const of: ClosedOf = {
+      journal: [mine(1), mine(2, { symbol: "DEF" }), mine(3, { symbol: "GHI", account: "Firm" })],
+      propr: [sent("p", { instrument: "JKL" })],
+      coaches: { sub: "0xsub", trades: [hl("h", { instrument: "MNO" })] },
+      ownit: { trades: [{ id: "o", at: 1, source: "coach-a", coin: "PQR", long: true, entry: 1, stop: 0.5, target: 2, size: 5, risk: 2, state: "done", held: 5, doneAt: NOW }, { id: "unfilled", at: 1, source: "coach-a", coin: "PQR", long: true, entry: 1, stop: 0.5, target: 2, size: 5, risk: 2, state: "done", doneAt: NOW }] as FollowTrade[] },
+      with: { "journal:2": { id: "call", source: "coach-b" } },
+    };
+    const on = (f: HomeFilter) => list(of, f).map((r) => r.market).sort().join(" ");
+    expect(on("All")).toBe("ABC DEF GHI JKL MNO PQR");
+    expect(on("Personal")).toBe("ABC");
+    expect(on("Hyperliquid")).toBe("DEF MNO");
+    expect(on("Prop")).toBe("GHI JKL PQR");
+    expect(on("Ownit")).toBe("PQR");
+    expect(list(of, "Ownit")[0].pnl).toBeNull();
+    expect(list(of).find((r) => r.market === "DEF")!.by).toEqual([{ me: true, coach: "coach-b" }]);
+  });
+  it("shows a trade that was on several accounts once, by his own money", () => {
+    const of: ClosedOf = { journal: [mine(1)], propr: [sent("a", { pnl: 500, closedAt: NOW })], with: { "journal:1": { id: "a", source: "coach-a" } } };
+    const [row, ...more] = list(of);
+    expect(more).toEqual([]);
+    expect(row).toMatchObject({ pnl: 100, r: 2, mark: 110, closed: NOW });
+    expect(row.places).toHaveLength(2);
+    // Alone where the other account is not listed.
+    expect(list(of, "Prop")).toMatchObject([{ pnl: 500 }]);
+  });
+  it("keeps two trades of one call apart when the second began after the first was over", () => {
+    const again = sent("a", { at: NOW - 30 * MIN, filledAt: NOW - 20 * MIN, closedAt: NOW });
+    expect(list({ propr: [again, sent("a")] })).toHaveLength(2);
+    // One that was on through both is with both.
+    expect(list({ propr: [again, sent("a")], coaches: { sub: null, trades: [hl("a", { closedAt: NOW })] } })).toHaveLength(1);
+  });
+  it("does not list a coach's trade twice when the journal follows that wallet too", () => {
+    const of: ClosedOf = { settings: [{ name: "Main", wallet: "0xSUB", kind: "live", feeMode: "percent", takerFee: 0 }] as ClosedOf["settings"], journal: [mine(1, { exitTime: at(NOW - HOUR + MIN) }), mine(2, { exitTime: at(NOW - 9 * HOUR) })], coaches: { sub: "0xsub", trades: [hl("h")] } };
+    expect(closedPlaces(of).map((r) => r.key)).toEqual([`hl-h-${NOW - 3 * HOUR}`, "journal-2"]);
+  });
+  it("draws from the entry to the exit, in the coach's prices, and only lines when the start is not known", () => {
+    const [row] = closedPlaces({ propr: [sent("a", { gap: 10 })] });
+    expect(closedView(row)).toMatchObject({ position: { from: (NOW - 2 * HOUR) / 1000, to: (NOW - HOUR) / 1000, entry: 110, stop: 105, target: 125 }, levels: [{ title: "Exit", price: 113 }] });
+    const bare = closedView({ ...row, opened: undefined });
+    expect(bare.position).toBeNull();
+    expect(bare.levels.map((l) => l.title)).toEqual(["Entry", "Exit"]);
+  });
+});
+
+describe("what is over on Ownit", () => {
+  const page = (size: number | null, mark = "100") => ({ account: "me", size: 1, equity: 1, room: 1, orders: [], positions: size == null ? [] : [{ coin: "ABC", long: true, size, entry: "100", mark, stop: "90", target: "130" }] });
+  const read = (pages: [min: number, size: number | null, mark?: string][]) => {
+    const doc = emptyFollow();
+    for (const [min, size, mark] of pages) seeOwn(doc, page(size, mark), NOW + min * MIN);
+    return doc.own!;
+  };
+  it("is kept once three readings are without it, with what it made by the last prices", () => {
+    expect(read([[0, 4], [3, null], [6, null]]).closed).toBeUndefined();
+    const own = read([[0, 4], [3, 4, "120"], [6, 1, "125"], [9, null], [12, null], [15, null]]);
+    expect(own.list).toEqual([]);
+    // Three went at about 120, the last at about 125.
+    expect(own.closed).toMatchObject([{ coin: "ABC", whole: 4, closed: NOW + 9 * MIN, pnl: 85 }]);
+    const [row] = closedPlaces({ ownit: { trades: [], own } });
+    expect(row).toMatchObject({ venue: "ownit", pnl: 85, r: 85 / 40, about: true });
+  });
+  it("does not say what it made when nobody read the page as it ended", () => {
+    const own = read([[0, 4, "120"], [60, null], [63, null], [66, null]]);
+    expect(own.closed).toMatchObject([{ pnl: null }]);
+    expect(closedPlaces({ ownit: { trades: [], own } })[0]).toMatchObject({ pnl: null, r: null, about: undefined, mark: undefined });
+    expect(read([[0, 4], [60, 1, "120"], [63, null], [66, null], [69, null]]).closed![0].pnl).toBeNull();
+  });
+});
+
+describe("whose call one of his trades was", () => {
+  it("follows what was found, and his word over it", () => {
+    const of = (id: string) => (id === "call" ? "coach-a" : undefined);
+    const found = { "journal:1": "me:1", "me:1": "call", "journal:2": "ownit:X", "journal:3": "call" };
+    expect(withOf(found, { "journal:3": null }, of)).toEqual({ "journal:1": { id: "call", source: "coach-a" }, "me:1": { id: "call", source: "coach-a" }, "journal:2": { id: "ownit:X" } });
+    expect(withOf({ a: "b", b: "a" }, {}, of)).toBeTypeOf("object");
+  });
+});

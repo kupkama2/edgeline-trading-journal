@@ -233,6 +233,8 @@ export interface Board {
   rows: BoardRow[];
   /** What the coaches of these rows are called. */
   names?: Record<string, string>;
+  /** The owner's own trades that belong, or did, to a call or to another of his: the trade each is with, and the coach whose call that is. Those that are over too, which no row has any more. */
+  with?: Record<string, { id: string; source?: string }>;
   /** The owner's own trades that belong to no row, for him to put with one. In no figure. */
   loose: Pick<HandTrade, "ref" | "account" | "symbol" | "side" | "entry">[];
 }
@@ -260,6 +262,16 @@ export interface HandTrade extends Meant {
 }
 /** The owner's own word on a trade he placed: the row it belongs to, or null for none. */
 export type Said = Record<string, string | null>;
+/** What each of his trades is with in the end, by what was found and what he said. `source`: of a call. */
+export function withOf(found: Record<string, string>, said: Said, source: (id: string) => string | undefined): NonNullable<Board["with"]> {
+  const all: Said = { ...found, ...said };
+  return Object.fromEntries(Object.keys(all).flatMap((ref) => {
+    let id = ref;
+    for (const seen = new Set<string>(); all[id] != null && !seen.has(id); id = all[id]!) seen.add(id);
+    const by = source(id);
+    return id === ref ? [] : [[ref, { id, ...(by ? { source: by } : {}) }]];
+  }));
+}
 /** A call as a trade may have been placed for it. */
 export interface Call extends Meant {
   id: string;

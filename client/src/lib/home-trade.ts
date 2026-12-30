@@ -67,6 +67,19 @@ export function tradeView(r: Row, orders: boolean): TradeView {
     levels: places ? linesPerPlace(places, orders) : linesOf(r, orders),
   };
 }
+/** One that is over: from its entry to its exit. When it began is not always known: then only its prices are lines. */
+export function closedView(r: Row & { opened?: number; closed: number }): Pick<TradeView, "position" | "levels"> {
+  const c = onChart(r);
+  const exit = c.mark == null ? null : c.mark + (r.gap ?? 0);
+  const box = c.price != null && c.opened != null;
+  return {
+    position: box ? { from: Math.floor(c.opened! / 1000), to: Math.floor(c.closed / 1000), entry: c.price!, stop: c.stop ?? null, target: c.target ?? null } : null,
+    levels: [
+      ...(box || c.price == null ? [] : [{ price: c.price, title: "Entry", color: "#94a3b8", keep: true }]),
+      ...(exit == null ? [] : [{ price: exit, title: "Exit", color: (r.pnl ?? 0) < 0 ? downColor() : upColor(), keep: true }]),
+    ],
+  };
+}
 
 /** The row in the prices of the chart it was opened on. An order waits under its own market, and its position is named by the coach's future, a gap away. */
 function pricedAs(r: Row, was: Pick<TradeView, "market" | "gap">): Row {
