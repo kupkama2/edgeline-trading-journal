@@ -241,6 +241,7 @@ function Words({
           <textarea
             autoFocus
             rows={4}
+            aria-label={label}
             value={typing}
             onChange={(e) => setTyping(e.target.value)}
             onKeyDown={(e) => {
@@ -278,7 +279,7 @@ function Words({
             className={`-mx-1 cursor-text whitespace-pre-wrap rounded px-1 text-xs decoration-dotted underline-offset-4 hover:bg-secondary/40 hover:underline ${
               value ? "" : "text-muted-foreground"
             } ${saving ? "opacity-50" : ""}`}
-            title="Double-click to edit"
+            title={COARSE ? "Tap to edit" : "Double-click to edit"}
             data-testid={`view-${field}`}
             onMouseDown={(e) => e.detail > 1 && e.preventDefault()}
             onDoubleClick={() => setTyping(value ?? "")}
@@ -366,7 +367,7 @@ function Fig({
   }
 
   return (
-    <div>
+    <div className="min-w-0 [overflow-wrap:anywhere]">
       {icon ? (
         <LevelLabel kind={icon} text={label} />
       ) : (
@@ -378,6 +379,7 @@ function Fig({
           type="number"
           step="any"
           inputMode="decimal"
+          aria-label={label}
           value={typing}
           onChange={(e) => {
             setTyping(e.target.value);
@@ -415,7 +417,7 @@ function Fig({
               : ""
           } ${saving ? "opacity-50" : ""}`}
           data-testid={testId}
-          title={edit ? "Double-click to edit" : undefined}
+          title={edit ? (COARSE ? "Tap to edit" : "Double-click to edit") : undefined}
           /* The second mousedown of a double-click is what selects the word.
              Swallowing it means the value does not flash highlighted on its
              way to becoming an input — which read as the click having done
@@ -448,7 +450,7 @@ const FOLD_FILLS_OVER = 4;
 
 /** The trade on a phone: edge to edge and the screen's full height, clear of the status bar and the home indicator. */
 const PHONE_SHEET =
-  "max-sm:left-0 max-sm:top-0 max-sm:h-[100dvh] max-sm:max-h-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:border-0 max-sm:px-4 max-sm:pb-[max(1.5rem,env(safe-area-inset-bottom))] max-sm:pt-[max(1.5rem,env(safe-area-inset-top))] max-sm:data-[state=open]:zoom-in-100 max-sm:data-[state=open]:slide-in-from-top-0 max-sm:data-[state=open]:slide-in-from-left-0";
+  "max-sm:left-0 max-sm:top-0 max-sm:w-full max-sm:rounded-none max-sm:h-[100dvh] max-sm:max-h-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:border-0 max-sm:px-4 max-sm:pb-[max(1.5rem,env(safe-area-inset-bottom))] max-sm:pt-[max(1.5rem,env(safe-area-inset-top))] max-sm:data-[state=open]:zoom-in-100 max-sm:data-[state=open]:slide-in-from-top-0 max-sm:data-[state=open]:slide-in-from-left-0";
 
 export default function TradeView({ under = "/" }: { under?: string }) {
   const [isNew] = useRoute("/trade/new");
@@ -462,14 +464,31 @@ export default function TradeView({ under = "/" }: { under?: string }) {
    * could do none of those.
    */
   const [isEditRoute, editParams] = useRoute("/trade/:id/edit");
-  const [, navigate] = useLocation();
   const id = isNew ? NaN : Number(editParams?.id ?? params?.id);
+  // A pair's other leg opens over the same list. Do not carry a pending delete,
+  // edited value, screenshot or fill dialog across records. Keep view/edit on
+  // the same key so an intentional handoff to the editor retains the paste.
+  return <TradeSheet key={isNew ? "new" : id} id={id} under={under} isNew={isNew} editing={isEditRoute} />;
+}
+
+function TradeSheet({ id, under, isNew, editing }: {
+  id: number;
+  under: string;
+  isNew: boolean;
+  editing: boolean;
+}) {
+  const [, navigate] = useLocation();
+  const active = useRef(true);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
   // Every chapter: a trade opened from the stats, or a link, may be from any.
   const { data: trades, isLoading, isError: listFailed, error: listError, refetch: refetchList } = useAllTrades();
 
-  const editing = isEditRoute;
-  const setEditing = (on: boolean) =>
-    navigate(on ? `/trade/${id}/edit` : `/trade/${id}`, { replace: true });
+  const setEditing = (on: boolean) => {
+    if (active.current) navigate(on ? `/trade/${id}/edit` : `/trade/${id}`, { replace: true });
+  };
   const [resolving, setResolving] = useState(false);
   const [filling, setFilling] = useState<"add" | "partial" | null>(null);
 
@@ -502,6 +521,7 @@ export default function TradeView({ under = "/" }: { under?: string }) {
     // one exit for five. What the picture turns out to be decides what
     // happens next, not the trade's state.
     enabled: !editing && !!trade,
+    surface: "dialog",
     onCard: (c) => {
       // A chart is the other thing Ctrl-V means here, and the gallery's own
       // listener has already kept it. Dragging the editor open over an
@@ -528,7 +548,9 @@ export default function TradeView({ under = "/" }: { under?: string }) {
 
   // Dismissing REPLACES the trade URL with the page underneath, so the back
   // button doesn't bounce you straight back into the trade you just closed.
-  const close = () => navigate(under, { replace: true });
+  const close = () => {
+    if (active.current) navigate(under, { replace: true });
+  };
   // While a write dialog is stacked on top, a click inside it counts as
   // "outside" the overlay; without this guard, editing would dismiss both.
   // Editing happens INSIDE this overlay now, so it is not an inner window:
@@ -557,7 +579,7 @@ export default function TradeView({ under = "/" }: { under?: string }) {
   closeRef.current = close;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || e.isComposing || e.defaultPrevented) return;
       // A stacked write dialog gets first refusal: Escape closes that and
       // leaves the trade open behind it.
       if (innerOpenRef.current) return;
@@ -573,6 +595,9 @@ export default function TradeView({ under = "/" }: { under?: string }) {
       if (el instanceof HTMLElement && el.isContentEditable) return;
       // A calendar, a dropdown or a menu floating over the form closes first.
       if (el?.closest("[data-radix-popper-content-wrapper]")) return;
+      // Other dialogs (e.g. market preview) also open above this trade.
+      const dialog = el?.closest('[role="dialog"],[role="alertdialog"]');
+      if (dialog && !dialog.matches('[data-trade-sheet]')) return;
       closeRef.current();
     };
     document.addEventListener("keydown", onKey, true);
@@ -590,7 +615,7 @@ export default function TradeView({ under = "/" }: { under?: string }) {
           /* Narrower while a form is open: four columns of prices at the
              reading width made every box twice the width of its number. */
           /* On a phone, the whole screen: a card a few pixels short of it only showed the page underneath at its edges. */
-          className={`max-h-[90vh] overflow-y-auto ${isNew || editing ? "max-w-3xl" : "max-w-5xl"} ${editing ? "pb-0" : ""} ${PHONE_SHEET}`}
+          className={`max-h-[90vh] content-start ${isNew || editing ? "max-w-3xl" : "max-w-5xl"} ${editing ? "pb-0" : ""} ${PHONE_SHEET}`}
           onInteractOutside={(e) => innerOpen && e.preventDefault()}
           /* Always declined here; the listener below owns Escape. Sharing the
              key with the primitive lost a race: closing a stacked dialog
@@ -598,10 +623,12 @@ export default function TradeView({ under = "/" }: { under?: string }) {
              guard ran it no longer knew a dialog had just been dismissed and
              the trade closed along with it. */
           onEscapeKeyDown={(e) => e.preventDefault()}
+          aria-describedby={undefined}
+          data-trade-sheet=""
           data-testid="overlay-trade"
         >
           <DialogTitle className="sr-only">
-            {trade ? `${trade.symbol} trade` : "Trade"}
+            {isNew ? "Log trade" : trade ? `${editing ? "Edit " : ""}${trade.symbol} ${trade.direction} trade` : "Trade"}
           </DialogTitle>
 
           {/* A read takes a few seconds against a vision model, and for those
@@ -757,8 +784,9 @@ export function TradeBody({
    * Asked for only while something is open, and only for a trade without a
    * contract code, which is the same condition the journal uses.
    */
-  const { data: marks } = useMarks(trade.status === "open" && !trade.contract?.trim());
-  const mark = trade.status === "open" ? (marks?.[trade.id] ?? null) : null;
+  const { data: marks, isError: marksFailed } = useMarks(trade.status === "open" && !trade.contract?.trim());
+  const last = trade.status === "open" ? (marks?.[trade.id] ?? null) : null;
+  const mark = last && marksFailed ? { ...last, stale: true } : last;
   const standing = mark ? standingOf(trade, mark.price) : null;
   const note = mark ? markNote(mark, markWhen(mark.at)) : null;
   const liveUp = (standing?.pnl ?? 0) >= 0;
@@ -920,11 +948,10 @@ export function TradeBody({
     : [];
   // By the money, as the journal's row is: a trade with no stop has no R, and a loss with no R used to pass for a win here and show green.
   const win = (m.actualPnL ?? m.actualR ?? 0) >= 0;
-  const plannedRr =
-    trade.initialStop != null && trade.initialTarget != null
-      ? Math.abs(trade.initialTarget - trade.entryPrice) /
-        Math.abs(trade.entryPrice - trade.initialStop)
-      : null;
+  const waiting = trade.status === "pending";
+  const plannedRr = m.risk > 0 && trade.initialTarget != null
+    ? Math.abs(trade.initialTarget - trade.entryPrice) / m.risk
+    : null;
 
   const chart = (
     <>
@@ -966,7 +993,7 @@ export function TradeBody({
   );
 
   return (
-    <div className="space-y-4" data-testid={`page-trade-${trade.id}`}>
+    <div className="min-w-0 space-y-4 [overflow-wrap:anywhere]" data-testid={`page-trade-${trade.id}`}>
       {/* ------------------------------ header ------------------------------ */}
       {/*
         One header, and where there is no window around it, the one that
@@ -983,7 +1010,7 @@ export function TradeBody({
         data-testid={`trade-header-${trade.id}`}
       >
         <span
-          className={`flex h-7 w-7 items-center justify-center rounded ${
+          className={`flex h-7 shrink-0 items-center justify-center gap-1 rounded px-2 text-[11px] font-semibold uppercase ${
             trade.direction === "long"
               ? "bg-gain/15 text-gain"
               : "bg-loss/15 text-loss"
@@ -994,11 +1021,15 @@ export function TradeBody({
           ) : (
             <ArrowDownRight className="h-4 w-4" />
           )}
+          {trade.direction}
         </span>
-        <h1 className="font-mono text-xl font-bold tracking-tight"><SymbolIcon symbol={trade.symbol} size={20} />{trade.symbol}</h1>
+        <h1 className="min-w-0 font-mono text-xl font-bold tracking-tight"><SymbolIcon symbol={trade.symbol} size={20} />{trade.symbol}</h1>
         <Badge variant="outline" className="text-[11px] uppercase">
           {trade.status}
         </Badge>
+        {trade.account && (
+          <span className="max-w-full text-xs text-muted-foreground">{trade.account}</span>
+        )}
         <StyleChip styleId={trade.styleId} />
         {/* The verdict on the entry, flippable here because this is where a
             trade gets looked at properly. */}
@@ -1120,11 +1151,6 @@ export function TradeBody({
             {(trade.scalp || COARSE) && "scalp"}
           </button>
         )}
-        {trade.account && (
-          <Badge variant="outline" className="text-[11px] font-normal text-muted-foreground">
-            {trade.account}
-          </Badge>
-        )}
         {/*
           How it was entered. Filled in by the venue's fills or the terminal's
           order where there is one; a click cycles it (limit, market, unset)
@@ -1215,6 +1241,16 @@ export function TradeBody({
             <Pencil className="mr-1 h-3 w-3" /> Edit
           </Button>
           {confirmDelete ? (
+            <>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-8 text-[12px]"
+              disabled={deleteTrade.isPending}
+              onClick={() => setConfirmDelete(false)}
+            >
+              Cancel
+            </Button>
             <Button
               variant="destructive"
               size="sm"
@@ -1232,8 +1268,9 @@ export function TradeBody({
               }}
               data-testid="button-view-delete-confirm"
             >
-              Delete for good?
+              {deleteTrade.isPending ? "Deleting…" : "Delete for good?"}
             </Button>
+            </>
           ) : (
             <Button
               variant="ghost"
@@ -1253,8 +1290,8 @@ export function TradeBody({
               size="icon"
               className="h-8 w-8 text-muted-foreground hover:text-foreground"
               onClick={onDismiss}
-              aria-label="Close this trade"
-              title="Close this trade"
+              aria-label="Collapse trade details"
+              title="Collapse trade details"
               data-testid={`button-dismiss-${trade.id}`}
             >
               <X className="h-4 w-4" />
@@ -1272,9 +1309,10 @@ export function TradeBody({
           answer to "how did this go" carried exactly the weight of the point
           value beside it. The rest are supporting detail and now read as it.
         */}
+        {!waiting && (
         <div className="mb-3 flex flex-wrap items-start gap-x-8 gap-y-2 border-b border-border/50 pb-3">
           <div>
-            <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Result</p>
+            <p className="text-[11px] uppercase tracking-wider text-muted-foreground">{trade.status === "closed" ? "Result" : "Current R"}</p>
             <p
               className={`font-mono text-3xl font-semibold leading-none ${
                 trade.status === "closed"
@@ -1307,8 +1345,8 @@ export function TradeBody({
                          rather than a result — and said to be live only when
                          they are. A perp read off spot, or off the archive,
                          carries the word for it instead. */
-                      `${note.badge ?? "open"} · ${num(mark.price)}`
-                    : "still running"}
+                      [note.badge ?? "open", num(mark.price), mark.stale ? markWhen(mark.at) : null].filter(Boolean).join(" · ")
+                    : "Price unavailable"}
             </p>
           </div>
           <div>
@@ -1355,12 +1393,13 @@ export function TradeBody({
             )}
           </div>
         </div>
+        )}
 
         {!trade.scalp && (
           <section aria-label="Trade levels" className="mb-4 border-b border-border/60 pb-3">
             <div className="trade-levels grid grid-cols-2 gap-3 text-sm sm:grid-cols-4" data-testid="journal-levels">
               <Fig
-                label="Entry"
+                label={waiting ? "Order" : "Entry"}
                 icon="entry"
                 value={num(trade.entryPrice)}
                 testId="view-entry"
@@ -1460,9 +1499,11 @@ export function TradeBody({
           ) : (
           <>
           <Fig
-            label="1R"
-            value={fmtAmount(m.riskDollars, 0)}
+            label={waiting ? "Risk if filled" : "1R"}
+            value={m.risk > 0 ? fmtAmount(m.riskDollars, 0) : "—"}
             hint={
+              trade.initialStop == null ? "No stop recorded" :
+              m.risk === 0 ? "Stop at entry" :
               riskPercent(m.riskDollars, equityThen) != null
                 ? `${num(m.risk)} pts · ${fmtPercent(riskPercent(m.riskDollars, equityThen))} of equity`
                 : `${num(m.risk)} pts`
@@ -1473,6 +1514,7 @@ export function TradeBody({
             value={plannedRr != null ? num(plannedRr, 1) : "—"}
             hint={tps.length > 1 ? `${tps.length} targets` : undefined}
           />
+          {!waiting && <>
           <Fig
             label="Best while in"
             value={m.mfeR != null ? fmtR(m.mfeR) : "—"}
@@ -1524,6 +1566,7 @@ export function TradeBody({
               edit={editable("postExitPeak", trade.postExitPeak)}
             />
           )}
+          </>}
           </>
           )}
         </div>
@@ -1844,7 +1887,7 @@ export function TradeBody({
               </span>
             )}
             <span>
-              In <span className="font-mono text-foreground">{when(trade.entryTime)}</span>
+              {waiting ? "Placed" : "In"} <span className="font-mono text-foreground">{when(trade.entryTime)}</span>
             </span>
             {trade.exitTime && (
               <span>
@@ -1875,6 +1918,7 @@ export function TradeBody({
         </Card>
 
         {/* --------------------------- how it went -------------------------- */}
+        {(trade.fills.length > 0 || trade.orderStory || trade.status === "open") && (
         <Card className={`border-card-border bg-card p-4 ${trade.fills.length || trade.orderStory ? "" : "py-2.5"}`}>
           {trade.fills.length > 0 && (
             <h2 className="mb-3 text-sm font-semibold tracking-tight">
@@ -1891,8 +1935,7 @@ export function TradeBody({
             </>
           ) : trade.fills.length === 0 ? (
             <p className="text-xs text-muted-foreground">
-              One entry, one exit — no scaling logged.
-              {trade.status === "open" && " Use Take or Add above to record a partial."}
+              Use Take or Add above to record a partial fill.
             </p>
           ) : (
             <>
@@ -1963,9 +2006,8 @@ export function TradeBody({
             </>
           )}
 
-          {/* Demons and green flags live with the note they are read from
-              (NoteReadChips, below), where they can be corrected. */}
         </Card>
+        )}
       </div>
 
       {/* ---------------------------- the words ----------------------------- */}
@@ -1981,7 +2023,7 @@ export function TradeBody({
           value={trade.notes}
           field="notes"
           trade={trade}
-          placeholder="Why you took it, then how you managed it and how it ended. Double-click to write."
+          placeholder={`${waiting ? "What would trigger or invalidate the setup?" : trade.status === "open" ? "Why you took it and how you plan to manage it." : "Why you took it, how you managed it and how it ended."} ${COARSE ? "Tap" : "Double-click"} to write.`}
         >
           <RationaleTags tags={parseTags(trade.rationaleTags)} />
         </Words>
@@ -1991,7 +2033,7 @@ export function TradeBody({
       {/* ---------------------------- the charts ---------------------------- */}
       {/* The gallery labels itself, so this card carries no heading of its own. */}
       <Card className="border-card-border bg-card p-4">
-        <TradeImageGallery tradeId={trade.id} />
+        <TradeImageGallery tradeId={trade.id} surface={onDismiss ? "panel" : "dialog"} />
       </Card>
 
     </div>
@@ -2014,7 +2056,7 @@ function PlacedOn({ raw }: { raw: string | null | undefined }) {
     `${c.market}${c.tf ? ` ${c.tf}` : ""}, placed ${c.at.slice(0, 16).replace("T", " ")} UTC`,
   ].filter(Boolean);
   return (
-    <span className="shrink-0 font-mono text-[11px] text-muted-foreground" title={hover.join("\n")} data-testid="text-placed-on">
+    <span className="min-w-0 font-mono text-[11px] text-muted-foreground" title={hover.join("\n")} data-testid="text-placed-on">
       {line}
     </span>
   );

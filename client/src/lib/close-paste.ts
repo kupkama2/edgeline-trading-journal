@@ -3,31 +3,34 @@ import { fileToDownscaledDataUrl, parseScreenshot } from "@/lib/data";
 import { normalizeCloseCard, type CloseCard } from "@shared/close-card";
 import type { TradeWithTags } from "@shared/schema";
 
-/**
- * Ctrl-V on a live trade means "here is how it ended".
- *
- * The exchange already knows the average fill and the exact second, and
- * re-typing them off a screenshot is both the dullest part of journalling and
- * where the numbers quietly drift from what happened. On a trade that is still
- * running there is only one thing a pasted image can sensibly be, so it is
- * read as a closed-position card without asking which kind it is.
- *
- * Only while the trade is live. Pasting on a closed trade is how you attach a
- * chart, and hijacking that to re-close an already-closed trade would take a
- * working gesture away to guess at an intention nobody had.
- *
- * The gallery's own paste listener still runs alongside this one, so the card
- * is ALSO attached to the trade. That is deliberate: the receipt is worth
- * keeping, and it is the same image either way.
- */
+// A journal panel stays mounted when another trade opens above it. Both
+// listeners (archive and OCR) must agree which trade owns the gesture.
+export type PasteSurface = "panel" | "dialog";
+
+const dialogSelector = '[role="dialog"],[role="alertdialog"]';
+function visibleDialog(el: Element) {
+  // The chat and some popovers stay mounted after dismissal. A nested
+  // dialog can also hide the previous sheet through an ancestor.
+  return !el.closest('[aria-hidden="true"],[hidden],[inert],[data-state="closed"]')
+    && el.getClientRects().length > 0 && getComputedStyle(el).visibility === "visible";
+}
+
+export function ownsTradePaste(surface: PasteSurface, target: EventTarget | null) {
+  const dialog = (target instanceof Element ? target : document.activeElement)?.closest(dialogSelector);
+  if (dialog) return surface === "dialog" && dialog.matches("[data-trade-sheet]") && visibleDialog(dialog);
+  return surface === "panel" && !Array.from(document.querySelectorAll(dialogSelector)).some(visibleDialog);
+}
+
 export function useCloseCardPaste({
   trade,
   enabled,
+  surface,
   onCard,
   onError,
 }: {
   trade: TradeWithTags | null;
   enabled: boolean;
+  surface: PasteSurface;
   onCard: (card: CloseCard) => void;
   onError?: (message: string) => void;
 }) {
@@ -39,7 +42,10 @@ export function useCloseCardPaste({
   live.current = { trade, onCard, onError };
 
   useEffect(() => {
+    setBusy(false);
     if (!enabled) return;
+    let active = true;
+    const current = (id: number) => active && live.current.trade?.id === id;
 
     async function read(file: File) {
       const { trade: t, onCard: hit, onError: fail } = live.current;
@@ -52,15 +58,16 @@ export function useCloseCardPaste({
           direction: t.direction,
           entryPrice: t.entryPrice,
         });
-        hit(normalizeCloseCard(raw));
+        if (current(t.id)) hit(normalizeCloseCard(raw));
       } catch (err: any) {
-        fail?.(String(err?.message ?? err).slice(0, 160));
+        if (current(t.id)) fail?.(String(err?.message ?? err).slice(0, 160));
       } finally {
-        setBusy(false);
+        if (current(t.id)) setBusy(false);
       }
     }
 
     function onPaste(e: ClipboardEvent) {
+      if (!ownsTradePaste(surface, e.target)) return;
       const items = e.clipboardData?.items;
       if (!items) return;
       for (let i = 0; i < items.length; i++) {
@@ -74,8 +81,11 @@ export function useCloseCardPaste({
     }
 
     window.addEventListener("paste", onPaste);
-    return () => window.removeEventListener("paste", onPaste);
-  }, [enabled]);
+    return () => {
+      active = false;
+      window.removeEventListener("paste", onPaste);
+    };
+  }, [enabled, surface, trade?.id]);
 
   return { busy };
 }

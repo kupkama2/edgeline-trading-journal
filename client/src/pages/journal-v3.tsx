@@ -134,7 +134,26 @@ export default function JournalV3() {
     // Only as it is picked or arrives: folded again by hand, it stays folded.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus, picked, pending.some((t) => t.id === picked)]);
-  const toggle = (id: number) => setPicked(focus && id === selected ? null : id);
+  // V3/V4 keep one pane after the entire list. An explicit choice should
+  // reveal it even when the list is several screens tall.
+  const pane = useRef<HTMLDivElement>(null);
+  const revealPane = (id: number) => {
+    setPicked(id);
+    requestAnimationFrame(() => {
+      const node = pane.current;
+      if (!node || node.dataset.tradeId !== String(id)) return;
+      node.focus({ preventScroll: true });
+      const { top } = node.getBoundingClientRect();
+      // The sticky header can wrap onto three lines on a phone.
+      const header = node.closest('[data-testid="shell-v3"]')?.querySelector(":scope > header");
+      const inset = (header?.getBoundingClientRect().bottom ?? 0) + 8;
+      if (top < inset || top > window.innerHeight / 2) window.scrollBy({ top: top - inset });
+    });
+  };
+  const toggle = (id: number) => {
+    if (focus) setPicked(id === selected ? null : id);
+    else revealPane(id);
+  };
   const selectedTrade = selected == null ? null : (scoped.find((t) => t.id === selected) ?? null);
   const unreviewedIds = useMemo(() => new Set(unreviewed.map((t) => t.id)), [unreviewed]);
   const next = nextUnreviewed(order, selected, unreviewedIds);
@@ -154,11 +173,15 @@ export default function JournalV3() {
     else setPicked(to ?? null);
   }, [order, focus, show, picked, scoped]);
   // Keep the keyboard on the new row after J/K or Next to review, away from trade actions.
-  const moveTo = (id: number) => {
-    setPicked(id);
+  const focusRow = (id: number) => {
     const row = document.querySelector(`[data-row="${id}"]`);
-    if (focus) row?.querySelector<HTMLElement>("[aria-expanded]")?.focus({ preventScroll: true });
-    else row?.scrollIntoView({ block: "nearest" });
+    row?.querySelector<HTMLElement>("[aria-expanded]")?.focus({ preventScroll: true });
+    if (!focus) row?.scrollIntoView({ block: "center" });
+  };
+  const moveTo = (id: number) => {
+    if (!focus && pane.current?.contains(document.activeElement)) return revealPane(id);
+    setPicked(id);
+    focusRow(id);
   };
   const goNext = () => {
     if (next == null) return;
@@ -168,8 +191,8 @@ export default function JournalV3() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
-      if ((focus && e.defaultPrevented) || e.ctrlKey || e.metaKey || e.altKey || !order.length) return;
-      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable || el.closest?.('[role="dialog"],[role="menu"],[cmdk-root]'))) return;
+      if (e.defaultPrevented || e.isComposing || path.startsWith("/trade/") || e.ctrlKey || e.metaKey || e.altKey || !order.length) return;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable || el.closest?.('[role="dialog"],[role="alertdialog"],[role="listbox"],[role="menu"],[cmdk-root]'))) return;
       const k = e.key.toLowerCase();
       if (k === "j" || k === "k") {
         const to = stepSelection(order, selected, k === "j" ? 1 : -1);
@@ -184,7 +207,7 @@ export default function JournalV3() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [order, selected, next, navigate, focus]);
+  }, [order, selected, next, navigate, focus, path]);
 
   const editTrade = (t: TradeWithTags) => navigate(`/trade/${t.id}/edit`);
   const chip = (id: Show, label: string) => (
@@ -217,10 +240,13 @@ export default function JournalV3() {
             {(!focus || selectedTrade.pairId) && <h2 className="text-base font-bold">
               {selectedTrade.symbol} <span className="font-normal text-muted-foreground">{selectedTrade.direction}</span>{" "}
               <span className="text-[11px] font-normal text-muted-foreground">
-                {selectedTrade.status === "closed" ? (isReviewed(selectedTrade) ? "reviewed" : "not reviewed yet") : "open"}
+                {selectedTrade.status === "closed" ? (isReviewed(selectedTrade) ? "reviewed" : "not reviewed yet") : selectedTrade.status}
               </span>
             </h2>}
-            <span className="flex items-center gap-3 text-xs">
+            <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs [&>button]:min-h-8">
+              {!focus && <button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => focusRow(selectedTrade.id)} data-testid="pane-back">
+                ↑ Back to row
+              </button>}
               {selectedTrade.status === "open" && (
                 <>
                   <button type="button" className="text-sky-400 underline-offset-2 hover:underline" onClick={() => setFilling({ trade: selectedTrade, kind: "partial" })} data-testid="pane-take">
@@ -239,7 +265,15 @@ export default function JournalV3() {
           </div>
   );
   const detail = selectedTrade && (
-    <Card className={focus ? "space-y-3 border-0 bg-transparent shadow-none" : "space-y-3 border-card-border bg-card p-3 sm:p-4"} data-testid="journal-pane">
+    <Card
+      ref={focus ? undefined : pane}
+      tabIndex={focus ? undefined : -1}
+      data-trade-id={selectedTrade.id}
+      role="region"
+      aria-label={`${selectedTrade.symbol} ${selectedTrade.direction} ${selectedTrade.status}`}
+      className={focus ? "space-y-3 border-0 bg-transparent shadow-none" : "space-y-3 border-card-border bg-card p-3 focus-visible:ring-2 focus-visible:ring-ring sm:p-4"}
+      data-testid="journal-pane"
+    >
       {!focus && journalActions}
       {!focus && selectedTrade.pairId && <PairSection trade={selectedTrade} />}
       {selectedTrade.status === "closed" ? (
@@ -351,7 +385,7 @@ export default function JournalV3() {
                     <OpenTradeRowV2
                       t={t}
                       share={x.share}
-                      mark={marks?.[t.id] ?? null}
+                      mark={marksFailed && marks?.[t.id] ? { ...marks[t.id], stale: true } : marks?.[t.id] ?? null}
                       managed={managed.find((m) => m.t.id === t.id)?.why ?? null}
                       expanded={t.id === selectedTrade?.id}
                       onSelect={() => toggle(t.id)}
@@ -387,13 +421,13 @@ export default function JournalV3() {
             {show === "unreviewed" && unreviewed.length === 0 && <p className="px-3 py-2 text-sm text-gain">All trades reviewed.</p>}
             {shownDays.map((g, i) => (
               <div key={g.key} data-testid={`day-${g.key}`} data-tour={i === 0 ? "journal-day" : undefined}>
-                <div className="flex items-baseline gap-2 border-b border-border/50 px-3 pb-1">
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 border-b border-border/50 px-3 pb-1">
                   <span className="text-xs font-semibold tracking-tight">{dayLabel(g.date)}</span>
                   <span className="text-[11px] text-muted-foreground">
                     {g.trades.length}
                     {g.tilt > 0 ? ` · ${g.tilt} tilt` : ""}
                   </span>
-                  {(!focus || g.trades.length > 1) && <span className="ml-auto flex items-baseline gap-2 font-mono text-xs tabular-nums">
+                  {(!focus || g.trades.length > 1) && <span className="ml-auto flex flex-wrap items-baseline gap-x-2 gap-y-1 font-mono text-xs tabular-nums">
                     {g.r != null && <span className={g.r >= 0 ? "text-gain/80" : "text-loss/80"}>{fmtR(g.r)}</span>}
                     <span className={`font-semibold ${g.pnl >= 0 ? "text-gain" : "text-loss"}`}>{fmtMoney(g.pnl)}</span>
                     <span className={`text-[11px] uppercase tracking-wider ${reviewedDays.has(g.key) ? "text-gain/80" : "text-amber-500"}`} data-testid={`day-state-${g.key}`}>

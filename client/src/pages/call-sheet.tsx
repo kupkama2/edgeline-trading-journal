@@ -1,3 +1,5 @@
+import { isHidden } from "@shared/call-sheet-view";
+import { videoStatus } from "@shared/call-sheet-stats";
 import { useCallLinksClock } from "@/components/call-sheet/call-links";
 import { readingLate } from "@/lib/coach-reading";
 import { IntakeHealth } from "@/components/call-sheet/intake-health";
@@ -11,6 +13,7 @@ import DeskSection from "@/components/call-sheet/desk";
 import SymbolsSection from "@/components/call-sheet/symbols";
 import CoachesSection from "@/components/call-sheet/coaches";
 import VideosSection from "@/components/call-sheet/videos";
+import { VideoReviews } from "@/components/call-sheet/video-timeline";
 import TradersSection from "@/components/call-sheet/traders";
 import AccountsSection from "@/components/call-sheet/accounts";
 import PilotSection from "@/components/call-sheet/pilot";
@@ -36,6 +39,8 @@ type TabId = (typeof TABS)[number]["id"];
 /** The trades themselves, on paper and for real: pages of their own in V5. */
 const tracked = (t: TabId): t is "pilot" | "propr" | "hyperliquid" | "accounts" => t === "pilot" || t === "propr" || t === "hyperliquid" || t === "accounts";
 
+const RESEARCH_TABS = TABS.filter(t => !tracked(t.id));
+
 const ago = (iso: string | number | null | undefined): string => {
   if (!iso) return "never";
   const ms = Date.now() - (typeof iso === "number" ? iso * (iso < 1e12 ? 1000 : 1) : Date.parse(iso));
@@ -55,18 +60,24 @@ function ImportHistory({ again = false }: { again?: boolean }) {
       const res = await apiRequest("POST", "/api/call-sheet/import", { collections: parsed.collections ?? parsed });
       const n = (await res.json()).imported as Record<string, number>;
       setState({ busy: false, message: `Brought over ${n.calls ?? 0} calls, ${n.trades ?? 0} trades and ${n.videos ?? 0} videos.` });
+      // Price queries and document queries invalidate separately.
       invalidateCallSheet();
+      invalidateCallSheet(false);
     } catch (err: any) {
       setState({ busy: false, message: String(err?.message ?? "That file could not be read.").slice(0, 200) });
     }
   };
   return (
     <span className="inline-flex items-center gap-2">
-      <input ref={input} type="file" accept="application/json,.json" className="hidden" onChange={(e) => e.target.files?.[0] && void take(e.target.files[0])} data-testid="input-call-import" />
+      <input ref={input} type="file" accept="application/json,.json" className="hidden" onChange={(e) => {
+        const file = e.currentTarget.files?.[0];
+        e.currentTarget.value = "";
+        if (file) void take(file);
+      }} data-testid="input-call-import" />
       <button type="button" disabled={state.busy} onClick={() => input.current?.click()} className="rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-secondary disabled:opacity-50" data-testid="button-call-import">
         {state.busy ? "Bringing it over…" : again ? "Import a newer export" : "Import history file"}
       </button>
-      {state.message && <span className="text-xs text-muted-foreground">{state.message}</span>}
+      {state.message && <span role="status" className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{state.message}</span>}
     </span>
   );
 }
@@ -202,11 +213,21 @@ export default function CallSheetPage() {
   const go = (t: TabId, a?: string | null) => navigate(`/calls/${t}${a ? `/${encodeURIComponent(a)}` : ""}`);
   const feed = sheet.data?.meta.feed as { lastRunAt?: string | number; lastChangeAt?: string | number } | undefined;
   const prices = sheet.prices;
-  const newVideos = (sheet.data?.videos ?? []).filter((v) => !v.status || v.status === "new").length;
+  const newVideos = (sheet.data?.videos ?? []).filter(v => !isHidden(sheet.ctx, v.source ?? "") && videoStatus(v) === "new").length;
+  const visibleTabs = focus ? RESEARCH_TABS : TABS;
   /* A number opens its section, / goes to the search. */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey || typing(e)) return;
+      if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || typing(e)) return;
+      if (tabs.current?.contains(e.target as Node) && ["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) {
+        const index = visibleTabs.findIndex(t => t.id === tab);
+        const count = visibleTabs.length;
+        const next = e.key === "Home" ? 0 : e.key === "End" ? count - 1 : (index + (e.key === "ArrowRight" ? 1 : -1) + count) % count;
+        e.preventDefault();
+        tabs.current.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
+        navigate(`/calls/${visibleTabs[next].id}`);
+        return;
+      }
       const n = Number(e.key);
       if (n >= 1 && n <= TABS.length) {
         e.preventDefault();
@@ -221,7 +242,7 @@ export default function CallSheetPage() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [navigate]);
+  }, [navigate, tab, visibleTabs]);
   // The hourly reading should never be more than a couple of hours old: past that, say so plainly.
   // Intake timestamps also advance on idle polls and reader heartbeats.
   const intake = sheet.data?.meta.intake as IntakeMeta | undefined;
@@ -268,8 +289,8 @@ export default function CallSheetPage() {
         {!tracking && <IntakeHealth beat={Object.values(intake?.tabs ?? {}).map(t => t.seenAt).sort().at(-1)} />}
       </header>
       {!tracking && <div ref={tabs} className="relative flex gap-1 overflow-x-auto rounded-lg border border-border bg-muted/40 p-1 [scrollbar-width:none]" role="tablist" aria-label="Call sheet sections">
-        {TABS.filter((t) => !focus || !tracked(t.id)).map((t) => (
-          <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => go(t.id)} className={`flex shrink-0 grow items-center justify-center whitespace-nowrap rounded-md px-2 py-2 text-[13px] font-medium transition-colors ${tab === t.id ? "bg-card font-semibold text-foreground shadow-sm ring-1 ring-inset ring-border" : "text-muted-foreground hover:bg-secondary hover:text-foreground"}`} data-testid={`tab-calls-${t.id}`}>
+        {visibleTabs.map((t) => (
+          <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} tabIndex={tab === t.id ? 0 : -1} onClick={() => go(t.id)} className={`flex shrink-0 grow items-center justify-center whitespace-nowrap rounded-md px-2 py-2 text-[13px] font-medium transition-colors ${tab === t.id ? "bg-card font-semibold text-foreground shadow-sm ring-1 ring-inset ring-border" : "text-muted-foreground hover:bg-secondary hover:text-foreground"}`} data-testid={`tab-calls-${t.id}`}>
             {t.label}
             {!focus && <kbd className="ml-2 hidden font-mono text-[11px] font-normal text-muted-foreground xl:inline">{TABS.indexOf(t) + 1}</kbd>}
             {t.id === "videos" && newVideos > 0 && <span className="ml-1.5 text-[11px] tabular-nums text-primary">{newVideos}</span>}
@@ -279,17 +300,24 @@ export default function CallSheetPage() {
       {sheet.loading ? (
         <p className="py-16 text-center text-sm text-muted-foreground">Loading calls…</p>
       ) : sheet.error ? (
-        <p className="py-16 text-center text-sm text-loss">{sheet.error}</p>
-      ) : sheet.empty ? (
-        <div className="space-y-3 py-16 text-center">
-          <h2 className="text-base font-medium">Nothing here yet</h2>
-          <p className="mx-auto max-w-md text-sm text-muted-foreground">The hourly reading of the coaches' channels writes here. To start with what was already collected, bring the history over.</p>
-          <ImportHistory />
-          {!sheet.data?.tokenSet && <p className="mx-auto max-w-md text-xs text-muted-foreground">The hourly task cannot write yet: CALL_SHEET_TOKEN is not set on the server.</p>}
+        <div role="alert" className="space-y-3 py-16 text-center text-sm">
+          <p className="text-loss [overflow-wrap:anywhere]">{sheet.error}</p>
+          <button type="button" className="rounded-md border border-border px-3 py-2 hover:bg-secondary" onClick={() => invalidateCallSheet(false)}>Retry</button>
         </div>
+      ) : sheet.empty ? (
+        <>
+          {/* Video reviews are stored independently of the coach feed. */}
+          {tab === "videos" && <VideoReviews />}
+          <div className="space-y-3 rounded-xl border border-dashed border-border px-4 py-12 text-center">
+            <h2 className="text-base font-medium">No coach updates yet</h2>
+            <p className="mx-auto max-w-md text-sm text-muted-foreground">Import a previous Call Sheet export to see saved calls, trades and videos.</p>
+            <ImportHistory />
+            {!sheet.data?.tokenSet && <p className="mx-auto max-w-md text-xs text-muted-foreground">Set CALL_SHEET_TOKEN on the server to enable hourly updates.</p>}
+          </div>
+        </>
       ) : (
         <>
-          {!tracked(tab) && <JumpBar sheet={sheet} page={page} go={go} tab={tab} arg={arg} />}
+          {!tracked(tab) && tab !== "videos" && <JumpBar sheet={sheet} page={page} go={go} tab={tab} arg={arg} />}
           {/* As on the old page: the day's events on the desk and the symbols; what is new, prices near a level and the running trades on the desk alone. */}
           {(tab === "desk" || tab === "symbols") && <EventsStrip sheet={sheet} page={page} />}
           {/* Who counts and who gives the day's levels: set where the coaches are. */}
