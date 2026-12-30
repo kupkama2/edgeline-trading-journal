@@ -95,31 +95,31 @@ export function closedPlaces({ journal = [], settings, propr = [], coaches, owni
 
 /**
  * The same trade on several accounts as one row, by the call or trade each is with. One call can have been traded
- * more than once: only what was on at the same time is one trade. It closed where its result is from. The last closed first.
+ * more than once: only what was on at the same time, on different accounts, is one trade. It closed where its result is from. The last closed first.
  */
 export function closedTogether(places: ClosedRow[], beside?: With): ClosedRow[] {
   // When it began is not always known: it was on at least as it ended.
   const on = (p: ClosedRow) => ({ from: p.since ?? p.opened ?? p.closed, to: p.closed });
-  const met = (a: ClosedRow, b: ClosedRow, slack = 0) => on(a).from <= on(b).to + slack && on(b).from <= on(a).to + slack;
-  const groups: { id: string; list: ClosedRow[] }[] = [];
-  const gather = (id: string, list: ClosedRow[], is: (g: ClosedRow[]) => boolean) => {
-    // One that was on longer can join two that were apart.
-    const same = groups.filter((g) => g.id === id && is(g.list));
-    for (const g of same) groups.splice(groups.indexOf(g), 1);
-    return { id, list: [...same.flatMap((g) => g.list), ...list] };
-  };
+  const groups = new Map(places.map((p) => [p, [p]]));
+  const byCall = new Map<string, ClosedRow[]>();
   for (const p of places) {
-    const ref = p.refs![0];
-    groups.push(gather(beside?.[ref]?.id ?? ref, [p], (g) => g.some((x) => met(x, p))));
+    const id = beside?.[p.refs![0]]?.id ?? p.refs![0];
+    byCall.set(id, [...(byCall.get(id) ?? []), p]);
   }
-  // A short one may have been over elsewhere before Ownit's page was read. Two on one account are two trades.
-  for (const own of groups.filter((g) => g.list.every((p) => p.source === OWNIT))) {
-    const near = groups.filter((g) => g !== own && g.id === own.id && !g.list.some((x) => x.source === OWNIT) && g.list.some((x) => own.list.some((p) => met(x, p, LATE))));
-    if (near.length !== 1) continue;
-    near[0].list.push(...own.list);
-    groups.splice(groups.indexOf(own), 1);
+  const pairs = Array.from(byCall.values()).flatMap((all) => all.flatMap((a, i) => all.slice(i + 1).flatMap((b) => {
+    const apart = Math.max(0, on(a).from - on(b).to, on(b).from - on(a).to);
+    // A short one may have been over elsewhere before Ownit's page was read.
+    return apart <= (a.source === OWNIT || b.source === OWNIT ? LATE : 0) ? [{ a, b, apart, ends: Math.abs(a.closed - b.closed) }] : [];
+  })));
+  // The nearest first. Two on one account are two trades: joined, one would hide what the other made.
+  for (const { a, b } of pairs.sort((x, y) => x.apart - y.apart || x.ends - y.ends)) {
+    const [one, two] = [groups.get(a)!, groups.get(b)!];
+    if (one === two || one.some((x) => two.some((y) => x.source === y.source))) continue;
+    one.push(...two);
+    for (const p of two) groups.set(p, one);
   }
-  return groups.map(({ list }) => {
+  return Array.from(new Set(groups.values())).map((group) => {
+    const list = places.filter((p) => group.includes(p));
     if (list.length === 1) return list[0];
     const row = asOne<ClosedRow>(list);
     const lead = list.find((p) => p.key === row.lead)!;

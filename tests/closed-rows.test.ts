@@ -63,8 +63,12 @@ describe("closed trades on Home", () => {
   it("keeps two trades of one call apart when the second began after the first was over", () => {
     const again = sent("a", { at: NOW - 30 * MIN, filledAt: NOW - 20 * MIN, closedAt: NOW });
     expect(list({ propr: [again, sent("a")] })).toHaveLength(2);
-    // One that was on through both is with both.
-    expect(list({ propr: [again, sent("a")], coaches: { sub: null, trades: [hl("a", { closedAt: NOW })] } })).toHaveLength(1);
+    // One that was on through both is with the one it ended with, and what the other made still shows.
+    const both = list({ propr: [sent("a", { pnl: -100 }), again], coaches: { sub: null, trades: [hl("a", { closedAt: NOW })] } });
+    expect(both.map((r) => [r.places?.length, r.pnl])).toEqual([[2, 60], [undefined, -100]]);
+    // So do two at once on one account.
+    const twice = { journal: [mine(1, { account: "Firm" }), mine(2, { account: "Firm", exitPrice: 90, exitTime: at(NOW) })], with: { "journal:1": { id: "a" }, "journal:2": { id: "a" } } };
+    expect(list(twice).map((r) => r.pnl)).toEqual([-100, 100]);
   });
   it("joins one read off Ownit's page though its start, or all of it, was read late", () => {
     const own = { at: NOW, list: [], closed: [{ ref: "ownit:x", coin: "ABC", long: true, open: true, size: 1, whole: 1, entry: 100, stop: 95, target: 115, first: { stop: 95, target: 115 }, since: NOW - 90 * MIN, before: true as const, closed: NOW - HOUR + 2 * MIN, pnl: 5 }] };
@@ -76,7 +80,7 @@ describe("closed trades on Home", () => {
     // Two on one account are two, however soon the second came.
     const second = { ...quick, at: 2, openedAt: NOW - HOUR + 4 * MIN, doneAt: NOW };
     expect(list({ ownit: { trades: [quick, second] } })).toHaveLength(2);
-    expect(list({ propr: [sent("a")], ownit: { trades: [quick, second] } }).map((r) => r.places?.length)).toEqual([undefined, 2]);
+    expect(list({ propr: [sent("a")], ownit: { trades: [quick, second] } }).map((r) => (r.places ?? [r]).map((p) => p.key))).toEqual([["ownit-a-2"], ["ownit-a-1", `propr-a-${NOW - 3 * HOUR}`]]);
   });
   it("does not list a coach's trade twice when the journal follows that wallet too", () => {
     const of: ClosedOf = { settings: [{ name: "Main", wallet: "0xSUB", kind: "live", feeMode: "percent", takerFee: 0 }] as ClosedOf["settings"], journal: [mine(3, { entryTime: at(NOW - HOUR + MIN), exitTime: at(NOW - HOUR + 5 * MIN) }), mine(1, { exitTime: at(NOW - HOUR + MIN) }), mine(2, { exitTime: at(NOW - 9 * HOUR) })], coaches: { sub: "0xsub", trades: [hl("h", { filledAt: NOW - HOUR - 40 * MIN })] } };
@@ -122,6 +126,16 @@ describe("what is over on Ownit", () => {
     seeOwn(twice, page(4), NOW + 5 * MIN);
     expect(twice.own!.list).toMatchObject([{ ref, open: true, since: NOW + 4 * MIN }]);
     expect(twice.own!.closed).toHaveLength(1);
+    // One at another price that is not on the page yet did not go into it.
+    const still = emptyFollow();
+    const higher = { ...order, price: "110" };
+    seeOwn(still, { ...page(4), orders: [higher] }, NOW);
+    [1, 2].forEach((n) => seeOwn(still, { ...page(null), orders: [higher] }, NOW + n * MIN));
+    seeOwn(still, page(null), NOW + 3 * MIN);
+    expect(still.own!.closed).toHaveLength(1);
+    seeOwn(still, page(4), NOW + 4 * MIN);
+    expect(still.own!.closed).toBeUndefined();
+    expect(still.own!.list.find((x) => x.open)).toMatchObject({ entry: 100, since: NOW });
     // Missed once, then larger with its stop moved: it may have been added to.
     const more = emptyFollow();
     const grown = page(9);
