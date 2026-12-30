@@ -1,7 +1,7 @@
 import type { DrawingMatch } from "@shared/entry-context";
 import { num } from "@/components/trade-shared";
 
-const date = (ms:number) => new Date(ms).toLocaleString(undefined, {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
+const date = (ms:number) => new Date(ms).toLocaleString(undefined, {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit", hourCycle: "h23"});
 
 /** Detail stays off the chart. Summary works by keyboard, mouse and touch. */
 export function DrawingMatches({ matches }: { matches?: DrawingMatch[] }) {

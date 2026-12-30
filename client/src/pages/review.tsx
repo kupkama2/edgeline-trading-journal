@@ -152,16 +152,9 @@ export default function Review() {
         )}
       </Card>
 
-      {/* The week as the venue has it, beside the week as it was logged —
-          for the trades that never made it in, or were never closed. */}
-      <VenueCheck />
-
       {p.trades.length === 0 ? (
         <Card className="border-card-border bg-card p-6 text-center">
           <p className="text-sm">No closed trades in this week.</p>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Step back a week, or go and make some.
-          </p>
         </Card>
       ) : (
         <div className="space-y-3">
@@ -170,6 +163,13 @@ export default function Review() {
           ))}
         </div>
       )}
+
+      {/* The week as the venue has it, beside the week as it was logged —
+          for the trades that never made it in, or were never closed. */}
+      <details data-testid="review-venue-check">
+        <summary className="cursor-pointer text-sm font-medium text-muted-foreground hover:text-foreground">Check against the venue</summary>
+        <div className="mt-3"><VenueCheck /></div>
+      </details>
     </div>
   );
 }

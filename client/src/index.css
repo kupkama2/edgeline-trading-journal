@@ -261,7 +261,8 @@
   font-family: 'Inter', sans-serif;
   font-weight: 700;
   line-height: 1;
-  vertical-align: -0.15em;
+  /* Centred on the ticker beside it, whatever its size: against the baseline a 16px mark hung below the word. */
+  vertical-align: middle;
 }
 
 /* Money colours. Default green up, red down (:root and .dark). "chart" switches

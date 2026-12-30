@@ -109,9 +109,10 @@ function RefreshNow({ copy }: { copy: NonNullable<CallSheetData["copy"]> }) {
   };
   return (
     <span className="inline-flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground" data-testid="call-refresh">
-      <span title={copy.lastCopyAt ? `Last copy that brought something new: ${ago(copy.lastCopyAt)} (${copy.lastCopied ?? 0} documents)` : "Copied from the old page every hour"}>
+      {/* The old page's copy only matters while it is still being made: weeks old, it says nothing about today. */}
+      {(hoursSince(copy.lastRunAt) ?? 0) < 48 && <span title={copy.lastCopyAt ? `Last copy that brought something new: ${ago(copy.lastCopyAt)} (${copy.lastCopied ?? 0} documents)` : "Copied from the old page every hour"}>
         copied {ago(copy.lastRunAt)}
-      </span>
+      </span>}
       {copy.configured ? (
         <button type="button" disabled={state.busy} onClick={() => void press()} className="rounded-md border border-border px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-secondary disabled:opacity-50" data-testid="button-call-refresh">
           {state.busy ? "Starting…" : "Refresh now"}
@@ -272,7 +273,7 @@ export default function CallSheetPage() {
           {intake?.readerDownAt && <span className="font-medium text-amber-500">Reader offline · </span>}
           Prices {prices ? `${ago(prices.at)}${prices.failed.length ? ` (no feed: ${prices.failed.join(", ")})` : ""}` : prices === null ? "not read yet" : "…"}
         </p>
-        {sheet.data?.copy && <RefreshNow copy={sheet.data.copy} />}
+        {sheet.data?.copy && (tracking ? <CallAlertsSwitch /> : <RefreshNow copy={sheet.data.copy} />)}
         <AddPost sources={sheet.ctx.sources} />
         {!tracking && <CopyIndicator />}
         {intake?.counts && (intake.counts.new || intake.counts.failed || intake.counts.unassigned) ? (

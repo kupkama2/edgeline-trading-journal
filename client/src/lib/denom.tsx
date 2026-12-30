@@ -118,7 +118,7 @@ export function DenomToggle() {
           } ${isPublic && id === "USD" ? "cursor-not-allowed opacity-40" : ""}`}
         >
           <Icon className="h-3.5 w-3.5" />
-          {label}
+          <span>{label}</span>
         </button>
       ))}
     </div>

@@ -73,14 +73,14 @@ const tally = (t: Tally) => ({ value: t.trades ? fmtR(t.r, 1) : "0R", sub: `${t.
 /** Price between the stop and the target: the stop's side shaded, a tick at the entry, a marker where price is. */
 function StandingBar({ t }: { t: OpenLine }) {
   const bar = standingBar(t);
-  if (!bar) return <span className="block text-[11px] text-muted-foreground">{t.toStopR == null ? "no stop set" : t.toTargetR == null ? "no target set" : "no live price"}</span>;
+  if (!bar) return <span className="block text-[11px] text-muted-foreground">{t.openUsd == null ? "no live price" : t.toStopR == null ? "no stop set" : "no target set"}</span>;
   const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
   return (
     <span className="block" aria-hidden title="stop · entry · target">
       <span className="relative block h-1.5 rounded-full bg-secondary">
-        {bar.entry != null && <span className="absolute left-0 top-0 h-2 rounded-l-full bg-loss/40" style={{ width: pct(bar.entry) }} />}
+        {bar.entry != null && <span className="absolute left-0 top-0 h-full rounded-l-full bg-loss/40" style={{ width: pct(bar.entry) }} />}
         {/* How far it went since the entry: a faint band from the worst to the best, a thin tick at each end. */}
-        {bar.worst != null && bar.best != null && bar.best > bar.worst && <span className="absolute top-0 h-2 bg-foreground/10" style={{ left: pct(bar.worst), width: `${((bar.best - bar.worst) * 100).toFixed(1)}%` }} />}
+        {bar.worst != null && bar.best != null && bar.best > bar.worst && <span className="absolute top-0 h-full bg-foreground/10" style={{ left: pct(bar.worst), width: `${((bar.best - bar.worst) * 100).toFixed(1)}%` }} />}
         {bar.worst != null && <span className="absolute -top-0.5 h-3 w-px -translate-x-1/2 bg-loss" style={{ left: pct(bar.worst) }} title={t.worstR != null ? `Worst ${fmtR(t.worstR, 1)}` : undefined} data-testid={`today-worst-${t.id}`} />}
         {bar.best != null && <span className="absolute -top-0.5 h-3 w-px -translate-x-1/2 bg-gain" style={{ left: pct(bar.best) }} title={t.bestR != null ? `Best ${fmtR(t.bestR, 1)}` : undefined} data-testid={`today-best-${t.id}`} />}
         {bar.entry != null && <span className="absolute -top-1 h-4 w-0.5 bg-muted-foreground" style={{ left: pct(bar.entry) }} />}
@@ -98,9 +98,9 @@ function WaitingBar({ bar }: { bar: ReturnType<typeof waitingStanding>["bar"] })
   return (
     <span className="block" aria-hidden title="stop · entry · target">
       <span className="relative block h-1.5 rounded-full bg-secondary">
-        <span className="absolute left-0 top-0 h-2 rounded-l-full bg-loss/40" style={{ width: pct(bar.entry) }} />
+        <span className="absolute left-0 top-0 h-full rounded-l-full bg-loss/40" style={{ width: pct(bar.entry) }} />
         {/* How far price went since the order was placed: a faint band, a thin tick each way. */}
-        {bar.worst != null && bar.best != null && bar.best > bar.worst && <span className="absolute top-0 h-2 bg-foreground/10" style={{ left: pct(bar.worst), width: `${((bar.best - bar.worst) * 100).toFixed(1)}%` }} />}
+        {bar.worst != null && bar.best != null && bar.best > bar.worst && <span className="absolute top-0 h-full bg-foreground/10" style={{ left: pct(bar.worst), width: `${((bar.best - bar.worst) * 100).toFixed(1)}%` }} />}
         {bar.worst != null && <span className="absolute -top-0.5 h-3 w-px -translate-x-1/2 bg-loss" style={{ left: pct(bar.worst) }} />}
         {bar.best != null && <span className="absolute -top-0.5 h-3 w-px -translate-x-1/2 bg-gain" style={{ left: pct(bar.best) }} />}
         <span className="absolute -top-1 h-4 w-0.5 bg-muted-foreground" style={{ left: pct(bar.entry) }} />
@@ -604,7 +604,7 @@ export default function TodayPage() {
               return (
               <div key={t.id}>
               <button type="button" onClick={() => toggle(t.id)} onDoubleClick={() => !editing && navigate(`/trade/${t.id}`)} aria-pressed={t.id === selected} aria-expanded={t.id === shown} className={rowCls(t.id, t.openR)} data-testid={`today-open-${t.id}`}>
-                <span className="grid grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)_auto] items-center gap-3 px-3 py-1.5 sm:grid-cols-[minmax(0,7rem)_minmax(0,1fr)_7.5rem_5.5rem]">
+                <span className="grid grid-cols-[minmax(0,7.25rem)_minmax(0,1fr)_auto] items-center gap-3 px-3 py-1.5 sm:grid-cols-[minmax(0,11rem)_minmax(0,1fr)_7.5rem_5.5rem]">
                   <span className="flex min-w-0 items-center gap-1.5 text-sm">
                     <Side d={t.direction} />
                     <SymbolIcon symbol={t.symbol} size={16} />
@@ -644,7 +644,7 @@ export default function TodayPage() {
               .map(({ t, n, paused, w, r }) => (
                 <div key={t.id}>
                 <button type="button" onClick={() => toggle(t.id)} onDoubleClick={() => !editing && navigate(`/trade/${t.id}`)} aria-pressed={t.id === selected} aria-expanded={t.id === shown} className={`block ${rowCls(t.id)}`} data-testid={`today-waiting-${t.id}`}>
-                  <span className="grid grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)_auto] items-center gap-3 px-3 py-1.5 sm:grid-cols-[minmax(0,7rem)_minmax(0,1fr)_7.5rem_5.5rem]">
+                  <span className="grid grid-cols-[minmax(0,7.25rem)_minmax(0,1fr)_auto] items-center gap-3 px-3 py-1.5 sm:grid-cols-[minmax(0,11rem)_minmax(0,1fr)_7.5rem_5.5rem]">
                     <span className="flex min-w-0 items-center gap-1.5 text-sm" title={`at ${t.entryPrice.toLocaleString("en-US", { maximumFractionDigits: 6 })}`}>
                       <Side d={t.direction} />
                       <SymbolIcon symbol={t.symbol} size={16} />

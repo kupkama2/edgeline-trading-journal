@@ -63,7 +63,7 @@ export function GateRecordCard({ trade }: { trade: TradeWithTags }) {
       <details>
         <summary className="flex cursor-pointer select-none flex-wrap items-baseline justify-between gap-2 [&::-webkit-details-marker]:hidden">
           <span className="text-sm font-semibold tracking-tight">
-            The gate <span className="ml-1 text-[12px] font-normal text-muted-foreground">{g.signal ? "marked" : "asked"} {where}, {new Date(g.at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span>
+            The gate <span className="ml-1 text-[12px] font-normal text-muted-foreground">{g.signal ? "marked" : "asked"} {where}, {new Date(g.at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}</span>
           </span>
           <span className={`font-mono text-[11px] uppercase tracking-wider ${g.signal ? "text-sky-400" : reds.length ? "text-loss" : "text-gain"}`} data-testid="text-gate-verdict">
             {g.signal ? `signal · ${g.signal.from}${reds.length ? ` · ${reds.length} red` : ""}` : g.skipped ? "skipped · counts as red" : reds.length ? `${reds.length} red` : "green"}

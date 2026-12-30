@@ -64,7 +64,7 @@ export default function HlCoachSection({ sheet, arg, go }: SectionProps) {
   );
   const ready = d.test?.state === "passed";
   const open = d.trades.filter((t) => t.state === "open");
-  const done = d.trades.filter((t) => t.state === "done" && t.filledAt);
+  const done = d.trades.filter((t) => t.state === "done" && t.filledAt).sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0));
   const made = done.reduce((s, t) => s + (t.pnl ?? 0), 0);
   // A step of a passed test may have failed too: then crypto alone is traded.
   const bad = d.test?.steps.filter((s) => !s.ok).map((s) => (s.note ? `${s.what}: ${s.note}` : s.what)).join(", ");
@@ -79,7 +79,7 @@ export default function HlCoachSection({ sheet, arg, go }: SectionProps) {
         {focus && (
           <div className={`${tradeGrid} border-b border-border py-2 text-xs text-muted-foreground`}>
             <span className="text-left">Market</span>
-            <span className="text-center max-sm:hidden">{list[0].state === "done" ? "Closed" : "Range"}</span>
+            <span className="text-center max-sm:hidden">{list[0].state === "done" ? "" : "Range"}</span>
             <span>{list[0].state === "resting" ? "To entry" : "P&L"}</span>
             <span>{list[0].state === "resting" ? "Risk" : "R / risk"}</span>
           </div>
@@ -112,8 +112,10 @@ export default function HlCoachSection({ sheet, arg, go }: SectionProps) {
         {d.equity && <span title="In the sub-account">Balance <b className="text-foreground">{fmtFees(d.equity.total ?? (d.equity.one ? d.equity.crypto : d.equity.crypto + d.equity.other))}</b></span>}
         {done.length > 0 && <span title="Closed trades, fees off, funding not counted">PnL <b className={tone(made)}>{fmtMoney(made)}</b></span>}
         {done.length > 0 && <span title="Winning trades of those closed">Won <b className="text-foreground">{done.filter((t) => (t.pnl ?? 0) > 0).length}/{done.length}</b></span>}
+      </div>
+      <div className="grid gap-x-6 gap-y-2 sm:grid-cols-2 lg:grid-cols-3">
         {Object.entries(d.risk).map(([id, now]) => (
-          <CoachSize key={id} id={`hl-size-${id}`} name={coachName(sheet.ctx, id)} title="Real risk per trade. Half when part of the setup was worked out. Counts from the next call." now={now} min={HL_RISK_MIN} max={HL_RISK_MAX} save={async (risk) => {
+          <CoachSize key={id} id={`hl-size-${id}`} name={coachName(sheet.ctx, id)} cls="w-28 truncate text-foreground" title="Real risk per trade. Half when part of the setup was worked out. Counts from the next call." now={now} min={HL_RISK_MIN} max={HL_RISK_MAX} save={async (risk) => {
             await apiRequest("POST", AT.url, { do: "size", id, risk });
             await qc.invalidateQueries({ queryKey: HL_COACH });
           }} />

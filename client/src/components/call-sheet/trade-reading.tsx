@@ -1,6 +1,7 @@
 import { tradeReading } from "@shared/trade-reading";
+import { countedPrice } from "@shared/call-sheet-trades";
 import { fmtR } from "@shared/metrics";
-import { callProgress, coachReturn, cleanCommentary } from "@/lib/call-progress";
+import { callProgress, coachReturn, cleanCommentary, listedSetup } from "@/lib/call-progress";
 import { fmtCallPrice } from "@shared/call-sheet-view";
 import { fmtCallTime } from "./record-bits";
 import type { CoachTrade } from "@shared/call-sheet-view";
@@ -10,7 +11,9 @@ import { AuditButton } from "./audit";
 export function SetupReading({ t, touches, mark }: { mark?: number; t: CoachTrade; touches?: Parameters<typeof callProgress>[1] }) {
   const { ladder } = tradeReading(t);
   const { state, timeline } = callProgress(t, touches);
-  const {move,estimate} = coachReturn(t, mark ?? null);
+  const { move } = coachReturn(t, mark ?? null);
+  // The estimate is the row's own figure: past the stop it is counted at the stop. The move stays the live one.
+  const { estimate } = coachReturn(t, mark == null ? null : countedPrice(t, mark, listedSetup(t).stop).px);
   const moves = [
     move != null && "Price move " + fmtR(move),
     estimate && "Est. " + fmtR(estimate.total) + " (" + fmtR(estimate.banked) + " taken · " + fmtR(estimate.floating) + " open)",

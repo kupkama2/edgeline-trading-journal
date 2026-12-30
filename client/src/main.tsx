@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./index.css";
+import "./candle.css";
 import { queryClient } from "./lib/queryClient";
 import { reloadForNewBuild } from "./lib/new-build";
 

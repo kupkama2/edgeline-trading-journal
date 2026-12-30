@@ -6,7 +6,7 @@ import { drawingAlerts, useRules } from "@/lib/terminal-rules";
 import { num } from "@/components/trade-shared";
 
 const date = (seconds: number) => new Date(seconds * 1000).toLocaleString(undefined,
-  {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
+  {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit", hourCycle: "h23"});
 
 // Subscribe only while inspecting. Reading a drawing must never create a server rule.
 export function FibInspector({ dm, coin }: { dm: DrawingManager; coin?: string }) {

@@ -12,7 +12,7 @@ export function ExecutionHealth({board}:{board?:Board}) {
       <span className="text-amber-500">{alerts.map(a=>a.name+" · "+a.status).join(" / ")}</span>
     </summary>
     <div className="flex flex-wrap gap-x-6 gap-y-1 py-1 tabular-nums">
-      {rows.map(r=><span key={r.id}>{r.name} · {r.status} · {r.at ? new Date(r.at).toLocaleTimeString() : "No reading"}</span>)}
+      {rows.map(r=><span key={r.id}>{r.name} · {r.status} · {r.at ? new Date(r.at).toLocaleTimeString(undefined, { hourCycle: "h23" }) : "No reading"}</span>)}
       <Link href="/calls/accounts" className="text-primary hover:underline">Accounts →</Link>
     </div>
   </details>;

@@ -31,6 +31,13 @@ describe("the Today board", () => {
     expect(b.open[0].leftPct).toBeCloseTo(50);
     expect(b.open[0].bookedR).toBeCloseTo(1);
     expect(b.bookedR).toBeCloseTo(1);
+    // What is still on is told apart from it: 2 units, ten points up, on 40 of risk.
+    expect(b.open[0].openR).toBeCloseTo(0.5);
+    expect(b.openR).toBeCloseTo(0.5);
+    // The bar shows price, not money: 110 stands halfway between the stop at 90 and the target at 130, the entry a quarter in.
+    const bar = standingBar(b.open[0]);
+    expect(bar?.price).toBeCloseTo(0.5);
+    expect(bar?.entry).toBeCloseTo(0.25);
   });
 
   it("leaves the open figure blank without a live price, and puts the trade nearest its stop first", () => {

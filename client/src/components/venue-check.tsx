@@ -176,9 +176,8 @@ export function VenueCheck() {
             Check against the venue
           </h2>
           <p className="mt-0.5 max-w-prose text-[12px] leading-snug text-muted-foreground">
-            Paste a screenshot of the venue's history — Binance Position History, or Hyperliquid
-            Trade History with the Direction column — and each position is placed against what you
-            logged. Nothing changes until you press a button on a row.
+            Paste a screenshot of Binance Position History, or of Hyperliquid Trade History with the
+            Direction column. Nothing changes until you press a button on a row.
           </p>
         </div>
         <div className="w-56 shrink-0">

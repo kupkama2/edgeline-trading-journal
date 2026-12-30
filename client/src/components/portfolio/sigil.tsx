@@ -555,7 +555,7 @@ export function SigilSection({ withStable = true }: { withStable?: boolean } = {
             <p className="font-mono text-sm font-semibold">{latest.positionCount}</p>
           </div>
           <div className="ml-auto text-right">
-            <p className="font-mono text-[12px] text-muted-foreground">Snapshot {new Date(latest.capturedAt).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</p>
+            <p className="font-mono text-[12px] text-muted-foreground">Snapshot {new Date(latest.capturedAt).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}</p>
             {age > 1 && (
               <p className="mt-0.5 inline-flex items-center gap-1 rounded border border-amber-500/50 px-1.5 py-0.5 text-[11px] font-semibold uppercase text-amber-500" data-testid="sigil-stale">
                 <AlertTriangle className="h-3 w-3" />
