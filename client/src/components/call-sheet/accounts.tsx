@@ -36,7 +36,7 @@ export const rCount = (r: number): string => `${r.toFixed(1)}R`;
 
 /** What an account's cell says: the money there, or in a word why there is none. */
 export function cellText(c: AccountCell): string {
-  if (c.state === "open") return c.open == null ? "no stop" : riskText(c.open);
+  if (c.state === "open") return c.open == null ? (c.why === "Stop unconfirmed" ? "stop?" : "no stop") : riskText(c.open);
   if (c.state === "order") return fmtAmount(c.rest ?? 0);
   return c.state === "none" ? "—" : LINK_WORD[c.state];
 }

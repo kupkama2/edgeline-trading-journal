@@ -39,6 +39,8 @@ const store = {
 };
 vi.mock("../server/storage", () => ({ storageFor: () => store, setHlAgentKey: async () => undefined }));
 
+const saveLink = vi.fn(async (..._args: unknown[]) => true);
+vi.mock("../server/call-venues", () => ({saveVenueReceipt:saveLink}));
 const { registerTerminalHlRoutes } = await import("../server/terminal-hl");
 
 let server: Server;
@@ -92,6 +94,38 @@ describe("entries spread across a zone", () => {
     expect(lines.slice(0, 4)).toEqual([0, 1, 2, 3].map((placed) => ({ placed, of: 3 })));
     expect(lines[4]).toMatchObject({ done: true, of: 3, failed: null });
     expect(lines[4].sent).toHaveLength(3);
+  });
+  it("keeps only acknowledged legs, and a link failure never sends twice", async () => {
+    const origin = {kind:"trade", id:"setup-1", instrument:"BTC", coach:"coach", side:"short"};
+    const before = answer;
+    sent.length = 0;
+    saveLink.mockRejectedValueOnce(new Error("storage unavailable"));
+    answer = () => ({type:"order", data:{statuses:sent.length===2 ? [{error:"refused"}] : [{resting:{oid:901}}]}});
+    try {
+      const r = await post("ladder-send", {...zone, mode:"equal", confirm:true, origin});
+      expect(r.status).toBe(200);
+      expect(r.body.sent).toHaveLength(1);
+      expect(r.body.sent[0]).not.toHaveProperty("oid");
+      expect(r.body.failed).toMatch(/refused/);
+      expect(r.body.linkWarning).toBe(true);
+      expect(sent).toHaveLength(2);
+      expect(JSON.stringify(sent)).not.toContain("setup-1");
+      expect(saveLink).toHaveBeenCalledExactlyOnceWith(1,origin,{kind:"hl",account:"Main",coin:"BTC",total:3,orders:[{oid:901,tradeId:null}]});
+    } finally {answer = before;}
+  });
+  it("sends all the same whatever is wrong with the call it names, and does not wait for a note that hangs", async () => {
+    const good = { kind: "trade", id: "setup-1", instrument: "BTC", coach: "coach", side: "short" };
+    for (const origin of [null, "x", {}, { ...good, postId: "" }, { ...good, postId: "https://a.test/1" }, { ...good, instrument: "BTC/USD" }]) {
+      sent.length = 0;
+      const r = await post("ladder-send", { ...zone, mode: "equal", confirm: true, origin });
+      expect([r.status, r.body.sent.length, sent.length]).toEqual([200, 3, 3]);
+      expect(r.body.linkWarning).toBe(origin === null ? undefined : true);
+    }
+    sent.length = 0;
+    saveLink.mockImplementationOnce(() => new Promise(() => {}));
+    const r = await post("ladder-send", { ...zone, mode: "equal", confirm: true, origin: good });
+    expect(r.body).toMatchObject({ of: 3, failed: null, linkWarning: true });
+    expect(sent).toHaveLength(3);
   });
   it("refuses a stop inside the zone", async () => {
     const r = await post("ladder-preview", { ...zone, stop: 51000, mode: "equal" });

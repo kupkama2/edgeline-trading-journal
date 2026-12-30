@@ -8,7 +8,7 @@ import type { HlCoachDoc, HlTrade } from "./coach-hl";
 import { hlOwnNow } from "./hl-own";
 import { isHand } from "./propr-desk";
 import { ownitBeside } from "./ownit-own";
-import { FOLLOW, isEntered, running, type FollowTrade, type OwnitLive } from "./ownit-follow";
+import { FOLLOW, isEntered, pendingRisk, running, type FollowTrade, type OwnitLive } from "./ownit-follow";
 import { sameTrade, type Meant } from "./same-trade";
 import { livePart, ownEntry, ownQty, type LivePosition, type LiveTrade, type ProprLive } from "./propr-live";
 
@@ -189,21 +189,23 @@ export function ownitView(doc: OwnitLive, now: number, propr?: Pick<ProprLive, "
     const open = t.state === "open";
     const entry = open ? t.fill ?? t.entry : t.entry;
     const each = Math.abs(t.entry - t.stop);
-    const rest = open ? (isEntered(t) ? 0 : Math.max(0, t.size - (t.held ?? t.size)) * each) : t.size * each;
+    const rest = open && t.pendingQty==null
+      ? isEntered(t) ? 0 : Math.max(0, t.size-(t.held ?? t.size))*each
+      : pendingRisk(t);
     // What the coach calls the market, and how far his prices are from it.
     const p = propr?.trades.find((x) => x.id === t.id);
     const instrument = p?.instrument ?? t.coin.replace(/^.*:/, "");
-    rows.push({ id: t.id, source: t.source, instrument, ...(p?.gap ? { gap: p.gap } : {}), side, coin: t.coin, entry, stop: t.stop, target: t.target, from: t.openedAt ?? t.at, riskUnit: t.risk / t.size, meant: { symbol: instrument, coin: t.coin, side, entry: t.entry, stop: t.stop, target: t.target, at: t.at, to: t.openedAt ?? now } });
+    rows.push({ id: t.id, source: t.source, instrument, ...(p?.gap ? { gap: p.gap } : {}), side, coin: t.coin, entry, stop: open && t.bare ? null : t.observedStop ?? t.stop, target: t.target, from: t.openedAt ?? t.at, riskUnit: t.risk / t.size, meant: { symbol: instrument, coin: t.coin, side, entry: t.entry, stop: t.stop, target: t.target, at: t.at, to: t.openedAt ?? now } });
     cells[t.id] = { ...followed(t, entry), ...(rest ? { rest } : {}), refs: [{ id: t.id, ...(isHand(t.id) || p?.forced ? { mine: true as const } : {}) }], unit: t.risk };
   }
   return { id: "ownit", on: doc.on, ...(doc.halted ? { halted: doc.halted } : {}), at: Math.max(doc.readAt ?? 0, doc.own?.at ?? 0) || null, ...(ownitBeside(doc, now) ? { extra: ownitBeside(doc, now) } : {}), rows, cells };
 }
 function followed(t: FollowTrade, entry: number): AccountCell {
-  if (t.state !== "open") return { state: "order", ...(t.why ? { why: t.why } : {}) };
+  if (t.state !== "open") return { state: "order", ...(t.why ? { why: t.why } : t.state === "sent" ? { why: "Waiting for Ownit confirmation" } : {}) };
   const dir = t.long ? 1 : -1;
   const qty = t.left ?? t.size;
-  const bare = (t.bare ?? 0) >= FOLLOW.gone;
-  return { state: "open", open: bare ? null : dir * (entry - t.stop) * qty, at: { entry, qty: dir * qty }, ...(bare ? { why: "no stop" } : t.why ? { why: t.why } : {}) };
+  const bare = (t.bare ?? 0) > 0;
+  return { state: "open", open: bare ? null : dir * (entry - (t.observedStop ?? t.stop)) * qty, at: { entry, qty: dir * qty }, ...(bare ? { why: (t.naked ?? 0) >= FOLLOW.gone ? "no stop" : "Stop unconfirmed" } : t.why ? { why: t.why } : {}) };
 }
 
 /** Dollars, and the same as a count of whole trades: a trade sized at $500 and one at $100 are 1R each. */

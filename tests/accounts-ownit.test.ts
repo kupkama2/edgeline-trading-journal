@@ -26,13 +26,19 @@ describe("Ownit on the accounts' board", () => {
     expect(b.accounts.map((a) => [a.id, a.open, a.waiting])).toEqual([["propr", 0, 100], ["ownit", 450, 0]]);
   });
   it("says what is waiting, half filled, half off, without a stop, over or not taken", () => {
-    expect(cell({ state: "sent" })).toMatchObject({ state: "order", rest: 500 });
+    expect(cell({ state: "sent" })).toMatchObject({ state: "order", rest: expect.any(Number), why: "Waiting for Ownit confirmation" });
+    expect(cell({ state: "resting" })).toMatchObject({ state: "order", rest: 500 });
+    expect(cell({ left:20, observedStop:97, pendingQty:30, pendingStop:88 })).toMatchObject({open:40,rest:360});
+    expect(cell({ bare:1 })).toMatchObject({open:null,why:"Stop unconfirmed"});
     expect(cell({ left: 20, held: 20, entered: 0 })).toMatchObject({ open: 180, rest: 300 });
     expect(cell({ left: 25 }).open).toBe(225);
     expect(cell({ left: 25 }).rest).toBeUndefined();
     expect(cell({ stop: 105 }).open).toBe(-300);
     expect(cell({ long: false, entry: 100, fill: 101, stop: 110, target: 80 })).toMatchObject({ open: 450, at: { entry: 101, qty: -50 } });
-    expect(cell({ bare: FOLLOW.gone })).toMatchObject({ open: null, why: "no stop" });
+    expect(cell({ bare: FOLLOW.gone, naked: FOLLOW.gone })).toMatchObject({ open: null, why: "no stop" });
+    // A stop for a part of it is listed: that is not none.
+    expect(cell({ bare: 9 })).toMatchObject({ open: null, why: "Stop unconfirmed" });
+    expect(cell({ state: "sent", why: "Ownit did not answer" }).why).toBe("Ownit did not answer");
     expect(cell({ state: "done", why: "closed on Propr" })).toEqual({ state: "closed", why: "closed on Propr" });
     expect(cell({ state: "done", held: undefined }).state).toBe("unfilled");
     expect(cell({ state: "new" })).toBeUndefined();

@@ -18,6 +18,15 @@ const book = (d: OwnitShown, board?: Board) => {
 };
 
 describe("Ownit's trades on Home", () => {
+  it("reserves the known working remainder separately and flags a partial with no verified stop",()=>{
+    const trade=coach({entered:0,left:4,held:4,pendingQty:6,pendingStop:94,bare:1});
+    const rows=book(page([position({size:4,stop:null})],[order({filled:0.4,stop:"94"})],{trades:[trade]}));
+    expect(rows.open).toHaveLength(1);
+    expect(rows.open[0]).toMatchObject({stop:null,liveRisk:null});
+    expect(rows.waiting).toHaveLength(1);
+    expect(rows.waiting[0]).toMatchObject({price:100,size:6,stop:94});
+    expect(riskOf(rows.waiting[0])).toBe(36);
+  });
   it("lists the owner's own, with its result and what its stop would lose", () => {
     const { open } = book(page([position(), position({ coin: "DEF", long: false, entry: "50", mark: "52", stop: "55", target: null, size: 4 })]));
     expect(open).toHaveLength(2);

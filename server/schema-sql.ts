@@ -447,6 +447,16 @@ CREATE TABLE IF NOT EXISTS chart_state (
   updated_at TEXT NOT NULL,
   PRIMARY KEY (user_id, key)
 );
+-- Private receipts kept outside the global Call Sheet documents and sync paths.
+CREATE TABLE IF NOT EXISTS call_venue_links (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  at TEXT NOT NULL,
+  origin TEXT NOT NULL,
+  receipt TEXT NOT NULL,
+  manual_trade INTEGER REFERENCES trades(id) ON DELETE CASCADE,
+  UNIQUE (user_id, manual_trade)
+);
 -- The Call Sheet: the documents the hourly reading of the coaches' channels writes, and the candles its levels are drawn on.
 CREATE TABLE IF NOT EXISTS call_sheet_docs (
   collection TEXT NOT NULL,
