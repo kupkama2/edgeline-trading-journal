@@ -109,26 +109,26 @@ export function QuickEntryBar({ onLogged }: { onLogged?: (id: number) => void })
 
   return (
     <form
-      className="space-y-2 rounded-lg border border-card-border bg-card p-3"
+      className="space-y-3 rounded-lg border border-card-border bg-card p-3 max-sm:mb-3"
       onSubmit={(e) => {
         e.preventDefault();
         void submit();
       }}
       onKeyDown={(e) => {
-        if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        if (!e.nativeEvent.isComposing && !e.repeat && (e.ctrlKey || e.metaKey) && e.key === "Enter") {
           e.preventDefault();
           void submit();
         }
       }}
       data-testid="quick-entry"
     >
-      <div className="flex flex-wrap items-end gap-2">
+      <div className="grid grid-cols-2 items-end gap-2 sm:flex sm:flex-wrap max-sm:[&>*]:min-w-0">
         <label className="flex min-w-[6rem] flex-1 flex-col gap-1 text-[11px] text-muted-foreground">
           Symbol
           <Input ref={symbolRef} value={v.symbol} onChange={(e) => set({ symbol: e.target.value.toUpperCase() })} autoComplete="off" spellCheck={false} className={BOX} data-testid="quick-symbol" />
         </label>
         <div className="flex min-w-[8rem] flex-1 flex-col gap-1 text-[11px] text-muted-foreground">
-          <span>Side{!v.directionPicked && preview ? focus ? " · auto" : " · read off the levels" : ""}</span>
+          <span>Side{!v.directionPicked && preview ? focus ? " · auto" : " · auto" : ""}</span>
           <div className="flex gap-1" role="group" aria-label="Side">
             {(["long", "short"] as const).map((d) => (
               <button key={d} type="button" aria-pressed={side === d} onClick={() => set({ direction: d, directionPicked: true })} className={pill(side === d)} data-testid={`quick-side-${d}`}>
@@ -163,7 +163,7 @@ export function QuickEntryBar({ onLogged }: { onLogged?: (id: number) => void })
           </div>
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 max-sm:justify-between">
         <div className="flex gap-1" role="group" aria-label="Entry type">
           {(["limit", "market"] as const).map((k) => (
             <button key={k} type="button" aria-pressed={v.entryType === k} onClick={() => set({ entryType: v.entryType === k ? null : k })} className={`${pill(v.entryType === k)} h-8 flex-none px-2.5`} data-testid={`quick-type-${k}`}>
@@ -171,7 +171,7 @@ export function QuickEntryBar({ onLogged }: { onLogged?: (id: number) => void })
             </button>
           ))}
         </div>
-        <span className="min-w-0 flex-1 text-xs" data-testid="quick-said">
+        <span className="min-w-0 text-xs max-sm:order-last max-sm:w-full sm:flex-1" role="status" data-testid="quick-said">
           {said ? (
             <span className="text-amber-500">{said}</span>
           ) : answer.kind === "handoff" && typedAnything ? (
@@ -192,7 +192,7 @@ export function QuickEntryBar({ onLogged }: { onLogged?: (id: number) => void })
               )}
             </span>
           ) : (
-            <span className="text-muted-foreground">{focus ? "Record a filled trade. No order is sent." : "Tab between the boxes; Ctrl+Enter logs it."}</span>
+            <span className="text-muted-foreground">{focus ? "Record a filled trade. No order is sent." : <>Journal only. <span className="hidden sm:inline">Ctrl + Enter to log.</span></>}</span>
           )}
         </span>
         {!(focus && answer.kind === "handoff" && typedAnything) && <button type="button" onClick={toFullForm} className="text-xs text-sky-400 underline-offset-2 hover:underline" data-testid="quick-full">

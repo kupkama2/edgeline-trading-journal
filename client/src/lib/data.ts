@@ -306,10 +306,21 @@ export function useDailyNotes() {
 
 export function useSaveDailyNote() {
   return useMutation({
-    mutationFn: async (v: { day: string; body: string }) =>
+    // Finish earlier note writes before later ones, including across page changes.
+    scope: { id: "daily-notes" },
+    mutationFn: async (v: { day: string; body: string }): Promise<DailyNote> =>
       (await apiRequest("PUT", `/api/daily-notes/${v.day}`, { body: v.body })).json(),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ["/api/daily-notes"] }),
+    onSuccess: (note) => {
+      // The PUT returns the saved row. Keep it even if the subsequent read fails.
+      const queryKey = ["/api/daily-notes"];
+      queryClient.setQueryData<DailyNote[]>(queryKey, (notes) => {
+        if (!notes) return notes;
+        return notes.some(n => n.day === note.day)
+          ? notes.map(n => n.day === note.day ? note : n)
+          : [note, ...notes];
+      });
+      return queryClient.invalidateQueries({ queryKey });
+    },
   });
 }
 
