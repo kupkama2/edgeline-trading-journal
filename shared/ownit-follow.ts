@@ -105,7 +105,7 @@ export interface FollowTrade {
   risk: number;
   /** "new": not sent yet. "sent": handed to the add-on, not seen on Ownit yet. */
   state: "new" | "sent" | "resting" | "open" | "done";
-  /** Most it held, what it holds, and the price it got in at: all as Ownit lists its position, never assumed. */
+  /** All it ever got, what it holds, and the price it got in at: all as Ownit lists its position, never assumed. */
   held?: number;
   left?: number;
   /** Still working beside a partial position. Release only after a confirmed disappearance. */
@@ -307,7 +307,7 @@ function look(doc: OwnitLive, snap: OwnitSnap, now: number): void {
     if (t.state === "resting" && order) t.beside = order.filled === 0 && positionsOf(snap, t.coin).some((x) => x.long === t.long && x.size > t.size * 0.01) ? (t.beside ?? 0) + 1 : 0;
     if (pos) {
       if (t.state !== "open") Object.assign(t, { state: "open", openedAt: now });
-      Object.assign(t, { left: pos.size, fill: Number(pos.entry), held: Math.max(t.held ?? 0, pos.size), last: { entry: pos.entry, size: pos.size }, gone: 0 });
+      Object.assign(t, { left: pos.size, fill: Number(pos.entry), held: (t.held ?? 0) + Math.max(0, pos.size - (t.left ?? 0)), last: { entry: pos.entry, size: pos.size }, gone: 0 });
       if (!isEntered(t)) t.entered = near(pos.size, t.size) ? FOLLOW.gone : order ? 0 : (t.entered ?? 0) + 1;
       if (order) {
         // The size column sometimes shows the remainder, sometimes the original.
@@ -339,8 +339,6 @@ function look(doc: OwnitLive, snap: OwnitSnap, now: number): void {
     } else if ((t.state === "open" && grown) || unclear) {
       // He added to it, or has the same order: not over, and not to be told from his any more.
       Object.assign(t, { gone: 0, naked: 0 });
-      if (t.state === "open" && !unclear && !isEntered(t)) t.entered = order ? 0 : (t.entered ?? 0) + 1;
-      if (isEntered(t)) t.pendingQty = 0;
       if ((t.odd ?? 0) >= FOLLOW.gone) tell(doc, t, "yours is on that market too, so this one is left to you");
     } else {
       t.gone = (t.gone ?? 0) + 1;

@@ -178,6 +178,34 @@ describe("a rest that can't be taken back", () => {
     live.trades = [filled({ filledAt: now }, 10, 5)];
     expect(steps()).toEqual(expect.arrayContaining(["cancel", "reduce"]));
   });
+  it.each([[[10]], [[5, 6, 7, 8, 9, 10]]])("keeps half when the rest fills after half came off, up to %s bought", (bought) => {
+    partly();
+    doc.on = false;
+    live.trades = [filled({ filledAt: now }, 10, 5)];
+    let size = 4;
+    const run = () => {
+      for (let i = 0; i < 40; i++) {
+        const x = look();
+        if (!x) continue;
+        if (x.do === "reduce") {
+          size = Math.round(size * (100 - x.pct!)) / 100;
+          snap.positions = [position({ size })];
+        }
+        did(x, x.do === "cancel" ? { ok: false, text: "not confirmed" } : {});
+      }
+    };
+    run();
+    expect(size).toBe(2);
+    let had = 4;
+    for (const b of bought) {
+      size += b - had;
+      had = b;
+      snap.orders = b < 10 ? [order({ filled: b / 10 })] : [];
+      snap.positions = [position({ size })];
+      run();
+    }
+    expect(size).toBeCloseTo(5, 1);
+  });
   it("does not hold up a stop moved long after it filled", () => {
     partly();
     const at = now;
@@ -209,17 +237,18 @@ describe("the owner adding to a trade", () => {
     look();
     expect(doc.trades[0].bare).toBeGreaterThan(0);
   });
-  it("lets go of what was still to fill once that order is gone", () => {
+  it("keeps counting what was still to fill: it may have filled into his", () => {
     placed();
     snap.orders = [order({ filled: 0.4 })];
     snap.positions = [position({ size: 4 })];
     live.trades = [filled({ filledAt: now })];
     look();
-    expect(doc.trades[0].pendingQty).toBe(6);
+    snap.positions = [position({ size: 19 })];
+    look();
     snap.orders = [];
     snap.positions = [position({ size: 25 })];
     for (let i = 0; i < 5; i++) look();
-    expect(doc.trades[0].pendingQty).toBe(0);
+    expect(riskNow(doc.trades[0])).toBe(100);
   });
 });
 
