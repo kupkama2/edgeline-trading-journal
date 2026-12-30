@@ -231,7 +231,7 @@ const tierRank = (v: VideoDoc): number => TIER_RANK[String(v.watchTier)] ?? 1;
 export function sortedVideos<V extends VideoDoc>(videos: V[], ctx: Pick<CallCtx, "hidden" | "tiers">): V[] {
   return videos
     .filter((v) => !isHidden(ctx, v.source ?? ""))
-    .sort((a, b) => tierRank(a) - tierRank(b) || Number(isT1(ctx, b.source ?? "")) - Number(isT1(ctx, a.source ?? "")) || String(b.at).localeCompare(String(a.at)));
+    .sort((a, b) => tierRank(a) - tierRank(b) || Number(isT1(ctx, b.source ?? "")) - Number(isT1(ctx, a.source ?? "")) || String(b.at ?? b.date ?? "").localeCompare(String(a.at ?? a.date ?? "")));
 }
 /** The stored call a video is the source of: by its link, or the coach's only video call of that day. */
 export function videoCall(v: VideoDoc, calls: CallDoc[], videos: VideoDoc[]): CallDoc | null {

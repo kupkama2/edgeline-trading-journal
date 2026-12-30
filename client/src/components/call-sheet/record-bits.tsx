@@ -6,7 +6,7 @@ import { closeDefault, closePatch, livePnl, winNeeds } from "@shared/call-sheet-
 import { CONF_PARTS, confidenceSays, type CallConfidence } from "@shared/pilot";
 import { TRADE_STATUS_WORD } from "@shared/call-sheet-stats";
 import { coachColor, saveCallDoc, setUntracked } from "@/lib/call-sheet";
-import { keptDateFormat } from "@shared/kept-format";
+import { keptDateFormat, keptNumberFormat } from "@shared/kept-format";
 
 /**
  * The small pieces the coach, video and record views share. The only price
@@ -161,3 +161,6 @@ export function HideControl({ ctx, t }: { ctx: CallCtx; t: CoachTrade }) {
     </>
   );
 }
+const thousands = keptNumberFormat("en-US", () => ({ maximumFractionDigits: 0 }));
+/** A condition in words, its prices with their thousands apart: "first below 47573" reads 47,573. */
+export const grouped = (said: string): string => said.replace(/(?<![\w.,])\d{4,}(?=\.\d|[^\w.]|\.?$)/g, (n) => thousands(Number(n), 0));

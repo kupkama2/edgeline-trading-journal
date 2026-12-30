@@ -135,29 +135,28 @@ export function EquityCurve({
               className="stroke-muted-foreground/40"
               vectorEffect="non-scaling-stroke"
             />
-            <circle
-              cx={geom.x(hover)}
-              cy={geom.y(at(h))}
-              r={4}
-              className="fill-sky-400 stroke-background"
-              strokeWidth={2}
-              vectorEffect="non-scaling-stroke"
-            />
           </g>
         )}
 
-        {/* Direct label on the last point: where the account stands now. */}
-        {!compact && <text
-          x={Math.min(geom.x(points.length - 1) + 6, W - 2)}
-          y={geom.y(at(last)) + 4}
-          /* Right-anchored when it would otherwise start past the gutter, so
-             a six-figure account still prints inside the picture. */
-          textAnchor={geom.x(points.length - 1) + 6 > W - 2 ? "end" : "start"}
-          className="fill-foreground font-mono text-[12px]"
+      </svg>
+
+      {/* Where the account stands now, at the last point. Outside the picture: that one is stretched to the
+          card's width, and text in it was stretched with it. */}
+      {!compact && (
+        <span
+          className="pointer-events-none absolute -translate-y-1/2 whitespace-nowrap font-mono text-[12px] tabular-nums"
+          style={{ left: `calc(${(geom.x(points.length - 1) / W) * 100}% + 6px)`, top: `${(geom.y(at(last)) / H) * 100}%` }}
+          data-testid="equity-last"
         >
           {label(at(last))}
-        </text>}
-      </svg>
+        </span>
+      )}
+      {h && hover != null && (
+        <span
+          className="pointer-events-none absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-background bg-sky-400"
+          style={{ left: `${(geom.x(hover) / W) * 100}%`, top: `${(geom.y(at(h)) / H) * 100}%` }}
+        />
+      )}
 
       {h && (
         <div

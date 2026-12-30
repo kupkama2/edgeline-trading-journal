@@ -70,7 +70,7 @@ function Figure({ what, title, children, cls = "" }: { what: string; title: stri
 }
 
 /** What one coach's trades risk from here on, on paper or on Propr. Those that are on keep the size they were filled at. */
-export function CoachSize({ id, name, title, now, min, max, save }: { id: string; name: string; title: string; now: number; min: number; max: number; save: (usd: number) => Promise<unknown> }) {
+export function CoachSize({ id, name, title, now, min, max, save, cls }: { id: string; name: string; /** For the name, where sizes stand under each other. */ cls?: string; title: string; now: number; min: number; max: number; save: (usd: number) => Promise<unknown> }) {
   // What he typed; null while the box is untouched, which then shows the size in force.
   const [text, setText] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -93,10 +93,11 @@ export function CoachSize({ id, name, title, now, min, max, save }: { id: string
   return (
     <form onSubmit={submit} className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground" data-testid={id}>
       <label className="flex items-center gap-1.5" title={title}>
-        {name} $
+        <span className={cls}>{name}</span> $
         <input value={text ?? String(now)} onChange={(e) => (setText(e.target.value), setErr(null))} inputMode="decimal" className="w-20 rounded border border-border bg-background px-2 py-1 text-right text-xs tabular-nums text-foreground" data-testid={`${id}-input`} />
       </label>
-      <button type="submit" disabled={busy || text == null} className="rounded border border-primary bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground disabled:opacity-50" data-testid={`${id}-save`}>Set</button>
+      {/* Only once a size was typed: with several coaches, a row of dead buttons said nothing. */}
+      <button type="submit" disabled={busy || text == null} className={`rounded border border-primary bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground disabled:opacity-50 ${text == null ? "invisible" : ""}`} data-testid={`${id}-save`}>Set</button>
       {err && <span className="text-loss">{err}</span>}
     </form>
   );

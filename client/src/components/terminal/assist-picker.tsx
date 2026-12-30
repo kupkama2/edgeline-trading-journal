@@ -28,7 +28,7 @@ export function AssistPicker({ pick, locate }: {
       <div className="absolute inset-x-0 border-t border-dashed border-foreground/60" style={{top:point.y}}/>
       <div className="absolute rounded bg-foreground px-1.5 py-0.5 text-[11px] tabular-nums text-background"
         style={{left:"clamp(0px, "+(point.x-70)+"px, 100% - 166px)",top:point.y > 55 ? point.y-32 : point.y+12}}>
-        {new Date(point.time).toLocaleString(undefined,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"})} · {num(point.price)}
+        {new Date(point.time).toLocaleString(undefined,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit", hourCycle: "h23"})} · {num(point.price)}
       </div>
     </div>}
     <div className="absolute left-1/2 top-1 flex w-max max-w-full -translate-x-1/2 cursor-default items-center gap-2 rounded border bg-card px-2 py-1 text-xs shadow"

@@ -418,7 +418,8 @@ export default function Daily() {
                             )}
                           </span>
                           <span className="font-mono text-[11px] leading-tight text-muted-foreground">
-                            {s.wins}W {s.losses}L
+                            {/* Trades without a stop are neither, by the statistics' rule: then their number, not "0W 0L". */}
+                            {s.wins + s.losses > 0 ? `${s.wins}W ${s.losses}L` : `${s.closed} closed`}
                           </span>
                         </>
                       );

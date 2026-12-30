@@ -27,7 +27,7 @@ type Pick = "reaction" | "origin" | "range" | "vwap";
 type Selection = { kind: Pick; first?: number; interval: string };
 export type AssistPick = { prompt: string; cancel: () => void; choose: (t: number, price: number) => void };
 
-const date = (t: number) => new Date(t).toLocaleString(undefined,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
+const date = (t: number) => new Date(t).toLocaleString(undefined,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit", hourCycle: "h23"});
 const action = "flex items-center justify-between gap-2 rounded px-2 py-1.5 hover:bg-secondary focus-visible:bg-secondary disabled:opacity-50";
 const prompts = {
   reaction:"Pick the level where price reacted", origin:"Pick the first candle of the move",

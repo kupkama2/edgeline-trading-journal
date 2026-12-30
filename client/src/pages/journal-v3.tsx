@@ -345,7 +345,7 @@ export default function JournalV3() {
         }} />
       </div>
 
-      <div className="contents">
+      <div className="space-y-4">
       {/* ------------------------------- the list ------------------------------ */}
       <div className="space-y-3" data-testid="journal-list">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -358,7 +358,7 @@ export default function JournalV3() {
               <>
                 {!focus && " · "}
                 {/* Amber, not the loss colour: what the stops would cost, not money lost. */}
-                <span className="font-semibold text-amber-500">{fmtR(-exposure.r)}</span> at risk
+                <span className="font-semibold text-amber-500">{exposure.r.toFixed(2)}R</span> at risk
               </>
             )}
           </span>
