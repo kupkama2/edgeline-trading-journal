@@ -72,7 +72,7 @@ function PickJournal({trade}: {trade:CoachTrade}) {
   const origin = tradeOrigin(trade);
   if (!origin) return null;
   // One linked by hand to another call moves here when picked.
-  const used = new Set(rows.filter(r=>!r.manual || (r.origin.kind === "trade" && r.origin.id === trade.id)).flatMap(r=>r.entries.map(e=>e.id)));
+  const used = new Set(rows.filter(r=>!r.manual || (r.origin.kind === "trade" && r.origin.id === trade.id)).flatMap(r=>r.entries.filter(e=>!e.added).map(e=>e.id)));
   const choices = (all.data ?? []).filter(t=>candidate(origin,t) && !used.has(t.id));
   const existing = forTrade(rows,trade.id).filter(r=>r.manual);
   async function save(remove?: number) {
