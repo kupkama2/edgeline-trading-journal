@@ -106,6 +106,7 @@ const press = z.discriminatedUnion("do", [
   z.object({ do: z.literal("start"), runner, snap: snapshot }),
   z.object({ do: z.literal("stop") }),
   z.object({ do: z.literal("seen"), snap: snapshot }),
+  z.object({ do: z.literal("missed"), text: z.string().min(1).max(200) }),
   z.object({ do: z.literal("next"), runner, snap: snapshot, expiry: z.literal(true).optional() }),
   z.object({ do: z.literal("result"), runner, id: z.string().max(60), result: z.object({ ok: z.boolean(), text: z.string().max(2000), pressed: z.boolean().optional(), submitted: z.boolean().optional(), none: z.boolean().optional() }) }),
 ]);
@@ -115,7 +116,7 @@ export function registerOwnitFollowRoutes(app: Express): void {
     res.setHeader("Cache-Control", "private, no-cache");
     try {
       const d = await readFollow();
-      res.json({ on: d.on, halted: d.halted ?? null, note: d.note ?? null, runner: d.runner, readAt: d.readAt ?? null, equity: d.equity ?? null, room: d.room ?? null, page: d.page ?? null, own: d.own ?? null, trades: d.trades, skipped: d.on ? d.skipped ?? [] : [] });
+      res.json({ on: d.on, halted: d.halted ?? null, note: d.note ?? null, runner: d.runner, readAt: d.readAt ?? null, equity: d.equity ?? null, room: d.room ?? null, page: d.page ?? null, missed: d.missed ?? null, own: d.own ?? null, trades: d.trades, skipped: d.on ? d.skipped ?? [] : [] });
     } catch (err) {
       res.status(502).json({ message: said(err) });
     }
@@ -129,6 +130,11 @@ export function registerOwnitFollowRoutes(app: Express): void {
         const now = Date.now();
         if (w.do === "stop") {
           d.on = false;
+          return {};
+        }
+        if (w.do === "missed") {
+          // Another browser may read it well: only what came after the last reading is told.
+          if (!d.on && !running(d).length) d.missed = { at: now, text: w.text };
           return {};
         }
         if (w.do === "seen") {

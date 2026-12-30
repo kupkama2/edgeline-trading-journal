@@ -11,10 +11,8 @@ import { FIRST_SHARE, PROPR_FEE, PROPR_LIMITS, expired, inSteps, ranOut, tooOld,
 /** What ends or passes a one-step challenge, of the account's size. */
 export const PROPR_RULES = { day: 0.03, total: 0.06, target: 0.1 } as const;
 export const LIVE_LIMITS = {
-  /** Of the account's size. Everything that is on going wrong at once may not lose more than this in a day: Propr's end is 3%. */
-  dayWorst: 0.025,
-  /** The day's loss, open trades included, at which everything is closed and the sender switches itself off. */
-  dayOut: 0.026,
+  /** Of the account's size: the day's loss, open trades included, at which everything is closed and the sender switches itself off. Propr's end is 3%. */
+  dayOut: 0.022,
   /** The same for the loss in all, where Propr's end is 6%. */
   totalOut: 0.055,
 } as const;
@@ -77,6 +75,8 @@ export interface LiveSend {
   bare?: boolean;
   /** The part that comes off at the coach's first target. */
   first?: true;
+  /** It closes the trade. */
+  out?: true;
   /** For that part: how much was on when it was sent. */
   had?: number;
 }
@@ -170,14 +170,18 @@ export interface LiveTrade {
   again?: number;
   /** A woken pass saw it filled. */
   filledWoken?: true;
-  /** When an order that takes all of it off last went out (ms), and whether a woken pass sent it. */
-  closeSent?: { at: number; woken?: true };
+  /** How often a close was sent at a loss limit. */
+  outs?: number;
+  /** When an order that takes all of it off last went out (ms), of which position, and whether a woken pass sent it. */
+  closeSent?: { at: number; of?: string; woken?: true };
   /** The owner asked for it to be closed. */
   quit?: true;
   /** He asked as the cancel of an order: if it turns out to have filled, it is kept, with its stop. */
   cancelOnly?: true;
   /** That happened: what had filled stays on, and nothing more of the trade goes out. */
   noMore?: true;
+  /** Pushed through by the owner, whatever kept it out: the press it came from, and what stood on the call until then, its decision and its earlier order, which stand again if this does not fill. */
+  forced?: { key: string; was?: ProprDecision; had?: LiveTrade };
   /** Why it is being closed or cancelled, and in the end why it ended. */
   how?: string;
   /** Dollars, fees taken off, once done. */
@@ -211,6 +215,12 @@ export interface ProprLive {
   levels?: Record<string, { at: number; gap: number }>;
   /** Why it switched itself off. */
   halted?: string;
+  /**
+   * While everything is closed at a loss limit, since `at` (ms): what else was on the account then. Its positions (how
+   * often a close was sent and when last, for how many passes it is gone), and its orders, null
+   * until read: those that open one, and the stops and targets of a position (`exit`).
+   */
+  pull?: { at: number; positions: Record<string, { n: number; at: number; gone?: number }>; orders: Record<string, { exit?: string; gone?: number }> | null };
   trades: LiveTrade[];
   decisions: ProprDecision[];
   /** When a call that was seen waiting was first seen with the coach in (ms): the sheet keeps only when he gave the plan. */
@@ -235,6 +245,8 @@ export interface ProprLive {
   broke?: Record<string, { side: string; entry: number }>;
   /** Orders for a breakout that did not fill, by call. */
   unfilled?: Record<string, number>;
+  /** The owner's last presses that sent a call through and came to nothing: each stays used. */
+  spent?: { key: string; how: string }[];
   /** Waiting calls whose own condition price has since been reached: when (ms). */
   triggered?: Record<string, number>;
   /** The condition each of those was met as: one the coach changes since is checked anew. */
@@ -536,6 +548,22 @@ export function results(fills: PxFill[], positions: PxPosition[], nowMs: number)
 }
 
 /**
+ * The positions, each losing one that was sold from in the last minute counted for no more than its fills leave of it:
+ * the list may be late, and the loss of what is gone is in the fills already.
+ */
+export const stillOn = (fills: PxFill[], positions: PxPosition[], nowMs: number): PxPosition[] =>
+  positions.map((p) => {
+    if (!(num(p.unrealizedPnl) < 0)) return p;
+    const its = fills.filter((f) => f.positionId === p.positionId);
+    const sold = its.filter((f) => num(f.realizedPnl) !== 0);
+    const opened = its.filter((f) => num(f.realizedPnl) === 0).reduce((x, f) => x + num(f.quantity), 0);
+    // What it was opened with is not known: counted whole.
+    if (!(opened > 0) || !sold.some((f) => nowMs - Date.parse(f.executedAt) < 60_000)) return p;
+    const left = Math.max(0, opened - sold.reduce((x, f) => x + num(f.quantity), 0)) / num(p.quantity);
+    return left < 1 - 1e-6 ? { ...p, unrealizedPnl: String(num(p.unrealizedPnl) * left) } : p;
+  });
+
+/**
  * Where the challenge ends, as results in all, and how far the account is from each end. The day's limit is of the
  * closed balance at midnight UTC, so it moves with the account. Null where the limit in all would come first.
  */
@@ -603,21 +631,28 @@ export function liveBook(doc: ProprLive, positions: PxPosition[], orders: PxOrde
 }
 /**
  * The trades whose resting orders no longer fit beside what is on, by id. Each is held against what is on alone: they
- * are not all going to fill in one day, and as one does, those that no longer fit are pulled.
+ * are not all going to fill, and as one does, those that no longer fit are pulled.
  */
 export function noRoom(size: number, book: ProprBook, trades: LiveTrade[]): Set<string> {
   const out = new Set<string>();
   for (const t of trades) {
     const rests = t.state === "resting" && !t.ticket.market ? t.ticket.risk : t.state === "open" ? t.rest ?? 0 : 0;
-    if (rests > 0 && !dayHolds(size, book, rests)) out.add(t.id);
+    if (rests > 0 && !lossHolds(size, book, rests)) out.add(t.id);
   }
   return out;
 }
-/** Whether `risk` dollars more, with everything that is on going wrong too, still end the day and the account short of their limits. What only rests is not counted. */
-export const dayHolds = (size: number, book: ProprBook, risk: number): boolean => {
-  const worst = (book.filled ?? book.openRisk) + risk;
-  return (book.lost ?? Math.min(0, book.day)) - worst >= -LIVE_LIMITS.dayWorst * size && (book.lostAll ?? 0) - worst >= -LIVE_LIMITS.totalOut * size;
-};
+/**
+ * Whether `risk` dollars more may go on. By the day, it is held against what is lost already, on its own: the owner does
+ * not count on every stop being hit in one day, and near the day's limit everything is closed (`dayOut`). By the
+ * account, with everything that is on going wrong too. What only rests is not counted.
+ */
+export const lossHolds = (size: number, book: ProprBook, risk: number): boolean =>
+  (book.lost ?? Math.min(0, book.day)) - risk >= -LIVE_LIMITS.dayOut * size && (book.lostAll ?? 0) - (book.filled ?? book.openRisk) - risk >= -LIVE_LIMITS.totalOut * size;
+/** Whether the loss is where everything is closed. */
+export const lossOut = (size: number, day: number, total: number): boolean => day <= -LIVE_LIMITS.dayOut * size || total <= -LIVE_LIMITS.totalOut * size;
+/** What the prices now make of the open trades, against the marks they were last read at. One without a price stands as read. */
+export const movedBy = (positions: LivePosition[], mids: Record<string, number>): number =>
+  positions.reduce((x, p) => x + (mids[p.coin] > 0 && p.mark > 0 ? (p.side === "short" ? -1 : 1) * (mids[p.coin] - p.mark) * (p.qty ?? 0) : 0), 0);
 
 export type LiveStep =
   | { do: "cancel"; orders: string[]; why?: string }
@@ -677,6 +712,26 @@ const worked = (t: LiveTrade, c: CoachTrade | null, stop: number, szDecimals: nu
 /** How many times the parts of a zone go out again after being taken back for want of room. */
 export const ROOM_TRIES = 5;
 /** Why an order that waited too long is taken back. */
+type Pushed = { trades: LiveTrade[]; decisions: ProprDecision[]; spent?: ProprLive["spent"] };
+/** What stands on a call the owner is about to push through: kept with the press. */
+export function standing(doc: Pick<Pushed, "trades" | "decisions">, id: string): Pick<NonNullable<LiveTrade["forced"]>, "was" | "had"> {
+  const had = doc.trades.find((t) => t.id === id);
+  // Pushed through a moment ago and come to nothing: what stood before that.
+  if (had?.forced && !had.quit) return { ...(had.forced.was ? { was: had.forced.was } : {}), ...(had.forced.had ? { had: had.forced.had } : {}) };
+  const was = doc.decisions.find((d) => d.id === id);
+  // Only the last one: a chain of them would grow with every press.
+  return { ...(was ? { was } : {}), ...(had ? { had: had.forced ? { ...had, forced: { key: had.forced.key } } : had } : {}) };
+}
+/** Pushed-through orders that came to nothing give the call back as it was: its decision, its earlier order, or neither. */
+export function putBack(doc: Pushed, again: (t: LiveTrade) => boolean): LiveTrade[] {
+  const off = doc.trades.filter((t) => t.forced && t.state === "done" && !t.filledAt && !t.quit && (again(t) || /^(refused: |never reached Propr$|rejected$|expired$)/.test(t.how ?? "")));
+  if (!off.length) return off;
+  const ids = new Set(off.map((t) => t.id));
+  doc.trades = [...off.flatMap((t) => t.forced!.had ?? []), ...doc.trades.filter((t) => !off.includes(t))];
+  doc.decisions = [...off.flatMap((t) => t.forced!.was ?? []), ...doc.decisions.filter((d) => !ids.has(d.id))];
+  doc.spent = [...off.map((t) => ({ key: t.forced!.key, how: t.how! })), ...(doc.spent ?? [])].slice(0, 50);
+  return off;
+}
 export const TIMED_OUT = "not filled in time";
 /** What part `i` of a zone would lose, stopped where the stop is now, fees included. */
 export const partRisk = (t: LiveTrade, i: number): number => t.ticket.rungs![i].size * (Math.abs(t.ticket.rungs![i].entry - t.stop) + t.ticket.rungs![i].entry * 2 * PROPR_FEE);
@@ -727,7 +782,7 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
     else if (over || !c) drop = "the coach is out";
     // Once some of a zone is on, the price written for his entry may be his fill: only the side says it is another trade.
     else if (!plan || plan.side !== t.ticket.side || (entry && isLive(entry) && (plan.entry !== t.plan.entry || (filled === 0 && plan.stop !== t.plan.stop && c?.status === "planned")))) drop = "the coach changed it";
-    else if (tooOld(c, t.posted, nowMs, inAt) || ranOut(c, nowMs, inAt)) drop = TIMED_OUT;
+    else if (!t.forced && (tooOld(c, t.posted, nowMs, inAt) || ranOut(c, nowMs, inAt))) drop = TIMED_OUT;
     // Some came off at his first target: what has not filled by now would fill at the stop.
     else if (t.took.includes(AT_FIRST)) drop = "past his first target";
     // A zone still waiting whole while the coach, in, takes some off or moves his stop: no longer the trade he entered.

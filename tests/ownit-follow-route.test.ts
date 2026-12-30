@@ -45,12 +45,17 @@ describe.skipIf(!process.env.DATABASE_URL)("the record of Propr's trades on Owni
     expect(await at()).toMatchObject({ on: false, runner: null, readAt: null, trades: [], page: { account: snap.account, positions: on.positions, orders: [] }, own: { list: [{ coin: "ABC", open: true, entry: 10 }] } });
     expect((await post({ do: "seen", snap: { ...snap, account: "other 100000" } })).status).toBe(409);
     expect((await at()).page.positions).toHaveLength(1);
+    // One that failed keeps the last reading and says why.
+    expect((await post({ do: "missed", text: "No Ownit tab is open." })).status).toBe(200);
+    expect(await at()).toMatchObject({ on: false, missed: { text: "No Ownit tab is open." }, page: { positions: on.positions } });
     // Started: the browser it was started in reads it, and no other.
     await post({ do: "start", runner: "browser-1", snap });
     expect((await at()).page.positions).toEqual([]);
     expect((await post({ do: "seen", snap: on })).status).toBe(409);
     await post({ do: "next", expiry: true, runner: "browser-1", snap: on });
     expect((await at()).page.positions).toHaveLength(1);
+    await post({ do: "missed", text: "From another browser." });
+    expect((await at()).missed.text).toBe("No Ownit tab is open.");
   });
   it("takes no reading to be shown while a followed trade still runs after Stop, and another account's once nothing is on the first", async () => {
     const { callSheetStore } = await import("../server/storage");

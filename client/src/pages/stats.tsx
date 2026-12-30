@@ -49,7 +49,8 @@ export default function Stats() {
     if (onDashboard) setHalf("habits");
     else if (onAnalysis) setHalf("edge");
   }, [onDashboard, onAnalysis]);
-  const { data: trades = [], isLoading } = useStatTrades();
+  const query = useStatTrades();
+  const { data: trades = [], isLoading } = query;
   const filtered = useStyleScopedTrades(trades);
   const scoped = useMemo(()=>focus ? filtered.filter(t=>!t.paper) : filtered,[focus,filtered]);
   const n = closedTrades(scoped).length;
@@ -81,6 +82,15 @@ export default function Stats() {
     );
   }
 
+  if (!query.data && (query.isError || query.isPaused)) return (
+    <div className="space-y-4">
+      <h1 className="text-xl font-bold tracking-tight">Stats</h1>
+      <p role="status" className="text-sm text-muted-foreground">
+        {query.isPaused ? "Offline. Waiting for the journal." : <>Journal unavailable. <button className="text-primary hover:underline" onClick={() => void query.refetch()}>Retry</button></>}
+      </p>
+    </div>
+  );
+
   const tabs = (
       <div
         className="inline-flex max-w-full flex-wrap rounded-lg border border-border bg-secondary/30 p-0.5"
@@ -92,6 +102,18 @@ export default function Stats() {
             key={id}
             role="tab"
             aria-selected={current === id}
+            tabIndex={current === id ? 0 : -1}
+            onKeyDown={event => {
+              const list = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+              if (!list?.length) return;
+              const index = Array.from(list).indexOf(event.currentTarget);
+              const to = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: list.length - 1 }[event.key];
+              if (to == null) return;
+              event.preventDefault();
+              const tab = list[(to + list.length) % list.length];
+              tab.focus();
+              tab.click();
+            }}
             onClick={() => setHalf(id)}
             // A pointer on its way to Habits starts the fetch before the click.
             onPointerEnter={id === "habits" ? () => void loadDashboard().catch(() => {}) : undefined}
@@ -125,10 +147,7 @@ export default function Stats() {
         <div>
           <h1 className="text-xl font-bold tracking-tight">Stats</h1>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            {n} closed {n === 1 ? "trade" : "trades"}
-            {half === "edge"
-              ? " — what the record is worth, and where it comes from."
-              : " — what your management and your habits are doing to it."}
+            {isLoading ? "Loading…" : n + (n === 1 ? " closed trade" : " closed trades")}
           </p>
         </div>
         {/* One switch for the whole page. R and dollars are not two
@@ -158,8 +177,9 @@ export default function Stats() {
         </div>
       </div>}
 
+      {query.data && (query.isError || query.isPaused) && <p role="status" className="text-xs text-amber-500">Showing saved trades. Journal refresh unavailable.</p>}
       {focus && tabs}
-      {focus && isLoading ? <Skeleton className="h-72 w-full" /> : focus ? <>
+      {isLoading ? <Skeleton className="h-72 w-full" /> : focus ? <>
         {current === "performance" && <>
           <StatsOverview trades={scoped} tags={tags} />
           <details className="rounded-lg border bg-card px-4 py-3">

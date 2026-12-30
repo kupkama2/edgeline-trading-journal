@@ -109,7 +109,7 @@ export async function hlInfo(body: Record<string, unknown>, timeoutMs = 12_000, 
  * orders, rules, and whatever does not say otherwise. "chart" is the chart on
  * screen. "beside" is what a page reads beside it: the market's other
  * timeframes and its history, the day's bias. "ahead" is charts nobody has opened yet. These
- * two move up a lane for each minute they wait, as far as "late", which still
+ * two move up a lane as they wait (30 s beside a chart, a minute ahead of one), as far as "late", which still
  * leaves room for a chart opened now.
  * "background" is the screener, the liquidation map and snapshots. After a
  * 429 the background lane stands back for a while, and the others wait a beat
@@ -171,7 +171,7 @@ async function take(w: number, turn: Turn, type: string): Promise<void> {
       freed -= x.w;
       if (freed <= 0) break;
     }
-    await turn.wait(Math.max(50, until + 60_000 - now + 10));
+    await turn.wait(Math.max(50, Math.min(until + 60_000 - now + 10, turn.nextStep(now - since))));
   }
 }
 

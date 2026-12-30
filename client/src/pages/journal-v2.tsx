@@ -289,13 +289,13 @@ export default function JournalV2() {
       .filter((a) => a.makerFee > 0 || a.takerFee > 0)
       .map((a) => a.name.trim().toLowerCase()),
   );
-  const { data: marks } = useMarks(
+  const { data: marks, isError: marksFailed } = useMarks(
     (trades ?? []).some((t) => t.status === "open" && !t.contract?.trim()),
   );
   const { data: tags = [] } = useMistakeTags();
   const { activeStyleId, scope } = useStyleFilter();
   const sideBySide = useSideBySide();
-  const [, navigate] = useLocation();
+  const [path, navigate] = useLocation();
   const openTrade = (t: TradeWithTags) => navigate(`/trade/${t.id}/edit`);
 
   const [importing, setImporting] = useState(false);
@@ -347,7 +347,8 @@ export default function JournalV2() {
   const expandedTrade = openId != null ? (trades ?? []).find((t) => t.id === openId) ?? null : null;
   useCloseCardPaste({
     trade: expandedTrade,
-    enabled: expandedTrade != null && editingId == null && !entryOpen,
+    enabled: expandedTrade != null && editingId == null && !entryOpen && !path.startsWith("/trade/"),
+    surface: "panel",
     onCard: (c) => {
       if (!expandedTrade) return;
       if (!saysAnythingAboutClose(c)) {
@@ -373,7 +374,7 @@ export default function JournalV2() {
    * which renders outside it but belongs to it.
    */
   useEffect(() => {
-    if (openId == null || editingId != null || filling || resolving) return;
+    if (openId == null || editingId != null || filling || resolving || path.startsWith("/trade/")) return;
     const OVERLAY =
       '[role="dialog"], [role="alertdialog"], [role="listbox"], [role="menu"], [data-radix-popper-content-wrapper], [data-sonner-toaster], ol[tabindex="-1"]';
     const onDown = (e: MouseEvent) => {
@@ -388,6 +389,7 @@ export default function JournalV2() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       const el = document.activeElement;
+      if (el?.closest(OVERLAY)) return;
       // Esc in a text box belongs to the box.
       if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || (el as HTMLElement).isContentEditable)) return;
       setOpenId(null);
@@ -398,7 +400,7 @@ export default function JournalV2() {
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [openId, editingId, filling, resolving]);
+  }, [openId, editingId, filling, resolving, path]);
   const [showClosed, setShowClosed] = useState(true);
   const [allDays, setAllDays] = useState(false);
 
@@ -468,7 +470,7 @@ export default function JournalV2() {
       <OpenTradeRowV2
         t={t}
         share={share}
-        mark={marks?.[t.id] ?? null}
+        mark={marksFailed && marks?.[t.id] ? { ...marks[t.id], stale: true } : marks?.[t.id] ?? null}
         managed={why}
         expanded={openId === t.id}
         onSelect={() => toggleTrade(t)}

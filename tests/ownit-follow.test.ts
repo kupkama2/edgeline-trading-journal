@@ -65,10 +65,11 @@ describe("protection during a partial fill", () => {
     live.trades.push(propr({ id: "another", at: T0 }, { coin: "XYZ" }));
     expect(next()).toBeNull();
     expect(doc.trades).toHaveLength(1);
-    expect(riskNow(doc.trades[0])).toBe(100);
+    const abc = () => doc.trades.find((t) => t.coin === "ABC")!;
+    expect(riskNow(abc())).toBe(100);
     snap.orders = [];
     look();
-    expect(riskNow(doc.trades[0])).toBe(100);
+    expect(riskNow(abc())).toBe(100);
     look();
     look();
     expect(riskNow(doc.trades.find(t => t.coin === "ABC")!)).toBe(40);
@@ -79,8 +80,12 @@ describe("protection during a partial fill", () => {
     snap.positions = [position({ size: 4, stop: null })];
     expect(look()).toBeNull();
     expect(doc.trades[0].bare).toBe(1);
-    expect(next()?.do).toBe("cancel");
+    // Said, and nothing new beside it; but the limit may still bring the stop, so nothing is sold.
+    for (let i = 0; i < 8; i++) expect(next()).toBeNull();
     expect(doc.news?.join(" ")).toContain("coverage unconfirmed");
+    live.trades.push(propr({ id: "another", at: T0 }, { coin: "XYZ" }));
+    expect(next()).toBeNull();
+    expect(doc.skipped).toMatchObject([{ id: "another", why: "stop coverage unconfirmed" }]);
   });
   it("keeps the original risk for an unconfirmed bracket after moving the held stop", () => {
     placed();
@@ -100,6 +105,53 @@ describe("protection during a partial fill", () => {
     look();
     expect(doc.trades[0].bare).toBe(0);
     expect(riskNow(doc.trades[0])).toBe(140);
+  });
+});
+
+describe("a stop the page writes in another way", () => {
+  const stops = (...sizes: number[]) => sizes.map((size, i) => order({ kind: "stop", size, price: i ? "85" : "90" }));
+  beforeEach(on);
+  it("adds up several stops, to the farthest of them", () => {
+    snap.positions = [position({ stop: null })];
+    snap.orders = stops(4, 6);
+    look();
+    expect(doc.trades[0]).toMatchObject({ bare: 0, observedStop: 85 });
+    expect(riskNow(doc.trades[0])).toBe(150);
+  });
+  it.each([[[9.95]], [[4]], [[0]]])("never sells a position with a stop of %s listed", (sizes) => {
+    snap.positions = [position({ stop: null })];
+    snap.orders = stops(...sizes);
+    for (let i = 0; i < 8; i++) expect(next()?.do).not.toBe("close");
+  });
+  it("lets new trades in again once the position is the owner's to mind", () => {
+    snap.positions = [position({ stop: null })];
+    snap.orders = stops(4);
+    look();
+    snap.positions = [position({ size: 25, stop: null })];
+    for (let i = 0; i < 4; i++) look();
+    live.trades.push(propr({ id: "another", at: T0 }, { coin: "XYZ" }));
+    look();
+    expect(doc.trades.map((t) => t.id)).toContain("another");
+  });
+});
+
+describe("a part fill when stopped", () => {
+  it("takes the rest back first, and still follows the coach out when that gets no answer", () => {
+    placed();
+    snap.orders = [order({ filled: 0.4 })];
+    snap.positions = [position({ size: 4 })];
+    live.trades = [filled({ filledAt: now })];
+    doc.on = false;
+    const s = next()!;
+    expect(s.do).toBe("cancel");
+    live.trades = [filled({ state: "done", closedAt: now, how: "the coach is out" })];
+    did(s, { ok: false, text: "not confirmed" });
+    const done: string[] = [];
+    for (let i = 0; i < 40 && !done.includes("close"); i++) {
+      const x = look();
+      if (x) { done.push(x.do); did(x, { ok: false, text: "not confirmed" }); }
+    }
+    expect(done).toContain("close");
   });
 });
 

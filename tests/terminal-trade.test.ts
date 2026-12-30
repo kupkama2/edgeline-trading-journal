@@ -86,6 +86,28 @@ it("draws a coach's future in the chart's prices", () => {
   expect(v.position).toMatchObject({ entry: 830, stop: 875, target: 745 });
   expect(v.parts).toEqual([{ entry: 830, stop: 875 }]);
 });
+it("draws each account's own lines, named where they differ, and the box of the one the row shows", () => {
+  const places = [row({ price: 820, initialRisk: 90 }), row({ key: "journal-5", source: "Hyperliquid · Journal", price: 812, stop: 850, size: 4, initialRisk: 100 })];
+  const v = tradeView(row({ places, lead: "journal-5", price: 812, stop: 850, size: 6, initialRisk: 100, source: "Propr + Hyperliquid" }), false);
+  expect(v.levels.map((l) => [l.title, l.price])).toEqual([["Entry · Propr", 820], ["SL · Propr", 865], ["TP", 735], ["Entry · Hyperliquid", 812], ["SL · Hyperliquid", 850]]);
+  expect(v.position).toMatchObject({ entry: 812, stop: 850, riskUnit: 25 });
+  expect(tradeView(row({ places: [places[0], { ...places[1], source: "Hyperliquid Coaches" }] }), false).levels.at(-1)?.title).toBe("SL · Coaches");
+  const titles = (...x: Partial<Row>[]) => tradeView(row({ places: x.map((p, i) => row({ key: `${i}`, ...p })) }), false).levels.map((l) => l.title);
+  expect(titles({ stop: 820 }, { source: "Ownit", price: 812, stop: 812 })).toEqual(["Entry · BE · Propr", "TP", "Entry · BE · Ownit"]);
+  expect(titles({ stop: 820 }, { source: "Ownit", stop: 820 })).toEqual(["Entry · BE", "TP"]);
+  // Two positions on one account are told apart too.
+  expect(titles({}, { source: "Propr · Manual", stop: 850 })).toEqual(["Entry", "SL · Propr · Auto", "TP", "SL · Propr · Manual"]);
+  expect(titles({}, { stop: 850 })).toEqual(["Entry", "SL · Propr · Auto 1", "TP", "SL · Propr · Auto 2"]);
+  // One without a stop: whose the other is, is said.
+  expect(tradeView(row({ places: [places[0], { ...places[1], price: 820, stop: null }] }), false).levels.map((l) => l.title)).toEqual(["Entry", "SL · Propr", "TP"]);
+});
+it("draws an account that quotes the market itself in the future's prices", () => {
+  const places = [row({ market: "ES", gap: 42, side: "long", price: 6000, stop: 5980, target: 6100 }), row({ key: "b", market: "xyz:SP500", source: "Hyperliquid", side: "long", price: 6005, stop: 5980, target: 6100 })];
+  const v = tradeView(row({ market: "ES", gap: 42, places }), false);
+  expect(v.levels.map((l) => l.price)).toEqual([6042, 6022, 6142, 6047]);
+  // Carried to the market's own chart and back.
+  expect(viewOf({ ...v, market: "xyz:SP500", gap: undefined }, [row({ market: "ES", gap: 42, places })], [], [])?.levels.map((l) => l.price)).toEqual([6000, 5980, 6100, 6005]);
+});
 
 it("frames the trade, not the chart's own far orders, and keeps a changed one in view", () => {
   const plan = { entry: 820, stop: 865, target: 735 };

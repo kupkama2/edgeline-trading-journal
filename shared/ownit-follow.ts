@@ -121,8 +121,10 @@ export interface FollowTrade {
   openedAt?: number;
   /** Readings in a row it was missing in. */
   gone?: number;
-  /** Readings in a row its position had no stop. */
+  /** Readings in a row no stop over all of its position could be told. Said, and nothing new is got into: no reason to sell. */
   bare?: number;
+  /** Readings in a row its position had no stop anywhere, and nothing of its order left: closed. */
+  naked?: number;
   /** Its order was seen waiting on Ownit, unfilled: what it fills at is then its own price. */
   seen?: true;
   /** Readings in a row with something there that is not its own: one list may only be a moment behind the other. */
@@ -170,6 +172,8 @@ export interface OwnitLive {
   room?: number;
   /** The last reading of the page as it was, the owner's own trades too: only to be shown, no step comes from it. */
   page?: OwnitPage;
+  /** Why it could not be read since, as the add-on said it. */
+  missed?: { at: number; text: string };
   n: number;
   /** Propr's trades that are on or waiting there and not here, and why. */
   /** Readings in a row with a loss limit near. */
@@ -317,10 +321,16 @@ function look(doc: OwnitLive, snap: OwnitSnap, now: number): void {
         t.pendingQty = Math.max(t.pendingQty ?? 0, t.size - pos.size);
       }
       // A bracket on an unfilled limit is not evidence that the filled part has a stop.
-      const cover = stopsOf(t, snap, "stop").find(o => Number(o.price) > 0 &&
-        o.size * (1 - o.filled) >= pos.size * (1 - 1e-6));
-      t.observedStop = Number(pos.stop) > 0 ? Number(pos.stop) : Number(cover?.price) || undefined;
+      // Several may cover it between them: what it can lose is then to the farthest.
+      const stops = stopsOf(t, snap, "stop");
+      const priced = stops.filter((o) => Number(o.price) > 0);
+      const covered = priced.reduce((n, o) => n + o.size * (1 - o.filled), 0) >= pos.size * 0.99;
+      const far = priced.map((o) => Number(o.price)).sort((a, b) => (t.long ? a - b : b - a))[0];
+      t.observedStop = Number(pos.stop) > 0 ? Number(pos.stop) : covered ? far : undefined;
       t.bare = t.observedStop ? 0 : (t.bare ?? 0) + 1;
+      // Not to be told is no reason to sell. How the page writes a part fill, or a stop in parts, has not been seen yet:
+      // only one with no stop anywhere, and nothing of its order left that could bring one, is closed.
+      t.naked = !order && pos.stop == null && !stops.length ? (t.naked ?? 0) + 1 : 0;
       if (t.bare === FOLLOW.gone) tell(doc, t, "stop coverage unconfirmed on the filled position");
     } else if (order && t.state !== "open") {
       Object.assign(t, { state: "resting", gone: 0 });
@@ -328,7 +338,7 @@ function look(doc: OwnitLive, snap: OwnitSnap, now: number): void {
       if (order.filled === 0 && !positionsOf(snap, t.coin).some((x) => x.long === t.long)) t.seen = true;
     } else if ((t.state === "open" && grown) || unclear) {
       // He added to it, or has the same order: not over, and not to be told from his any more.
-      t.gone = 0;
+      Object.assign(t, { gone: 0, bare: 0, naked: 0 });
       if ((t.odd ?? 0) >= FOLLOW.gone) tell(doc, t, "yours is on that market too, so this one is left to you");
     } else {
       t.gone = (t.gone ?? 0) + 1;
@@ -399,8 +409,9 @@ function wants(t: FollowTrade, doc: OwnitLive, live: ProprLive, snap: OwnitSnap,
   t.out = undefined;
   if (out) return close(doc.halted ?? "loss limit");
   // Without a stop it does not stay on, as on Propr.
-  if ((t.bare ?? 0) >= FOLLOW.gone) return close("it had no stop");
-  if (order && (tight || !doc.on)) return cancel;
+  if ((t.naked ?? 0) >= FOLLOW.gone) return close("it had no stop");
+  // Stopped, or short of room: what still waits of it goes first, and what the coach does with the rest is not held up by it.
+  const first = tight || !doc.on ? cancel : [];
   if (p?.how && PROPR_ONLY.test(p.how)) t.alone = true;
   // Missing, its order was taken back there before it filled, and that is no word of the coach's.
   const alone = () => {
@@ -409,14 +420,14 @@ function wants(t: FollowTrade, doc: OwnitLive, live: ProprLive, snap: OwnitSnap,
   };
   if (t.alone || !p) return alone();
   if (p.state === "done") return p.filledAt || p.how === "the coach is out" ? close(p.how ?? "closed on Propr") : alone();
-  if (p.state === "resting") return exits();
+  if (p.state === "resting") return [...first, ...exits()];
   if (p.how) return close(p.how);
   if (left < 0.999 && cancel.length) return cancel;
   const has = pos.size / (t.held || pos.size);
   // Half off there is half off here, whatever already came off.
-  if (left > 0 && has - left > 0.03) return [...exits(), { ...at, do: "reduce" as const, pct: Math.round((1 - left / has) * 1000) / 10, dec: decimalsOf(p) }];
+  if (left > 0 && has - left > 0.03) return [...first, ...exits(), { ...at, do: "reduce" as const, pct: Math.round((1 - left / has) * 1000) / 10, dec: decimalsOf(p) }];
   if (tooLate && cancel.length) return cancel;
-  return exits();
+  return [...first, ...exits()];
 
   /** Its stop and target moved to where Propr has them. */
   function exits(): Omit<OwnitStep, "id">[] {
@@ -467,7 +478,8 @@ function take(doc: OwnitLive, live: ProprLive, snap: OwnitSnap, now: number): vo
     if (doc.trades.some((t) => t.id === p.id)) continue;
     const no = (why: string) => doc.skipped!.push({ id: p.id, at: p.at, source: p.source, coin: p.ticket.coin, long: p.ticket.side === "long", why });
     if (!doc.on) continue;
-    if (running(doc).some(x => x.state === "open" && x.bare)) {
+    // One left to the owner is not waited for.
+    if (running(doc).some((x) => x.state === "open" && x.bare && (x.odd ?? 0) < FOLLOW.gone)) {
       no("stop coverage unconfirmed");
       continue;
     }

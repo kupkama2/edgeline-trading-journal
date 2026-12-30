@@ -246,7 +246,7 @@ export function SpaghettiChart({
       <div ref={hostRef} className="h-64 w-full sm:h-80" />
       <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[12px]" data-testid="screener-legend">
         <span className="inline-flex items-center gap-1 text-muted-foreground">
-          <span className="inline-block h-0.5 w-3 border-t border-dashed border-foreground/60" /> BTC 0%
+          <span className="inline-block h-0.5 w-3 border-t border-dashed border-foreground/60" /> Benchmark 0%
         </span>
         {order.map((coin) => (
           <button
@@ -270,7 +270,6 @@ export function SpaghettiChart({
           </button>
         ))}
         {loading && <span className="text-muted-foreground">loading…</span>}
-        {!loading && order.length === 0 && <span className="text-muted-foreground">Nothing on the chart. Click a coin's name in the table to add it.</span>}
       </div>
       {selected && <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-border pt-2 text-xs [&_button]:rounded-md [&_button]:bg-secondary [&_button]:px-3">
         <b>{selected} {fmtPct(last(selected))}</b>

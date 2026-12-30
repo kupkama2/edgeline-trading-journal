@@ -10,12 +10,8 @@ const read = (key: string, fallback: boolean) => {
   }
 };
 
-/**
- * A section of a page that folds away under its own name, and stays the
- * way it was left: the choice is kept in the browser, per section. Folded,
- * only the name shows, with a word on what is inside.
- */
-export function Fold({ id, title, hint, defaultOpen = true, tour, children }: { id: string; title: string; hint?: string; defaultOpen?: boolean; /** A stop on the walkthrough (lib/walkthrough.ts). */ tour?: string; children: React.ReactNode }) {
+/** Whether a part of a page is open, and its toggle. It stays the way it was left, in this browser. */
+export function useFold(id: string, defaultOpen = true): [boolean, () => void] {
   const key = `edgeline.fold.${id}`;
   const [open, setOpen] = useState(() => read(key, defaultOpen));
   const toggle = () =>
@@ -27,6 +23,16 @@ export function Fold({ id, title, hint, defaultOpen = true, tour, children }: { 
       }
       return !o;
     });
+  return [open, toggle];
+}
+
+/**
+ * A section of a page that folds away under its own name, and stays the
+ * way it was left: the choice is kept in the browser, per section. Folded,
+ * only the name shows, with a word on what is inside.
+ */
+export function Fold({ id, title, hint, defaultOpen = true, tour, children }: { id: string; title: string; hint?: string; defaultOpen?: boolean; /** A stop on the walkthrough (lib/walkthrough.ts). */ tour?: string; children: React.ReactNode }) {
+  const [open, toggle] = useFold(id, defaultOpen);
   return (
     <section data-testid={`fold-${id}`} data-open={open ? "1" : "0"} data-tour={tour}>
       <button

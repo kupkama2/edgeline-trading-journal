@@ -83,13 +83,16 @@ describe("passing a step to the add-on", () => {
     expect(sent.map(m => m.type)).toEqual(["ownit-read"]);
     expect(asked.posts[1]).toMatchObject({ do: "result", result: { pressed: false } });
   });
-  it("requires a deadline and a live runner and passes only the remaining time", async () => {
+  it("requires a deadline and a live runner, and counts it on this browser's own clock", async () => {
     await passOn(step({ expiresAt: undefined }), "me");
     await passOn(step({}), "me", Date.now(), AbortSignal.abort());
     expect(sent).toHaveLength(0);
-    const expiresAt = Date.now() + 15_000;
-    await passOn(step({ expiresAt }), "me");
-    expect(sent[0].ticket.guard.until).toBe(expiresAt);
+    const since = Date.now() - 80_000;
+    // A browser minutes ahead of the server still passes on what it just read.
+    await passOn(step({ expiresAt: Date.now() - 300_000 }), "me", since);
+    expect(sent[0].ticket.guard.until).toBe(since + 90_000);
+    expect(await passOn(step({}), "me", Date.now() - 90_001)).toMatchObject({ ok: false, pressed: false });
+    expect(sent).toHaveLength(1);
   });
   it("sends nothing when there is no step", async () => {
     asked.answer = () => ({ step: null });
@@ -160,7 +163,14 @@ describe("showing Ownit while nothing is followed", () => {
     expect(reads()).toBe(n);
     await go(40_000);
     expect(reads()).toBe(n + 1);
-    expect(asked.posts).toEqual([]);
+    // Why is told once, and again only with the later tries.
+    expect(asked.posts).toEqual(["You are using Ownit: waiting.", "The Ownit tab was reloaded.", "The Ownit tab was reloaded."].map((text) => ({ do: "missed", text })));
+  });
+  it("says why the server did not take a reading", async () => {
+    asked.answer = (b) => (b.do === "seen" ? new Error('409: {"message":"Another Ownit account is shown."}') : {});
+    void runSeen(stop.signal, () => 0, () => {});
+    await go(1_000);
+    expect(asked.posts.at(-1)).toEqual({ do: "missed", text: "Another Ownit account is shown." });
   });
   it("holds the follower back from no other tab, and reads nothing while that one runs", async () => {
     void runSeen(stop.signal, () => 0, () => {});
