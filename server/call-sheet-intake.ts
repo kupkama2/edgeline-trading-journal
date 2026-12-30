@@ -84,7 +84,7 @@ async function noteEdit(id: string, post: IntakePost, now: Date): Promise<boolea
   const last = edits.at(-1);
   const at = post.editedAt!;
   if (last && Date.parse(at) <= Date.parse(last.at)) return false;
-  edits.push({ at, text: post.text, images: post.imageUrls.length });
+  edits.push({ at, seenAt:now.toISOString(), text: post.text, images: post.imageUrls.length });
   await callSheetStore.set("postEdits", id, JSON.stringify(edits.slice(-10)), now.toISOString());
   return true;
 }

@@ -5,9 +5,11 @@ import type { ProprLive } from "./propr-live";
 import { saidSec, tooOld } from "./propr";
 import { fmtR } from "./metrics";
 
-export type Revision = { at: string; text: string; images: number };
+export type Revision = { seenAt?: string; at: string; text: string; images: number };
 export type SourcePost = Pick<StoredPost, "author" | "coach" | "attribution" | "channelName" | "postedAt" | "text" | "url" | "model" | "parsedAt" | "result" | "source" | "editedAt"> & {
   origin?: "Original" | "Follow-up";
+  reworded?: string;
+  archived?: boolean;
   receivedAt?: string;
   queuedAt?: string;
   finishedAt?: string;
@@ -24,6 +26,9 @@ export type Outcome = {
   status: string;
   detail: string;
   at?: number;
+  decisionAt?: number;
+  /** Confirmed entry in the venue's prices, independent of the chart conversion. */
+  execution?: { order:number; fill:number; costBps:number };
   recorded?: number;
   filled?: number;
   closed?: number;
@@ -100,12 +105,17 @@ export function proprOutcome(id: string, t: CoachTrade | undefined, doc: LiveRec
     },
     status: trade.state === "done" ? trade.filledAt ? "Closed" : "Unfilled" : trade.state === "open" ? "Filled" : "Order out",
     detail: [trade.ticket.market ? "Market" : "Limit", trade.how, trade.mine?.stop != null && "Your stop", trade.mine?.target != null && "Your target", trade.soft && "Candle-close rule"].filter(Boolean).join(" · "),
+    decisionAt:d?.ticket && Date.parse(d.at)===trade.at ? trade.at : undefined,
+    // A market order is priced past the market so that it fills: its price says nothing about the entry.
+    execution:!trade.ticket.market && trade.filledAt && trade.fill && trade.fill>0 && trade.ticket.entry>0 && !trade.shared && !trade.ticket.rungs?.length
+      ? {order:trade.ticket.entry,fill:trade.fill,costBps:(trade.ticket.side==="long"?1:-1)*10_000*(trade.fill-trade.ticket.entry)/trade.ticket.entry}
+      : undefined,
     recorded:trade.at, filled:trade.filledAt, closed:trade.closedAt,
     pnl:trade.state === "done" && trade.filledAt ? trade.pnl : undefined,
     at: trade.closedAt ?? trade.filledAt ?? trade.at,
     stop: trade.mine?.stop ?? trade.stop, target: trade.mine?.target ?? (trade.noTarget ? null : trade.ticket.target),
   };
-  if (d) return { state: d.ticket ? "sent" : "skipped", status: d.ticket ? "Approved" : "Skipped", detail: d.why || (d.ticket ? "Ticket recorded. No fill record" : "No reason saved"), at: Date.parse(d.at) };
+  if (d) return { decisionAt:Date.parse(d.at), state: d.ticket ? "sent" : "skipped", status: d.ticket ? "Approved" : "Skipped", detail: d.why || (d.ticket ? "Ticket recorded. No fill record" : "No reason saved"), at: Date.parse(d.at) };
   // Switched off, nothing is waited for: the list is as it was when it stopped.
   const works = enabled && !!doc?.on;
   if (w) return { state: works ? "waiting" : "off", status: works ? "Waiting" : "Last waiting", detail: w.cond || (w.off != null ? (w.off * 100).toFixed(1) + "% from entry" : "Awaiting entry conditions") };
