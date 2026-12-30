@@ -451,6 +451,7 @@ export function TradeEditor({
   const { busy: readingCard } = useCloseCardPaste({
     trade,
     enabled: !!trade,
+    surface: inset,
     onCard: applyCard,
     onError: (message) =>
       toast({ title: "Couldn't read that screenshot", description: message, variant: "destructive" }),
@@ -1429,7 +1430,7 @@ export function TradeEditor({
                   : `${imageCount} attached`
               }
             >
-              <TradeImageGallery tradeId={trade.id} />
+              <TradeImageGallery tradeId={trade.id} surface={inset} />
             </FormSection>
 
             {/*
@@ -1466,7 +1467,7 @@ export function TradeEditor({
                 viewport floor or settled at the end of the form. */}
             <div
               className={`sticky bottom-0 z-20 border-t border-border/70 bg-background/95 py-3 backdrop-blur ${
-                inset === "dialog" ? "-mx-6 px-6 sm:rounded-b-lg" : "-mx-3 rounded-b-md px-3 sm:-mx-4 sm:px-4"
+                inset === "dialog" ? "-mx-4 px-4 sm:-mx-6 sm:px-6 sm:rounded-b-lg" : "-mx-3 rounded-b-md px-3 sm:-mx-4 sm:px-4"
               }`}
               data-testid="bar-edit-footer"
             >

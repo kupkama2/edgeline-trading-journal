@@ -2,6 +2,7 @@ import { tradeInterval } from "@shared/coach-interval";
 import type { Outcome } from "@shared/call-audit";
 import { usePublicMode } from "@/lib/public-mode";
 import { AuditButton, useCallAudit } from "./audit";
+import { TakeNow } from "./take-now";
 import { CallLinks, LINK_WORD, hasRow, linkWhy, recordHref, useCallLink } from "./call-links";
 import { tradeReading } from "@shared/trade-reading";
 import { coachSetup, cleanCommentary } from "@/lib/call-progress";
@@ -361,7 +362,7 @@ function CoachRecord({ ctx, p, who, fresh, go }: { ctx: CallCtx; p: CoachPerf; w
 
 /* ------------------------------- one trade ------------------------------- */
 
-const when = (ms: number): string => fmtCallTime(new Date(ms).toISOString());
+const when = (ms: number): string => Number.isFinite(ms) ? fmtCallTime(new Date(ms).toISOString()) : "Time unavailable";
 const RESULTS = [
   ["win", "Win"],
   ["loss", "Loss"],
@@ -421,7 +422,7 @@ function ReviewForm({ t }: { t: CoachTrade }) {
           {reading.unread ? " · Your condition does not read" : ""}
         </span>
       </div>
-      <textarea className={`${input} min-h-[4rem] w-full font-sans`} placeholder="Comment" value={comment} onChange={(e) => setComment(e.target.value)} data-testid="input-review-comment" />
+      <textarea className={`${input} min-h-[4rem] w-full font-sans`} placeholder="Comment" aria-label="Review comment" value={comment} onChange={(e) => setComment(e.target.value)} data-testid="input-review-comment" />
       <div className="flex flex-wrap items-end gap-3">
         <label className="flex flex-col gap-1 text-[11px] text-muted-foreground">
           Entry
@@ -543,13 +544,21 @@ function TradeSheet({ onClose, children }: { onClose: () => void; children: Reac
 
 function LegacyTradeSheet({ onClose, children }: { onClose: () => void; children: ReactNode }) {
   const downOutside = useRef(false);
+  const closeButton = useRef<HTMLButtonElement>(null);
   // Read through a ref: a new function from the page does not take the key listener and the scroll lock off and on.
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useEffect(() => {
+    const previous = document.activeElement;
+    closeButton.current?.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
-      if (e.key === "Escape" && !(el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) closeRef.current();
+      if (e.defaultPrevented || e.isComposing || e.key !== "Escape") return;
+      // A source dialog, chart menu or chat can be open on top of the trade.
+      if (el?.isContentEditable || el?.closest?.('input, textarea, select, [role="menu"], [role="listbox"]')) return;
+      if (document.querySelector('[data-testid="chat-dock"][aria-hidden="false"]')) return;
+      if (el !== document.body && el?.closest?.('[role="dialog"]') !== closeButton.current?.closest('[role="dialog"]')) return;
+      closeRef.current();
     };
     window.addEventListener("keydown", onKey);
     const was = document.body.style.overflow;
@@ -557,19 +566,22 @@ function LegacyTradeSheet({ onClose, children }: { onClose: () => void; children
     return () => {
       window.removeEventListener("keydown", onKey);
       document.body.style.overflow = was;
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
     };
   }, []);
   return (
     <div
-      className="fixed inset-0 z-40 overflow-y-auto bg-black/60 px-2 py-4 backdrop-blur-[2px] sm:px-6 sm:py-8"
+      className="fixed inset-0 z-40 overflow-y-auto overscroll-contain bg-black/60 px-1.5 py-2 backdrop-blur-[2px] sm:px-6 sm:py-6"
       onMouseDown={(e) => (downOutside.current = e.target === e.currentTarget)}
       onClick={(e) => e.target === e.currentTarget && downOutside.current && onClose()}
       data-testid="trade-sheet"
     >
       <div role="dialog" aria-label="Trade details" className="relative mx-auto max-w-6xl rounded-xl border border-border bg-background p-2 shadow-2xl sm:p-5">
-        <button type="button" onClick={onClose} aria-label="Close" className="absolute right-2 top-2 grid h-9 w-9 place-items-center rounded-md text-xl leading-none text-muted-foreground hover:bg-secondary hover:text-foreground" data-testid="button-trade-close">
-          ×
-        </button>
+        <div className="sticky top-2 z-20 flex h-0 justify-end">
+          <button ref={closeButton} type="button" onClick={onClose} aria-label="Close trade details" className="grid h-9 w-9 place-items-center rounded-md border border-border bg-background text-xl leading-none text-muted-foreground shadow-sm hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" data-testid="button-trade-close">
+            ×
+          </button>
+        </div>
         {children}
       </div>
     </div>
@@ -848,7 +860,7 @@ function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?:
   const reading = tradeReading(t);
   const layers = focus && sheetControls && edit && <button type="button" className={miniButton} aria-pressed={editing} onClick={()=>setEditing(!editing)}>Edit sheet</button>;
   const records = focus && <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-    <div role="group" aria-label="Trade record" className="inline-flex rounded-lg border bg-secondary/30 p-0.5">
+    <div role="group" aria-label="Trade record" className="inline-flex max-w-full flex-wrap rounded-lg border bg-secondary/30 p-0.5">
       {(["Coach","Pilot","Propr","Mine"] as const).filter(name=>!isPublic || name===home || name==="Coach").map(name=>
         <button key={name} type="button" aria-pressed={record===name}
           className="rounded-md px-2.5 py-1.5 text-xs text-muted-foreground hover:text-foreground aria-pressed:bg-secondary aria-pressed:font-medium aria-pressed:text-foreground"
@@ -932,7 +944,7 @@ function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?:
   ) : null;
 
   const navigation = !bare && (
-    <nav className="flex flex-wrap items-center gap-1.5">
+    <nav aria-label="Related calls" className={`flex min-h-9 flex-wrap items-center gap-1.5 [&>button]:min-h-8 ${!focus && !inline ? "pr-11" : ""}`}>
       <button type="button" className={miniButton} onClick={() => go("traders", t.source)} data-testid="button-trade-back">
         ← {coachName(ctx, t.source)}'s record
       </button>
@@ -944,7 +956,7 @@ function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?:
     </nav>
   );
   const chart = k && (
-    <Suspense fallback={<div style={{ height: 420 }} className="rounded-md border border-dashed border-border" />}>
+    <Suspense fallback={<div role="status" className="grid h-[420px] place-items-center rounded-md bg-muted/30 text-sm text-muted-foreground">Loading chart…</div>}>
       {terminal ? (
         <TradeTerminalChart focus={focus} personal={!focus || personal} management={got?.management}
           key={t.id+record} chartTimeframe={chartTimeframe}
@@ -973,9 +985,9 @@ function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?:
     </Suspense>
   );
   return (
-    <div className="space-y-4" data-testid={`view-coach-trade-${t.id}`}>
+    <div className="min-w-0 space-y-3 break-words" data-testid={`view-coach-trade-${t.id}`}>
       {!focus && navigation}
-      <Card className={bare || (focus && inline) ? "space-y-3 border-0 bg-transparent p-0 shadow-none" : "space-y-3 p-4"}>
+      <Card className={bare || (focus && inline) ? "space-y-3 border-0 bg-transparent p-0 shadow-none" : "space-y-3 p-2.5 sm:p-4"}>
         {!bare && !(focus && inline) && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <h2 className="text-lg font-semibold">{k || "Trade"}</h2>
@@ -984,7 +996,6 @@ function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?:
             <ConfMark c={callConfidence(t)} />
             <CoachTag ctx={ctx} id={t.source} className="text-sm" />
             <span className="text-xs text-muted-foreground">{fmtCallDate(t.date)}</span>
-            {!focus && <span className="ml-auto flex flex-wrap items-center gap-1.5">{actions}</span>}
           </div>
         )}
         {records}
@@ -992,10 +1003,15 @@ function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?:
           {lead.given && cleanCommentary(lead.text)}
           {lead.invalidation && <span className="block text-xs text-muted-foreground">Invalid if {cleanCommentary(lead.invalidation)}</span>}
         </div>}
-        {focus && chart}
+        {!focus && !bare && <TradeLeadCard t={t} />}
+        {chart}
+        {!focus && !bare && (
+          <div className="flex flex-wrap items-center gap-2 max-sm:[&_button]:min-h-9">{actions}</div>
+        )}
         {focus && record === "Coach" && !ours && navigation}
         {focus && chartEdit && <span className="text-xs text-muted-foreground">Dragging saves a Call Sheet correction. Followed calls can affect automation.</span>}
         {record === home && belowChart}
+        <TakeNow t={sheet} />
         {focus && record === "Coach" ? <SetupReading t={t} mark={p?.px} touches={ex} /> : <AuditButton id={t.id} instrument={k} />}
         {focus && sheetControls && (
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1014,10 +1030,9 @@ function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?:
             )}
           </div>
         )}
-        {!focus && !bare && <TradeLeadCard t={t} />}
         {/* Three numbers: where it stands and how far it went each way. The prices are on the chart. */}
-        {!focus && !bare && (
-          <div className="flex flex-wrap items-start gap-x-8 gap-y-2" data-testid="trade-strip">
+        {!focus && !bare && t.status !== "planned" && (
+          <div className="grid grid-cols-3 items-start gap-2 border-y border-border/70 py-3" data-testid="trade-strip">
             <Stat
               big={blend && partials.length ? (blend.total != null ? fmtR(blend.total) : "–") : open ? (p?.R != null ? fmtR(p.R) : p ? `${p.d >= 0 ? "+" : "−"}${fmtCallDist(Math.abs(p.d), k)}` : "–") : rText(t.r)}
               cls={blend && partials.length ? tone(blend.total ?? 0) : open ? tone(p?.R ?? p?.d ?? 0) : num(t.r) ? tone(t.r) : ""}
@@ -1050,14 +1065,13 @@ function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?:
             Price reached the target at {when(ex.tgtHit * 1000)}. This stays {stLbl} until the trader reports it or you mark it.
           </p>
         ) : null}
-        {!focus && chart}
         {note && !bare && note !== cleanCommentary(lead.text) && (
           <div className="border-l-2 border-border pl-3" data-testid="text-trade-note">
             <span className={`${LABEL_SM} mr-1`}>Context</span>
             <NoteFold text={note} max={160} />
           </div>
         )}
-        {saveErr && <p className="text-xs text-loss">{saveErr}</p>}
+        {saveErr && <p role="alert" className="text-xs text-loss">{saveErr}</p>}
         {(!focus || sheetControls) && own.reviewedAt && (
           <p className="text-[11px] text-muted-foreground" data-testid="text-trade-reviewed">
             Reviewed {when(Date.parse(own.reviewedAt))} · {own.decision === "discard" ? "let go: off the running trades, kept in the record" : "kept: tracked"}

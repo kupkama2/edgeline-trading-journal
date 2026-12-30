@@ -5,6 +5,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { ACCOUNTS, type AccountCell, type AccountId, type AccountSum, type Board, type BoardRow, type Ref, type Risk } from "@shared/accounts";
 import { coachName, lastPrice } from "@shared/call-sheet-view";
 import { fmtAmount, fmtMoney } from "@shared/metrics";
+import { cellOpeners, openedText, openerText, plainName } from "@shared/opened-by";
 import { isHand } from "@shared/propr-desk";
 import { keptNumberFormat } from "@shared/kept-format";
 import { riskText } from "@/lib/propr-position";
@@ -20,9 +21,9 @@ import { TradeUnfold, type SectionProps } from "./traders";
 
 const TradeTerminalChart = lazy(() => import("@/components/coach-chart").then((m) => ({ default: m.TradeTerminalChart })));
 /** The page where an account's trades are managed. */
-const PAGE: Partial<Record<AccountId, string>> = { propr: "propr", hl: "hyperliquid" };
+const PAGE: Partial<Record<AccountId, string>> = { propr: "propr", hl: "hyperliquid", ownit: "propr" };
 /** Where one of an account's own trades is managed. */
-const refHref = (id: AccountId, ref: string): string => (ref.startsWith("journal:") ? `#/trade/${ref.slice(8)}` : `#/calls/${PAGE[id]}/${encodeURIComponent(`trade:${ref}`)}`);
+const refHref = (id: AccountId, ref: string): string => (ref.startsWith("journal:") ? `#/trade/${ref.slice(8)}` : id === "ownit" ? "#/calls/propr" : `#/calls/${PAGE[id]}/${encodeURIComponent(`trade:${ref}`)}`);
 export const ACCOUNTS_BOARD = ["/api/call-sheet/accounts"];
 /** On a phone, where a column is narrow. */
 const SHORT: Partial<Record<AccountId, string>> = { hl: "HL" };
@@ -94,6 +95,10 @@ function Row({ row, ids, mark, sheet, go, others }: { others: { ref: string; say
   const { ctx } = sheet;
   const call = ctx.trades.find((t) => t.id === row.id);
   const byHand = row.source === "you";
+  const name = (id: string) => coachName(ctx, id);
+  const live = ids.filter((id) => ["open", "order"].includes(row.cells[id]?.state ?? "none") && row.cells[id]?.refs?.length);
+  // The accounts have a column each: they are named only where they differ.
+  const opened = live.length ? openedText(live.map((id) => ({ where: ACCOUNTS[id], who: cellOpeners(row.source, row.cells[id]!) })), name).who : byHand ? "Me" : plainName(name(row.source));
   const gap = row.gap ?? 0;
   const ahead = row.state !== "open";
   const at = (n: number | null | undefined) => (n == null ? null : n + gap);
@@ -111,7 +116,7 @@ function Row({ row, ids, mark, sheet, go, others }: { others: { ref: string; say
   const act = (id: AccountId, r: Ref) => (
     <span key={r.id} className="inline-flex items-center gap-3">
       {r.hand && r.id !== row.id && <button type="button" disabled={move.isPending} onClick={() => move.mutate({ ref: r.id, to: null })} className="text-muted-foreground hover:text-foreground hover:underline" title="Take it out of this trade">Not this trade</button>}
-      <a href={refHref(id, r.id)} className={link}>Manage</a>
+      {!/^(ownit|coaches):/.test(r.id) && <a href={refHref(id, r.id)} className={link}>Manage</a>}
     </span>
   );
   // The unfolded trade says "Propr" over a record: one that is only on another account opens as the coach's own.
@@ -123,6 +128,7 @@ function Row({ row, ids, mark, sheet, go, others }: { others: { ref: string; say
         return (
           <div key={id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2">
             <span className="w-24 font-medium">{ACCOUNTS[id]}</span>
+            {live.includes(id) && <span className="text-muted-foreground">{openerText(cellOpeners(row.source, c), name)}</span>}
             <span className="inline-flex items-center gap-1.5"><Mark state={c.state} />{c.state === "none" ? "Not there" : LINK_WORD[c.state]}</span>
             {(c.state === "open" || c.state === "order") && <span>{cellText(c)}{c.state === "open" && c.rest ? ` + ${fmtAmount(c.rest)} in orders` : ""}</span>}
             {pnl(id) != null && <span className={tone(pnl(id)!)}>{fmtMoney(pnl(id)!)}</span>}
@@ -150,7 +156,7 @@ function Row({ row, ids, mark, sheet, go, others }: { others: { ref: string; say
           <span className="shrink-0 max-sm:hidden"><SymbolIcon symbol={row.instrument} size={20} /></span>
           <span className="min-w-0">
             <span className="flex flex-wrap items-center gap-x-2"><b className="truncate">{row.instrument}</b><SideWord side={row.side} /></span>
-            <span className="block truncate text-xs text-muted-foreground">{byHand ? "By hand" : coachName(ctx, row.source)}</span>
+            <span className="block truncate text-xs text-muted-foreground">{opened}</span>
           </span>
         </span>
         <span className="min-w-0 max-sm:hidden">

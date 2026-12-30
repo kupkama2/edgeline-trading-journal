@@ -126,7 +126,7 @@ export function ClosedTradeRowV2({
           onSelect();
         }
       }}
-      className={`group flex cursor-pointer items-center gap-3 rounded-md px-3 py-2 transition-colors hover:bg-secondary/40 ${t.tilt ? "opacity-70" : ""} ${expanded ? "bg-secondary/40" : ""}`}
+      className={`group flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-2 transition-colors hover:bg-secondary/40 focus-visible:ring-2 focus-visible:ring-ring sm:gap-3 sm:px-3 ${t.tilt ? "opacity-70" : ""} ${expanded ? "bg-secondary/40" : ""}`}
       data-testid={`row-v2-closed-${t.id}`}
       data-verdict={verdict}
       data-expanded={expanded ? "true" : undefined}
@@ -136,8 +136,12 @@ export function ClosedTradeRowV2({
           sentence, and putting them at opposite ends of a wide row makes you
           read it twice. A minimum width rather than a fixed one lines the
           badges up down the list without cutting a long ticker in half. */}
+      {t.direction === "long"
+        ? <ArrowUpRight aria-label="Long" className="h-3.5 w-3.5 shrink-0 text-gain" />
+        : <ArrowDownRight aria-label="Short" className="h-3.5 w-3.5 shrink-0 text-loss" />}
       <span
-        className="min-w-[3.25rem] shrink-0 font-mono text-sm font-semibold"
+        className="min-w-0 truncate font-mono text-sm font-semibold sm:min-w-[3.25rem]"
+        title={t.symbol}
         data-testid={`row-v2-symbol-${t.id}`}
       >
         <SymbolIcon symbol={t.symbol} size={16} />
@@ -171,7 +175,7 @@ export function ClosedTradeRowV2({
       )}
 
       {focus && (verdict === "win" || verdict === "loss") && m.actualR != null
-        ? <span className="text-xs text-muted-foreground">{isReviewed(t) ? "Reviewed" : "To review"}</span>
+        ? <span className="shrink-0 text-xs text-muted-foreground max-sm:hidden">{isReviewed(t) ? "Reviewed" : "To review"}</span>
         : <VerdictBadge verdict={verdict} />}
 
       <span className="min-w-0 flex-1" />
@@ -179,7 +183,7 @@ export function ClosedTradeRowV2({
       {/* Hover only, and only on a pointer: the two verdicts are worth one tap
           from the list, and worth nothing at all if they cost the row its
           quiet. On a phone they live inside the trade. */}
-      <span className="hidden items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 sm:flex">
+      <span className="hidden items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 lg:flex">
         <Button
           size="icon"
           variant="ghost"
@@ -332,13 +336,13 @@ export function ClosedTradeRowV2({
           column of rows reads as a column of numbers rather than a ragged
           edge that moves with the length of the ticker. */}
       <span
-        className={`w-16 shrink-0 text-right font-mono text-sm font-bold tabular-nums ${money}`}
+        className={`min-w-16 shrink-0 text-right font-mono text-sm font-bold tabular-nums ${money}`}
         data-testid={`row-v2-r-${t.id}`}
       >
         {fmtR(m.actualR)}
       </span>
       <span
-        className={`w-20 shrink-0 text-right font-mono text-xs tabular-nums ${moneyDim}`}
+        className={`min-w-20 shrink-0 text-right font-mono text-xs tabular-nums ${moneyDim}`}
         title={m.fees > 0 ? `net of ${fmtFees(m.fees)} fees` : undefined}
         data-testid={`row-v2-pnl-${t.id}`}
       >
@@ -456,10 +460,11 @@ export function OpenTradeRowV2({
           long ? "bg-gain/15 text-gain" : "bg-loss/15 text-loss"
         }`}
         title={long ? "Long" : "Short"}
+        aria-label={long ? "Long" : "Short"}
       >
         {long ? <ArrowUpRight className="h-3 w-3" /> : <ArrowDownRight className="h-3 w-3" />}
       </span>
-      <span className="inline-flex min-w-[3.25rem] shrink-0 items-center gap-1.5 font-mono text-sm font-semibold"><SymbolIcon symbol={t.symbol} size={16} />{t.symbol}</span>
+      <span className="inline-flex min-w-[3.25rem] max-w-full items-center gap-1.5 font-mono text-sm font-semibold"><SymbolIcon symbol={t.symbol} size={16} /><span title={t.symbol} className="truncate">{t.symbol}</span></span>
       {focus ? <span className="order-last basis-full">
         <TradeRange entry={t.fills?.length ? positionLedger(t).avgEntry : t.entryPrice} stop={currentStop(t)} target={t.targetSource === "default" ? null : t.initialTarget} mark={mark?.price} short={!long} />
       </span> : (
@@ -613,13 +618,13 @@ export function OpenTradeRowV2({
 
       {/* The two that move. Same widths as a closed row's. */}
       <span
-        className={`w-16 shrink-0 text-right font-mono text-sm font-bold tabular-nums ${tone}`}
+        className={`min-w-16 shrink-0 text-right font-mono text-sm font-bold tabular-nums ${tone}`}
         data-testid={`row-v2-standing-${t.id}`}
       >
         {fmtR(standing?.currentR)}
       </span>
       <span
-        className={`w-20 shrink-0 text-right font-mono text-xs tabular-nums ${toneDim}`}
+        className={`min-w-20 shrink-0 text-right font-mono text-xs tabular-nums ${toneDim}`}
         title={
           standing == null || note == null
             ? "No live price for this one — nothing is quoting it here"

@@ -5,6 +5,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { chime, SOUND_KEY } from "@/components/ny-open";
+import { calendarWarning, type CalendarView } from "@/lib/calendar-view";
 import { alertsDue, type CalendarEvent } from "@shared/calendar";
 
 /**
@@ -20,7 +21,7 @@ const GIVEN_KEY = "edgeline.calendar.given";
 
 const localDay = (ms: number) => new Date(ms).toLocaleDateString("en-CA");
 /** European time, said as such: the releases are timed in New York and read in Prague. */
-const hm = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Prague" });
+const hm = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 const left = (ms: number) => {
   const m = Math.max(0, Math.round(ms / 60_000));
   return m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m` : `${m}m`;
@@ -44,7 +45,7 @@ function remember(keys: string[]): void {
 
 export function EventsChip() {
   const { toast } = useToast();
-  const q = useQuery<{ events: CalendarEvent[]; status: { fetchedAt: string | null; macro: { error: string | null }; earnings: { error: string | null } } }>({
+  const q = useQuery<CalendarView>({
     queryKey: ["/api/calendar"],
     refetchInterval: 30 * 60_000,
   });
@@ -76,8 +77,8 @@ export function EventsChip() {
       /* fine */
     }
     const said = due.map((a) => ({
-      title: a.kind === "morning" ? `Today: ${a.events.length} event${a.events.length === 1 ? "" : "s"} that move the tape` : `In an hour: ${a.events[0].title}`,
-      body: a.events.map((e) => `${hm(e.at)} Prague · ${e.title}${e.forecast ? ` (forecast ${e.forecast})` : ""}`).join(" · "),
+      title: a.kind === "morning" ? `Today: ${a.events.length} market event${a.events.length === 1 ? "" : "s"}` : `In an hour: ${a.events[0].title}`,
+      body: a.events.map((e) => `${hm(e.at)} local · ${e.title}${e.forecast ? ` (forecast ${e.forecast})` : ""}`).join(" · "),
     }));
     // The page shows one toast at a time: several alerts due together go in one.
     toast({ title: said.map((x) => x.title).join(" · "), description: said.length === 1 ? said[0].body : said.find((x) => x.title.startsWith("Today"))?.body ?? said[0].body });
@@ -104,7 +105,8 @@ export function EventsChip() {
     return Array.from(m);
   }, [upcoming]);
 
-  if (!q.data) return null;
+  const warning = calendarWarning(q.data, q.isError);
+  if (!q.data && !warning) return null;
   const soon = next && new Date(next.at).getTime() - now <= 60 * 60_000;
   const canNotify = typeof Notification !== "undefined" && Notification.permission === "default";
   return (
@@ -112,13 +114,14 @@ export function EventsChip() {
       <PopoverTrigger asChild>
         <button
           type="button"
-          className={`relative flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-1.5 py-0.5 font-mono text-[11px] after:absolute after:-inset-x-1 after:-inset-y-2.5 after:content-[''] xl:px-2 ${soon ? "border-amber-500/60 bg-amber-500/10 text-amber-500" : today.length ? "border-sky-500/40 text-sky-400" : "border-border text-muted-foreground"}`}
-          title={next ? `Next: ${next.title} at ${hm(next.at)}, in ${left(new Date(next.at).getTime() - now)}` : today.length ? "Today's events are done" : "No events today. Click for the week."}
-          aria-label="Macro releases and large earnings this week"
+          className={`relative flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-1.5 py-0.5 font-mono text-[11px] after:absolute after:-inset-x-1 after:-inset-y-2.5 after:content-[''] xl:px-2 ${soon || warning ? "border-amber-500/60 bg-amber-500/10 text-amber-500" : today.length ? "border-sky-500/40 text-sky-400" : "border-border text-muted-foreground"}`}
+          title={warning ?? (next ? `Next: ${next.title} at ${hm(next.at)}, in ${left(new Date(next.at).getTime() - now)}` : today.length ? "Today's events are done" : "No events today. Click for the week.")}
+          aria-label={warning ? `Events. ${warning}` : "Macro releases and large earnings this week"}
           data-testid="events-chip"
         >
           <CalendarClock className="h-3 w-3" />
           {/* Narrow screens: the icon alone, with the time left when an event is within the hour. */}
+          {warning && <span aria-hidden>!</span>}
           {next ? (
             <span className={soon ? "" : "hidden 2xl:inline"}>
               <span className="2xl:hidden">{left(new Date(next.at).getTime() - now)}</span>
@@ -126,6 +129,8 @@ export function EventsChip() {
               <span className="inline-block max-w-28 truncate align-bottom">{next.tag === "USD" ? next.title.replace(/ (m\/m|y\/y|q\/q)$/, "") : next.tag}</span> {hm(next.at)} · {left(new Date(next.at).getTime() - now)}
               </span>
             </span>
+          ) : warning ? (
+            <span className="hidden 2xl:inline">Check feed</span>
           ) : today.length ? (
             <span className="hidden 2xl:inline">today done</span>
           ) : (
@@ -133,16 +138,18 @@ export function EventsChip() {
           )}
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-80 p-3 text-xs" data-testid="events-list">
+      <PopoverContent align="end" className="max-h-[var(--radix-popover-content-available-height)] w-[min(94vw,20rem)] overflow-y-auto overscroll-contain p-3 text-xs" data-testid="events-list">
         <p className="font-semibold">This week</p>
         <p className="text-[11px] text-muted-foreground">US releases of high impact and earnings over $200B, your time. Alerts the morning of, and an hour before.</p>
+        {warning && <p role="status" className="mt-2 text-amber-500">{warning} {q.isError &&
+          <button type="button" className="text-primary hover:underline" onClick={() => void q.refetch()}>Retry</button>}</p>}
         {canNotify && (
           <Button size="sm" variant="outline" className="mt-2 h-7 w-full text-[12px]" onClick={() => void Notification.requestPermission()} data-testid="events-allow">
             Allow desktop alerts
           </Button>
         )}
         <div className="mt-2 max-h-80 space-y-2 overflow-y-auto">
-          {byDay.length === 0 && <p className="text-muted-foreground">Nothing ahead in the calendar.</p>}
+          {!warning && byDay.length === 0 && <p className="text-muted-foreground">Nothing ahead in the calendar.</p>}
           {byDay.map(([day, list]) => (
             <div key={day}>
               <p className="text-[11px] uppercase tracking-wider text-muted-foreground">{day}</p>
@@ -161,12 +168,6 @@ export function EventsChip() {
             </div>
           ))}
         </div>
-        {(q.data.status.macro.error || q.data.status.earnings.error) && (
-          <p className="mt-2 text-[11px] text-amber-500">
-            {q.data.status.macro.error ? `Macro feed: ${q.data.status.macro.error}. ` : ""}
-            {q.data.status.earnings.error ? `Earnings: ${q.data.status.earnings.error}.` : ""}
-          </p>
-        )}
       </PopoverContent>
     </Popover>
   );

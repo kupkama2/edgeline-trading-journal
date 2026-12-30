@@ -31,7 +31,7 @@ export function withLook(list: Look[], look: Look): Look[] {
 
 /**
  * What the switch lists: the charts looked at last, then the markets with a trade on, then the ones opened most;
- * the chart on screen is left out. Typing narrows it, and adds any other market whose name matches.
+ * the chart on screen is left out unless requested by name. A typed ticker beats a recent partial match.
  */
 export function switchRows(x: { recent: Look[]; open: { symbol: string; direction: string }[]; often: Look[]; all: string[]; current: string | null; query: string }): SwitchRow[] {
   const held = new Map<string, "long" | "short" | "both">();
@@ -42,7 +42,8 @@ export function switchRows(x: { recent: Look[]; open: { symbol: string; directio
     held.set(k, was && was !== side ? "both" : side);
   }
   const q = x.query.trim().toUpperCase();
-  const seen = new Set<string>(x.current ? [marketKey(x.current)] : []);
+  const exact = (s: string) => s.toUpperCase() === q || marketKey(s) === q;
+  const seen = new Set<string>(x.current && marketKey(x.current) !== marketKey(q) ? [marketKey(x.current)] : []);
   const out: SwitchRow[] = [];
   const add = (r: SwitchRow) => {
     const k = marketKey(r.symbol);
@@ -53,7 +54,12 @@ export function switchRows(x: { recent: Look[]; open: { symbol: string; directio
   for (const l of x.recent) add({ ...l, why: "recent" });
   for (const t of x.open) add({ symbol: t.symbol.toUpperCase(), why: "open" });
   for (const l of x.often) add({ ...l, why: "often" });
-  if (q) for (const s of x.all) add({ symbol: s, why: "all" });
+  if (q) {
+    for (const s of x.all) add({ symbol: s, why: "all" });
+    // Promote before capping the list. Enter should never open WBTC when the search says BTC.
+    const index = out.findIndex((r) => exact(r.symbol));
+    if (index > 0) out.unshift(...out.splice(index, 1));
+  }
   return out.slice(0, q ? 30 : 16);
 }
 

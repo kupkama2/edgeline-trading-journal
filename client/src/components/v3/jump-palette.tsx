@@ -14,12 +14,12 @@ export default function JumpPalette({ trading, groups, onClose, go }: { trading:
   const places = groups.flatMap(g => g.places);
   return (
     <CommandDialog open onOpenChange={(o) => !o && onClose()}>
-      <CommandInput value={query} onValueChange={setQuery} placeholder={search ? "Find a market, trade, coach or page…" : "Jump to a page…"} data-testid="v3-jump-input" />
+      <CommandInput aria-label="Search Edgeline" value={query} onValueChange={setQuery} placeholder={search ? "Find a market, trade, coach or page…" : "Jump to a page…"} data-testid="v3-jump-input" />
       <CommandList>
         <CommandEmpty>No matches.</CommandEmpty>
         {search && query.trim() && <JumpResults query={query}
           terminal={places.some(p => p.href === "/terminal")}
-          calls={places.some(p => p.href === "/calls/desk")}
+          calls={places.some(p => p.href === "/calls" || p.href === "/calls/desk")}
           jump={href => {onClose(); go(href);}} />}
         {groups.map((g) => (
           <CommandGroup key={g.name} heading={g.name}>

@@ -29,6 +29,9 @@ interface Order {
 let book: Order[] = [];
 let positions: { coin: string; szi: string; entryPx: string }[] = [];
 let nextOid = 5000;
+/** How often the orders were asked for, and what holds an answer back. */
+let bookReads = 0;
+let slow: Promise<void> | null = null;
 let mid = 100_000;
 const exchanged: any[] = [];
 /** How the next order's answer goes missing after the venue has it: the connection cut, or a gateway's 502. */
@@ -64,7 +67,11 @@ function startVenue(): Promise<string> {
       if (req.url === "/info") {
         if (b.type === "allMids") return json({ BTC: String(mid) });
         if (b.type === "meta") return json({ universe: [{ name: "BTC", szDecimals: 5, maxLeverage: 40 }, { name: "ETH", szDecimals: 4, maxLeverage: 25 }, { name: "SOL", szDecimals: 2, maxLeverage: 20 }] });
-        if (b.type === "frontendOpenOrders") return json(book);
+        if (b.type === "frontendOpenOrders") {
+          bookReads++;
+          const now = [...book];
+          return void (slow ?? Promise.resolve()).then(() => json(now));
+        }
         if (b.type === "clearinghouseState") return json({ assetPositions: positions.map((p) => ({ position: { ...p, leverage: { value: 10 }, unrealizedPnl: "0", liquidationPx: null } })) });
         if (/^userFills/.test(b.type)) return json(fills);
         return json([]);
@@ -154,6 +161,42 @@ describe.skipIf(!DB)("Terminal moves on Hyperliquid", () => {
     expect(after.pausedAt ?? null).toBeNull();
     expect(after.entryPrice).toBe(95_000);
   });
+
+  it("shows the orders just read without asking again, and never ones from before an order was sent", async () => {
+    const { shownOpenOrders, fetchFrontendOpenOrders } = await import("../server/hyperliquid");
+    const shown = async () => (await shownOpenOrders(WALLET)).length;
+    // Longer than the venue may take to list what it has just accepted.
+    const settle = () => new Promise((r) => setTimeout(r, 2_050));
+    await settle();
+    await fetchFrontendOpenOrders(WALLET);
+    bookReads = 0;
+    expect(await shown()).toBe(0);
+    expect(bookReads).toBe(0);
+    await waiting();
+    expect(await shown()).toBe(1);
+    // Read so soon after, it may still miss the order: asked for anew the next time, until it can be relied on.
+    bookReads = 0;
+    await shown();
+    expect(bookReads).toBe(1);
+    await settle();
+    // An answer on its way while another order is sent does not have that order.
+    let free = () => {};
+    slow = new Promise((r) => (free = r));
+    bookReads = 0;
+    const late = fetchFrontendOpenOrders(WALLET);
+    while (bookReads < 1) await new Promise((r) => setTimeout(r, 5));
+    await new Promise((r) => setTimeout(r, 50));
+    slow = null;
+    await waiting(90_000, 89_000);
+    free();
+    expect(await late).toHaveLength(1);
+    await settle();
+    expect(await shown()).toBe(2);
+    // Past its time it is asked for again.
+    bookReads = 0;
+    await shownOpenOrders(WALLET, null, 0);
+    expect(bookReads).toBe(1);
+  }, 20_000);
 
   it("does not pause an order that is no longer on the book, so a resume cannot send it again", async () => {
     const { t } = await waiting();

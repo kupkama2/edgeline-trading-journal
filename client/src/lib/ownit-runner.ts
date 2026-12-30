@@ -4,6 +4,7 @@
  */
 import type { OwnitSnap, OwnitStep, StepAnswer } from "@shared/ownit-follow";
 import { apiRequest } from "@/lib/queryClient";
+import { said } from "@/lib/format";
 import { readOwnit, sendOwnitCancel, sendOwnitExits, sendOwnitReduce, sendOwnitTicket } from "@/lib/ownit-bridge";
 
 const KEY = "edgeline.ownit.runner";
@@ -25,6 +26,7 @@ export function runnerId(make = false): string | null {
 }
 
 export const FOLLOW_URL = "/api/call-sheet/ownit/live";
+const why = (e: unknown) => said(e).slice(0, 200);
 const post = async (body: unknown) => (await apiRequest("POST", FOLLOW_URL, body)).json();
 
 /** One step to the add-on. */
@@ -65,19 +67,66 @@ export async function followOnce(runner: string): Promise<{ problem: string | nu
 export const startFollow = (snap: OwnitSnap) => post({ do: "start", runner: runnerId(true), snap });
 export const stopFollow = () => post({ do: "stop" });
 
+/**
+ * While nothing is followed: Ownit is read now and then, so the owner's own trades there are on Home too. Its lists
+ * flip for a moment in each reading, so not often, and only while he is looking at Edgeline. After one that failed
+ * the next waits longer: the add-on reloads a tab that does not answer.
+ */
+export const SEEN = { every: 3 * 60_000, failed: 6 * 60_000, busy: 20_000 } as const;
+let told = { text: "", at: 0 };
+/** Kept on the server, so that every screen that lists an old reading can say why it is old. */
+async function missed(text: string): Promise<void> {
+  if (text === told.text && Date.now() - told.at < SEEN.failed) return;
+  told = { text, at: Date.now() };
+  await post({ do: "missed", text: text.slice(0, 200) }).catch(() => {});
+}
+/** How long until the next: he may only have been using Ownit just now. */
+export async function showOnce(): Promise<number> {
+  const seen = await readOwnit();
+  if ("text" in seen) {
+    await missed(seen.text);
+    return /using Ownit/i.test(seen.text) ? SEEN.busy : SEEN.failed;
+  }
+  try {
+    await post({ do: "seen", snap: seen.snap });
+  } catch (e) {
+    await missed(why(e));
+    return SEEN.failed;
+  }
+  told = { text: "", at: 0 };
+  return SEEN.every;
+}
+/** `last`: when any browser last read it. `done`: there is something new to show. */
+export async function runSeen(signal: AbortSignal, last: () => number, done: () => void): Promise<void> {
+  let due = 0;
+  while (!signal.aborted) {
+    if (document.visibilityState === "visible" && Date.now() >= Math.max(due, last() + SEEN.every)) {
+      // Only for the one reading: a tab that is left open keeps neither the follower nor another tab from it.
+      const next = await inOneTab({ ifAvailable: true }, (got) => (got ? showOnce().catch(() => SEEN.failed) : SEEN.busy));
+      due = Date.now() + (next ?? SEEN.failed);
+      if (next === SEEN.every) done();
+    }
+    await pause(LOOK_MS, signal);
+  }
+}
+/** How soon it is noticed that he is back at Edgeline. */
+const LOOK_MS = 5_000;
+
+const pause = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((r) => {
+    const t = setTimeout(r, ms);
+    signal.addEventListener("abort", () => (clearTimeout(t), r()), { once: true });
+  });
+const inOneTab = <T,>(how: LockOptions, work: (got: Lock | null) => T | Promise<T>): Promise<T | undefined> => navigator.locks?.request("edgeline-ownit-follow", how, work).catch(() => undefined) ?? Promise.resolve(undefined);
+
 /** Runs until `signal` ends it, in one tab at a time. `say` gets what is in the way, or null. */
 export async function runFollow(runner: string, signal: AbortSignal, say: (problem: string | null) => void): Promise<void> {
   if (!navigator.locks) return say("This browser cannot keep it to one tab.");
-  await navigator.locks
-    .request("edgeline-ownit-follow", { signal }, async () => {
-      while (!signal.aborted) {
-        const { problem, did } = await followOnce(runner).catch((e) => ({ problem: String((e as Error)?.message ?? e).replace(/^\d+: /, "").slice(0, 200), did: false }));
-        say(problem);
-        await new Promise<void>((r) => {
-          const t = setTimeout(r, did ? AGAIN_MS : EVERY_MS);
-          signal.addEventListener("abort", () => (clearTimeout(t), r()), { once: true });
-        });
-      }
-    })
-    .catch(() => {});
+  await inOneTab({ signal }, async () => {
+    while (!signal.aborted) {
+      const { problem, did } = await followOnce(runner).catch((e) => ({ problem: why(e), did: false }));
+      say(problem);
+      await pause(did ? AGAIN_MS : EVERY_MS, signal);
+    }
+  });
 }

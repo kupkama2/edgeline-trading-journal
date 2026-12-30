@@ -192,7 +192,7 @@ export default function ScreenerPage() {
   };
   const lines = useScreenerLines(tf, loaded, span === "auto" ? null : span);
   // What shows, in a stable order; memoized so the chart only hears about real changes.
-  const drawn = useMemo(() => order.filter((c) => !!lines.data?.lines[c]), [order, lines.data]);
+  const drawn = useMemo(() => order.filter((c) => !!lines.data?.lines[c]?.length), [order, lines.data]);
   const [resetCount, setResetCount] = useState(0);
   const resetChart = () => {
     setPicked(null);
@@ -336,11 +336,12 @@ export default function ScreenerPage() {
                 )}
                 {run.errors ? ` · ${run.errors} could not be read` : ""}
               </>
-            ) : page.isLoading ? (
+            ) : page.isPaused ? "Offline" : page.isError ? null : page.isLoading ? (
               "Loading…"
             ) : (
               "No run yet"
             )}
+            {page.isError && <span role="status" className="text-amber-500"> {run ? "Refresh failed." : "Scan unavailable."} <button type="button" className="text-primary hover:underline" onClick={() => void page.refetch()}>Retry</button></span>}
             {status?.running && status.progress && (
               <span className="ml-2 inline-flex items-center gap-1 text-sky-400" data-testid="screener-progress">
                 <Loader2 className="h-3 w-3 animate-spin" /> {status.phase ?? "reading"} {status.progress.total ? `${status.progress.done}/${status.progress.total}` : ""}
@@ -503,7 +504,20 @@ export default function ScreenerPage() {
           </div>
         </div>
         <div className="mt-2">
-          <SpaghettiChart lines={lines.data?.lines ?? {}} order={drawn} colors={loaded} resetKey={resetCount} loading={lines.isLoading} onHide={toggle} onSolo={solo} />
+          {drawn.length > 0 && <SpaghettiChart lines={lines.data?.lines ?? {}} order={drawn} colors={loaded} resetKey={resetCount} loading={lines.isPlaceholderData} onHide={toggle} onSolo={solo} />}
+          {lines.isError || lines.isPaused ? (
+            <p role="status" className="py-2 text-sm text-amber-500">
+              {drawn.length ? "Chart refresh failed." : "Chart unavailable."} {lines.isPaused ? "Offline" :
+                <button type="button" className="text-primary hover:underline" onClick={() => void lines.refetch()}>Retry</button>}
+            </p>
+          ) : !drawn.length && (
+            <p role="status" className="py-4 text-sm text-muted-foreground">
+              {page.isLoading || lines.isFetching ? "Loading comparison…" :
+                !run ? page.isError || page.isPaused ? "Waiting for scan data." : viewOnly ? "Waiting for the first scan." : "Select Update to load the first scan." :
+                order.length ? "No overlapping bars for this window. Try another span." :
+                rows.length ? "Select a market below or reset the chart." : "No markets in this view."}
+            </p>
+          )}
         </div>
       </Card>
       </Fold>
