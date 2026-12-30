@@ -56,12 +56,15 @@ function heldIn(s: AstekzSnapshot | null): Map<string, Held> {
   return out;
 }
 
-/** When the page first showed this amount: the oldest of the unbroken run of reads that do, up to now. */
-function since(history: AstekzSnapshot[], ticker: string, qty: number, now: string): string {
+/** An addition under this share of what is held is no trade of its own: sent, it would risk as much as a whole buy. */
+const ADD_MIN = 0.1;
+
+/** When the page first showed this amount, or any at all where `qty` is null: the oldest of the unbroken run of reads that do, up to now. */
+function since(history: AstekzSnapshot[], ticker: string, qty: number | null, now: string): string {
   let at = now;
   for (let i = history.length - 1; i >= 0; i--) {
     const h = heldIn(history[i]).get(ticker);
-    if (!h || !near(h.qty, qty)) break;
+    if (!h || (qty != null && !near(h.qty, qty))) break;
     at = history[i].at;
   }
   return at;
@@ -109,10 +112,15 @@ export function astekzCalls(was: AstekzLots, next: AstekzSnapshot, history: Aste
 
     if (h && qty > had) {
       const more = qty - had;
+      if (on.length && more < ADD_MIN * had) {
+        for (const l of on) Object.assign(l, { qty: (l.qty * qty) / had, left: (l.left * qty) / had, costUsd: (l.costUsd * qty) / had });
+        continue;
+      }
       const cost = h.costUsd - on.reduce((x, l) => x + l.costUsd, 0);
       const said = cost > 0 && (!on.length || Math.abs(cost / more / h.priceUsd - 1) <= COST_OFF);
       const entry = six(said ? cost / more : h.priceUsd);
-      const opened = since(history, ticker, qty, at);
+      // The first here of a coin may have been held, and cut or added to, long before: it is as old as the holding.
+      const opened = since(history, ticker, on.length ? qty : null, at);
       const stem = `${opened.slice(0, 10)}-${ASTEKZ_SOURCE}-${ticker.toLowerCase()}`;
       let n = 1;
       while (lots.some((l) => l.id === `${stem}-${n}`)) n++;

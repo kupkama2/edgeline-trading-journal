@@ -39,7 +39,7 @@ const everyMs = () => Math.max(10, Number(process.env.ASTEKZ_EVERY_MIN) || 60) *
 export const astekzEnabled = (): boolean => (process.env.ASTEKZ ?? "on").toLowerCase() !== "off";
 
 async function get(url: string, as: "text" | "json"): Promise<any> {
-  const res = await fetch(url, { signal: AbortSignal.timeout(20_000), headers: { Accept: as === "json" ? "application/json" : "text/html", "User-Agent": "Mozilla/5.0 (compatible; portfolio-reader)" } });
+  const res = await fetch(url, { signal: AbortSignal.timeout(20_000), headers: { Accept: as === "json" ? "application/json" : "text/html", "Cache-Control": "no-cache", "User-Agent": "Mozilla/5.0 (compatible; portfolio-reader)" } });
   if (!res.ok) throw new Error(`${new URL(url).host} answered ${res.status}`);
   return as === "json" ? res.json() : res.text();
 }
@@ -78,6 +78,8 @@ const snapOf = (body: string): AstekzSnapshot[] => {
 async function finishLots(d: AstekzLots, version: number): Promise<number> {
   for (const step of d.todo ?? []) {
     const row = await callSheetStore.get("trades", step.id, true);
+    // Taken for one the owner deleted, a sale would never be written.
+    if (!row && (await callSheetStore.has("trades", step.id))) throw new Error(`trades/${step.id} could not be read`);
     const w = astekzWrite(step, row ? { ...(JSON.parse(row.body) as CoachTrade), id: step.id } : null);
     if (w) await applyCallWrites([w]);
   }

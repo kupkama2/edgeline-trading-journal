@@ -661,6 +661,12 @@ export const callSheetStore = {
     else if (KEPT(collection)) keepDoc(collection, id, { body, version: rows[0].version, updatedAt }, object);
     return rows[0].version;
   },
+  /** Whether there is such a document. Asked where a read came back with none: in the moment the connections drop that can happen though it never ran, and this always has a row to answer with. */
+  async has(collection: string, id: string): Promise<boolean> {
+    const [says] = await sql<{ there: boolean }[]>`SELECT EXISTS (SELECT 1 FROM call_sheet_docs WHERE collection = ${collection} AND id = ${id}) AS there`;
+    if (typeof says?.there !== "boolean") throw new Error(`${collection}/${id} could not be read`);
+    return says.there;
+  },
   /** Write a document only over the version it was read at (0: only if there is none). The version it has then, or null when another write came first. */
   async setAt(collection: "meta", id: string, version: number, body: string, updatedAt: string): Promise<number | null> {
     const rows = version

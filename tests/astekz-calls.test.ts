@@ -73,6 +73,19 @@ describe("the Astekz portfolio as calls", () => {
     expect(todo).toMatchObject([{ id: "2026-11-02-astekz-sol-1", set: { postedAt: T(1, 2) } }]);
   });
 
+  it("dates a holding that was cut or added to before this began from its first day, not from that change", () => {
+    for (const later of [["SOL", 50, 5_000, 100], ["SOL", 150, 15_000, 100]] as Held[]) {
+      const reads = [snap(T(1, 1), 100_000), snap(T(1, 2), 90_000, SOL), snap(T(1, 12), 90_000, later)];
+      expect(astekzCalls({ lots: [] }, snap(T(1, 13), 90_000, later), reads, new Map(), LINK).lots.todo).toMatchObject([{ set: { postedAt: T(1, 2) } }]);
+    }
+  });
+
+  it("makes no trade of a small addition, and still sells the right share after it", () => {
+    const { sheet, wrote } = run(twice([100_000], [90_000, SOL], [89_500, ["SOL", 105, 10_500, 100]], [94_750, ["SOL", 52.5, 5_250, 100]]));
+    expect(wrote).toEqual([0, 0, 0, 1, 0, 0, 0, 1]);
+    expect(sheet.get(ID)!.events).toMatchObject([{ kind: "tp", pct: 50 }]);
+  });
+
   it("makes an addition a trade of its own at its own price, trims both, and closes both", () => {
     const { sheet, lots } = run(twice([100_000], [90_000, SOL], [82_000, ["SOL", 200, 18_000, 80]], [94_000, ["SOL", 100, 9_000, 120]], [105_000]));
     const [a, b] = [sheet.get(ID)!, sheet.get("2026-11-10-astekz-sol-2")!];
@@ -196,6 +209,20 @@ describe.skipIf(!process.env.DATABASE_URL)("on the Call Sheet", () => {
     } finally {
       store.set = set;
     }
+  });
+
+  it("does not take a trade that could not be read for a deleted one", async () => {
+    const store = await sheet();
+    const get = store.get;
+    await upTo(5);
+    store.get = async (c: string, ...rest: [string, boolean?]) => (c === "trades" ? null : get.call(store, c, ...rest));
+    try {
+      await expect(follow(reads.slice(0, 6))).rejects.toThrow(/could not be read/);
+    } finally {
+      store.get = get;
+    }
+    await follow([...reads.slice(0, 6), snap(T(7), 95_000, ["SOL", 50, 5_000, 100])]);
+    expect((await doc("trades", ID)).events).toMatchObject([{ kind: "tp", pct: 50 }]);
   });
 
   it("lets one of two servers write a change", async () => {
