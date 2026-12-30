@@ -54,6 +54,8 @@ const GAP = 6 * 60_000;
 const GONE = 3;
 /** So many that ended are kept. */
 const KEPT = 100;
+/** One that ended and is there again as it was within this was only not drawn (ms). */
+const BACK = 15 * 60_000;
 const base = (coin: string) => coin.replace(/^.*:/, "").toUpperCase();
 const num = (x: string | null | undefined) => (x == null ? null : Number(x));
 
@@ -140,6 +142,14 @@ export function seeOwn(doc: OwnitLive, snap: OwnitSnap, now: number): void {
       keep(was, t);
       continue;
     }
+    const back = closed.find((x) => sameWay(x, t) && x.entry === t.entry && Math.abs(x.size - t.size) <= t.size * 1e-6 && now - x.closed < BACK);
+    if (back) {
+      const { closed: _closed, pnl: _pnl, ...was } = back;
+      closed = closed.filter((x) => x !== back);
+      grown.pop();
+      keep({ ...was, ref: named(t) }, t);
+      continue;
+    }
     const order = known(t, (x) => filledFrom(x, t));
     if (order) {
       grown[grown.length - 1].by -= order.size;
@@ -156,12 +166,17 @@ export function seeOwn(doc: OwnitLive, snap: OwnitSnap, now: number): void {
     return !!p;
   };
   // The nearest to be reached first.
-  for (const t of old.filter((x) => !list.includes(x)).sort((a, b) => (b.entry - a.entry) * (a.long ? 1 : -1)))
-    if (!(t.open ? positions.some((p) => sameWay(p, t)) : into(t))) {
-      if (t.open) t.left ??= now;
-      if ((t.gone = (t.gone ?? 0) + 1) < GONE) list.push(t);
-      else if (t.open) closed = [{ ...t, closed: t.left!, pnl: madeOn(t, t.size, t.left!) }, ...closed].slice(0, KEPT);
+  const over = (t: OwnTrade) => (closed = [{ ...t, closed: t.left!, pnl: madeOn(t, t.size, t.left!) }, ...closed].slice(0, KEPT));
+  for (const t of old.filter((x) => !list.includes(x)).sort((a, b) => (b.entry - a.entry) * (a.long ? 1 : -1))) {
+    if (t.open ? positions.some((p) => sameWay(p, t)) : into(t)) {
+      // It was gone before the other came: that is another trade.
+      if (t.open && t.left) over(t);
+      continue;
     }
+    if (t.open) t.left ??= now;
+    if ((t.gone = (t.gone ?? 0) + 1) < GONE) list.push(t);
+    else if (t.open) over(t);
+  }
   const beside = snap.positions.filter((p) => ours.has(base(p.coin)) && p.size > follows.filter((t) => sameWay(t, p)).reduce((x, t) => x + t.size, 0) * 1.01).length;
   doc.own = { at: now, account: snap.account, list, ...(closed.length ? { closed } : {}), ...(beside ? { beside } : {}) };
 }

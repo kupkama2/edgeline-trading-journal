@@ -466,8 +466,9 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
   const onOwnit = useFollow(!isPublic).data;
   const was = useMemo(() => isPublic ? [] : closedPlaces({ journal: everyTrade, settings, propr: live?.trades, coaches, ownit: onOwnit, with: board?.with }), [isPublic, everyTrade, settings, live?.trades, coaches, onOwnit, board?.with]);
   const all = [...positions, ...orders, ...was];
-  const hasProp = !!live || !!ownit || [...all, ...silent].some((r) => listed("Prop", r.venue));
-  const filters = HOME_FILTERS.filter((f) => f === "Hyperliquid" ? coaches || all.some((r) => r.copied) : f === "Ownit" ? ownit || was.some((r) => r.venue === "ownit") : f === "Prop" ? hasProp : true);
+  const onProp = (rows: { venue?: Venue }[]) => rows.some((r) => listed("Prop", r.venue));
+  const hasProp = !!live || !!ownit || onProp([...positions, ...orders, ...silent]);
+  const filters = HOME_FILTERS.filter((f) => f === "Hyperliquid" ? coaches || all.some((r) => r.copied) : f === "Ownit" ? ownit || was.some((r) => r.venue === "ownit") : f === "Prop" ? hasProp || onProp(was) : true);
   const [chosen, setFilter] = useState<HomeFilter>("All");
   const [openPicked, setOpenPicked] = useState<string>();
   const [waitingPicked, setWaitingPicked] = useState<string>();

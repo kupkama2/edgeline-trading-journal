@@ -76,7 +76,8 @@ function see(d: OwnitLive, snap: OwnitSnap, now: number): void {
   try {
     seeOwn(d, snap, now);
   } catch (err) {
-    d.own = undefined;
+    // What is on is read again; what has ended could not be.
+    d.own = d.own?.closed?.length ? { at: 0, list: [], closed: d.own.closed } : undefined;
     console.error(`[ownit] own trades: ${said(err)}`);
   }
 }

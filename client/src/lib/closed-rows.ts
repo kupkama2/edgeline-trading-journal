@@ -13,11 +13,13 @@ import { moneyOf } from "./open-risk";
 import { OWNIT, type OwnitShown } from "./ownit-rows";
 
 /** `mark`: the price it was got out at, on average. `about`: its result is by the price a moment before it was gone. */
-export type ClosedRow = Row & { opened?: number; closed: number; about?: boolean; places?: ClosedRow[] };
+export type ClosedRow = Row & { opened?: number; closed: number; about?: boolean; places?: ClosedRow[]; /** On since then at the latest, where the page it was read off tells no time of its own. */ since?: number };
 type With = Board["with"];
 
 /** The journal has a trade of a followed wallet a little earlier or later than the account's own record. */
 const SAME = 10 * 60_000;
+/** Ownit's page may be read this long after the trade is on there. */
+const LATE = 5 * 60_000;
 
 /** What it was sold at on average: by its orders, or else by what it made. */
 function exitOf(t: LiveTrade, entry: number): number | undefined {
@@ -52,12 +54,18 @@ export function closedPlaces({ journal = [], settings, propr = [], coaches, owni
   const theirs = (coaches?.trades ?? []).filter((t) => t.state === "done" && t.filledAt && t.closedAt);
   const sub = coaches?.sub?.toLowerCase();
   const followed = new Set((settings ?? []).filter((s) => sub && s.wallet?.toLowerCase() === sub).map((s) => s.name));
+  /** Each of theirs is one of the journal's at most: the nearest to it. */
+  const twice = new Set<number>();
+  for (const x of followed.size ? theirs : []) {
+    const off = (t: TradeWithTags) => Math.max(Math.abs(Date.parse(t.exitTime ?? "") - x.closedAt!), Math.abs(Date.parse(t.entryTime) - x.filledAt!));
+    const name = (coin: string) => coin.split(":").pop()!.toUpperCase();
+    const [its] = journal.filter((t) => t.account && followed.has(t.account) && !twice.has(t.id) && t.direction === x.ticket.side && name(t.symbol) === name(x.ticket.coin) && off(t) < SAME).sort((a, b) => off(a) - off(b));
+    if (its) twice.add(its.id);
+  }
   for (const t of journal) {
-    if (t.paper || !isSettled(t)) continue;
+    if (twice.has(t.id) || t.paper || !isSettled(t)) continue;
     const closed = Date.parse(t.exitTime ?? t.entryTime);
     if (!Number.isFinite(closed)) continue;
-    const coin = t.symbol.toUpperCase();
-    if (t.account && followed.has(t.account) && theirs.some((x) => x.ticket.side === t.direction && x.ticket.coin.split(":").pop()!.toUpperCase() === coin.split(":").pop() && Math.abs(x.closedAt! - closed) < SAME)) continue;
     const m = computeMetrics(t);
     const ref = "journal:" + t.id;
     rows.push({ venue: moneyOf(settings, t.account).venue, key: "journal-" + t.id, refs: [ref], by: his(ref), href: "/trade/" + t.id, source: t.account ? t.account + " · Journal" : "Journal", market: t.symbol, side: t.direction,
@@ -72,13 +80,13 @@ export function closedPlaces({ journal = [], settings, propr = [], coaches, owni
     if (t.state !== "done" || !t.held || !t.doneAt) continue;
     const call = propr.find((x) => x.id === t.id);
     rows.push({ ...at, key: `ownit-${t.id}-${t.at}`, refs: [t.id], by: [opener(t.source, isHand(t.id) || !!call?.forced)], market: call?.instrument ?? t.coin, gap: call?.gap, side: t.long ? "long" : "short",
-      opened: t.openedAt, closed: t.doneAt, price: t.fill ?? t.entry, size: t.held, stop: t.stop, target: t.target, pnl: null, r: null, initialRisk: t.risk });
+      opened: t.openedAt, since: (t.openedAt ?? t.doneAt) - LATE, closed: t.doneAt, price: t.fill ?? t.entry, size: t.held, stop: t.stop, target: t.target, pnl: null, r: null, initialRisk: t.risk });
   }
   for (const t of ownit?.own?.closed ?? []) {
     const stop = t.first.stop ?? t.stop;
     const each = stop == null ? 0 : (t.entry - stop) * (t.long ? 1 : -1);
     const risk = each > 0 ? each * t.whole : undefined;
-    rows.push({ ...at, key: `${t.ref}-${t.closed}`, refs: [t.ref], by: his(t.ref), market: t.coin, side: t.long ? "long" : "short", opened: t.before ? undefined : t.filled ?? t.since, closed: t.closed,
+    rows.push({ ...at, key: `${t.ref}-${t.closed}`, refs: [t.ref], by: his(t.ref), market: t.coin, side: t.long ? "long" : "short", opened: t.before ? undefined : t.filled ?? t.since, since: (t.filled ?? t.since) - LATE, closed: t.closed,
       price: t.entry, size: t.whole, stop, target: t.first.target ?? t.target, mark: t.pnl == null ? undefined : t.mark, pnl: t.pnl, r: t.pnl != null && risk ? t.pnl / risk : null, initialRisk: risk, about: t.pnl != null || undefined });
   }
   for (const r of rows) r.copied = r.venue === "hl" && !!r.by?.some((o) => o.coach);
@@ -87,7 +95,7 @@ export function closedPlaces({ journal = [], settings, propr = [], coaches, owni
 
 /**
  * The same trade on several accounts as one row, by the call or trade each is with. One call can have been traded
- * more than once: only what was on at the same time is one trade. The last closed first.
+ * more than once: only what was on at the same time is one trade. It closed where its result is from. The last closed first.
  */
 export function closedTogether(places: ClosedRow[], beside?: With): ClosedRow[] {
   const groups: { id: string; from: number; to: number; list: ClosedRow[] }[] = [];
@@ -95,7 +103,7 @@ export function closedTogether(places: ClosedRow[], beside?: With): ClosedRow[] 
     const ref = p.refs![0];
     const id = beside?.[ref]?.id ?? ref;
     // When it began is not always known: it was on at least as it ended.
-    const from = p.opened ?? p.closed;
+    const from = p.since ?? p.opened ?? p.closed;
     const same = groups.filter((g) => g.id === id && from <= g.to && p.closed >= g.from);
     const into = same[0] ?? { id, from, to: p.closed, list: [] };
     if (!same.length) groups.push(into);
@@ -113,6 +121,6 @@ export function closedTogether(places: ClosedRow[], beside?: With): ClosedRow[] 
     const row = asOne<ClosedRow>(list);
     const lead = list.find((p) => p.key === row.lead)!;
     const by = gapOn(lead, row) - (row.gap ?? 0);
-    return { ...row, closed: Math.max(...list.map((p) => p.closed)), mark: lead.mark == null ? undefined : lead.mark + by, about: lead.about };
+    return { ...row, closed: lead.closed, mark: lead.mark == null ? undefined : lead.mark + by, about: lead.about };
   }).sort((a, b) => b.closed - a.closed);
 }

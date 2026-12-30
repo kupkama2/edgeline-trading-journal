@@ -55,7 +55,7 @@ describe("closed trades on Home", () => {
     const of: ClosedOf = { journal: [mine(1)], propr: [sent("a", { pnl: 500, closedAt: NOW })], with: { "journal:1": { id: "a", source: "coach-a" } } };
     const [row, ...more] = list(of);
     expect(more).toEqual([]);
-    expect(row).toMatchObject({ pnl: 100, r: 2, mark: 110, closed: NOW });
+    expect(row).toMatchObject({ pnl: 100, r: 2, mark: 110, closed: NOW - HOUR });
     expect(row.places).toHaveLength(2);
     // Alone where the other account is not listed.
     expect(list(of, "Prop")).toMatchObject([{ pnl: 500 }]);
@@ -66,9 +66,17 @@ describe("closed trades on Home", () => {
     // One that was on through both is with both.
     expect(list({ propr: [again, sent("a")], coaches: { sub: null, trades: [hl("a", { closedAt: NOW })] } })).toHaveLength(1);
   });
+  it("joins one read off Ownit's page though its start, or all of it, was read late", () => {
+    const own = { at: NOW, list: [], closed: [{ ref: "ownit:x", coin: "ABC", long: true, open: true, size: 1, whole: 1, entry: 100, stop: 95, target: 115, first: { stop: 95, target: 115 }, since: NOW - 90 * MIN, before: true as const, closed: NOW - HOUR + 2 * MIN, pnl: 5 }] };
+    const of: ClosedOf = { journal: [mine(1)], ownit: { trades: [], own }, with: { "journal:1": { id: "a" }, "ownit:x": { id: "a" } } };
+    expect(list(of)).toHaveLength(1);
+    expect(list(of)[0].opened).toBe(NOW - 2 * HOUR);
+    const quick = { id: "a", at: 1, source: "coach-a", coin: "ABC", long: true, entry: 1, stop: 0.5, target: 2, size: 5, risk: 2, state: "done", held: 5, openedAt: NOW - HOUR + MIN, doneAt: NOW - HOUR + 2 * MIN } as FollowTrade;
+    expect(list({ propr: [sent("a")], ownit: { trades: [quick] } })).toHaveLength(1);
+  });
   it("does not list a coach's trade twice when the journal follows that wallet too", () => {
-    const of: ClosedOf = { settings: [{ name: "Main", wallet: "0xSUB", kind: "live", feeMode: "percent", takerFee: 0 }] as ClosedOf["settings"], journal: [mine(1, { exitTime: at(NOW - HOUR + MIN) }), mine(2, { exitTime: at(NOW - 9 * HOUR) })], coaches: { sub: "0xsub", trades: [hl("h")] } };
-    expect(closedPlaces(of).map((r) => r.key)).toEqual([`hl-h-${NOW - 3 * HOUR}`, "journal-2"]);
+    const of: ClosedOf = { settings: [{ name: "Main", wallet: "0xSUB", kind: "live", feeMode: "percent", takerFee: 0 }] as ClosedOf["settings"], journal: [mine(3, { entryTime: at(NOW - HOUR + MIN), exitTime: at(NOW - HOUR + 5 * MIN) }), mine(1, { exitTime: at(NOW - HOUR + MIN) }), mine(2, { exitTime: at(NOW - 9 * HOUR) })], coaches: { sub: "0xsub", trades: [hl("h")] } };
+    expect(closedPlaces(of).map((r) => r.key)).toEqual(["journal-3", `hl-h-${NOW - 3 * HOUR}`, "journal-2"]);
   });
   it("draws from the entry to the exit, in the coach's prices, and only lines when the start is not known", () => {
     const [row] = closedPlaces({ propr: [sent("a", { gap: 10 })] });
@@ -94,6 +102,21 @@ describe("what is over on Ownit", () => {
     expect(own.closed).toMatchObject([{ coin: "ABC", whole: 4, closed: NOW + 9 * MIN, pnl: 85 }]);
     const [row] = closedPlaces({ ownit: { trades: [], own } });
     expect(row).toMatchObject({ venue: "ownit", pnl: 85, r: 85 / 40, about: true });
+  });
+  it("is not over when it shows again as it was, and is when another one came after it was gone", () => {
+    const gone: [number, number | null, string?][] = [[0, 4], [1, null], [2, null], [3, null]];
+    expect(read(gone).closed).toHaveLength(1);
+    const again = read([...gone, [4, 4]]);
+    expect(again.closed).toBeUndefined();
+    expect(again.list).toMatchObject([{ size: 4, since: NOW }]);
+    const doc = emptyFollow();
+    seeOwn(doc, page(4), NOW);
+    seeOwn(doc, page(null), NOW + MIN);
+    const next = page(2);
+    next.positions[0].entry = "110";
+    seeOwn(doc, next, NOW + 2 * MIN);
+    expect(doc.own!.closed).toMatchObject([{ entry: 100, closed: NOW + MIN }]);
+    expect(doc.own!.list).toMatchObject([{ entry: 110, size: 2 }]);
   });
   it("does not say what it made when nobody read the page as it ended", () => {
     const own = read([[0, 4, "120"], [60, null], [63, null], [66, null]]);
