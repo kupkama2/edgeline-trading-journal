@@ -1,6 +1,6 @@
 /**
- * Every account's trades in the Terminal's trades card, open ones first, all of them, his own, the coaches' on Hyperliquid, or a prop account's. A line puts
- * its trade on the chart; the same line again takes it off.
+ * Every account's trades in the Terminal's trades card, open ones first: all of them, his own, the coaches' on
+ * Hyperliquid, or a prop account's. A line puts its trade on the chart; the same line again takes it off.
  */
 import { useMemo, useState } from "react";
 import { PairLines, pairsElsewhere } from "@/components/all-open";
@@ -11,7 +11,7 @@ import { tradeView, type Row } from "@/lib/home-trade";
 import { scopedKey } from "@/lib/scoped-storage";
 import type { TradeView } from "@/lib/terminal-trade";
 import { useHlStatus } from "@/lib/terminal-hl";
-import { PERSONAL, groupsIn, groupsOf, inGroup, notShown, openedOf } from "@/lib/trade-list";
+import { groupsIn, inGroup, notShown, openedOf } from "@/lib/trade-list";
 import { bookOf, useHomeRows } from "@/pages/trading-home";
 import { fmtMoney, fmtR } from "@shared/metrics";
 
@@ -49,13 +49,14 @@ export default function AllTrades({ here, shown, onPick, onOpen }: {
   const pairs = useMemo(() => pairsElsewhere(journal ?? [], here), [journal, here]);
   if (isPublic) return <p className="px-3 py-2.5 text-[12px] text-muted-foreground">Account details are hidden in public mode.</p>;
   const book = bookOf(positions, orders, board);
-  const groups = groupsIn([...book.open, ...book.waiting], board);
+  const groups = groupsIn([...book.open, ...book.waiting]);
   // The one remembered may have nothing on now.
   const group = picked && groups.includes(picked) ? picked : null;
   const legs = new Set(pairs.flat().map((t) => `journal:${t.id}`));
-  const listed = (rows: Row[]) => notShown(inGroup(rows, group, board), here, owner, legs);
+  const listed = (rows: Row[]) => notShown(inGroup(rows, group), here, owner, legs);
   const lists = [{ name: "Open", rows: listed(book.open), waits: false }, { name: "Waiting", rows: listed(book.waiting), waits: true }];
-  const legsIn = new Set(inGroup(positions, group, board).flatMap((r) => r.refs ?? []));
+  // One read from its trading account's own book is known by the desk's id.
+  const legsIn = new Set(inGroup(positions, group).flatMap((r) => [...(r.refs ?? []), `journal:${r.desk?.id}`]));
   const shownPairs = pairs.filter((x) => group == null || x.some((t) => legsIn.has(`journal:${t.id}`)));
   const none = !shownPairs.length && lists.every((g) => !g.rows.length);
   return (

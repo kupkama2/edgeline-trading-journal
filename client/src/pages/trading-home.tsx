@@ -37,7 +37,7 @@ import { COACHES_HL, coachRows, coachTrade, coachesStale, type HlCoachLive } fro
 import { OWNIT, otherIssues, ownitAge, ownitListed, ownitMarked, ownitRows, ownitStale } from "@/lib/ownit-rows";
 import { useFollow } from "@/components/ownit-runner";
 import { AccountLogo, type Venue as Logo } from "@/components/account-logo";
-import { isCopied, openedOf, openedOn, shownUnder } from "@/lib/trade-list";
+import { markCopied, openedOf, openedOn } from "@/lib/trade-list";
 import { opener } from "@shared/opened-by";
 import { HL_COACH, PROPR_DESK, PROPR_LIVE } from "@/components/propr-act";
 import { livePart } from "@shared/propr-live";
@@ -376,6 +376,7 @@ export function useHomeRows(terminal: boolean) {
   }
   for (const [rows, n] of [[positions, personalOpen], [orders, personalOrders]] as const)
     for (const row of rows.slice(n)) row.venue = row.source === COACHES_HL ? "hl" : row.source === OWNIT ? "ownit" : "propr";
+  markCopied([...positions, ...orders], board.data);
   // An account that did not answer: its prices are not of now.
   for (const row of positions.slice(personalOpen)) if (row.venue !== "ownit" && issues.includes(row.venue === "hl" ? COACHES_HL : "Propr")) row.old = true;
   const mids = useOrderMids(isPublic ? [] : [...orders, ...positions].flatMap(r => r.coin ? [r.coin] : []));
@@ -439,7 +440,7 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
   const { silent, board, isPublic, accounts, journal, live, coaches, ownit, positions, orders, issues, loading, unsummed } = useHomeRows(terminal);
   const all = [...positions, ...orders];
   const hasProp = !!live || !!ownit || [...all, ...silent].some((r) => listed("Prop", r.venue));
-  const filters = HOME_FILTERS.filter((f) => f === "Hyperliquid" ? coaches || all.some((r) => isCopied(r, board)) : f === "Ownit" ? ownit : f === "Prop" ? hasProp : true);
+  const filters = HOME_FILTERS.filter((f) => f === "Hyperliquid" ? coaches || all.some((r) => r.copied) : f === "Ownit" ? ownit : f === "Prop" ? hasProp : true);
   const [chosen, setFilter] = useState<HomeFilter>("All");
   const [openPicked, setOpenPicked] = useState<string>();
   const [waitingPicked, setWaitingPicked] = useState<string>();
@@ -456,8 +457,8 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
   const gaps = journalHealth(personal, Date.now(), fees);
   const stats = aggregate(statTrades(personal));
   const missing = personal.filter((t) => !isReviewed(t));
-  const shown = shownUnder(filter, positions, board);
-  const pendingOrders = shownUnder(filter, orders, board);
+  const shown = positions.filter((r) => listed(filter, r.venue, !!r.copied));
+  const pendingOrders = orders.filter((r) => listed(filter, r.venue, !!r.copied));
   const { open, plans, waiting, unmatched } = bookOf(shown, pendingOrders, board);
   const sums = (["real", "prop"] as const).filter((m) => (m === "prop" ? hasProp && ["All", "Prop", OWNIT].includes(filter) : !["Prop", OWNIT].includes(filter))).map((money) => ({ money, missing: silent.filter((x) => listed(money === "prop" ? "Prop" : "Personal", x.venue) && (listed(filter, x.venue) || x.name === "Journal")).map((x) => x.name), risk: openRisk(open, money), pnl: openPnl(open, money) }));
   const charted = open.some((r) => r.key === openPicked) || waiting.some((r) => r.key === waitingPicked);

@@ -4,7 +4,7 @@ import { openedParts, openedText, opener, type Opener } from "@shared/opened-by"
 import type { Feed } from "./terminal";
 import type { DeskPick } from "./terminal-trade";
 import { placeName } from "./one-trade";
-import { isProp, listed, type HomeFilter } from "./open-risk";
+import { isProp } from "./open-risk";
 import { positionFeed } from "./position-bars";
 import type { Row } from "./home-trade";
 
@@ -32,23 +32,22 @@ function openersOf(p: Row, board?: Pick<Board, "rows">): Opener[] {
 }
 export const PERSONAL = "Personal";
 export const COPIED = "Hyperliquid";
-/** A coach's trade on Hyperliquid with the owner's own money, whoever sent it. A plan of several orders is, when any of them is. */
-export const isCopied = (p: Row, board?: Pick<Board, "rows">): boolean => p.venue === "hl" && (p.entries ?? [p]).some((x) => openersOf(x, board).some((o) => o.coach));
-/** What Home lists under a filter, before orders are put together as plans: those of one plan stay together. */
-export function shownUnder<T extends Row>(filter: HomeFilter, rows: T[], board?: Pick<Board, "rows">): T[] {
-  const plans = new Set(rows.flatMap((r) => (r.tradeId && isCopied(r, board) ? [r.tradeId] : [])));
-  return rows.filter((r) => listed(filter, r.venue, isCopied(r, board) || (!!r.tradeId && plans.has(r.tradeId))));
+/** Marks what is a coach's trade on Hyperliquid with the owner's own money, whoever sent it. `rows`: all that are open or waiting. A plan of several orders is, filled ones too, when any of them is. */
+export function markCopied(rows: Row[], board?: Pick<Board, "rows">): void {
+  const is = (r: Row) => r.venue === "hl" && openersOf(r, board).some((o) => o.coach);
+  const plans = new Set(rows.flatMap((r) => (r.tradeId && is(r) ? [r.tradeId] : [])));
+  for (const r of rows) r.copied = is(r) || (!!r.tradeId && plans.has(r.tradeId));
 }
 /** Whose trade it is: a coach's on Hyperliquid, the owner's own, or one on an account that is not his money, by that account's name. A trade on several accounts can be in more than one. */
-export const groupsOf = (r: Row, board?: Pick<Board, "rows">): string[] =>
-  Array.from(new Set(placesOf(r).map((p) => (isProp(p.venue) || p.venue === "test" ? accountOf(p.source) : isCopied(p, board) ? COPIED : PERSONAL))));
+export const groupsOf = (r: Row): string[] =>
+  Array.from(new Set(placesOf(r).map((p) => (isProp(p.venue) || p.venue === "test" ? accountOf(p.source) : p.copied ? COPIED : PERSONAL))));
 /** The groups that have a trade on or waiting: his own money's first. */
-export function groupsIn(rows: Row[], board?: Pick<Board, "rows">): string[] {
-  const all = new Set(rows.flatMap((r) => groupsOf(r, board)));
+export function groupsIn(rows: Row[]): string[] {
+  const all = new Set(rows.flatMap(groupsOf));
   return [...[PERSONAL, COPIED].filter((g) => all.delete(g)), ...Array.from(all)];
 }
 /** Those of one group, or of all. */
-export const inGroup = (rows: Row[], group: string | null, board?: Pick<Board, "rows">): Row[] => (group == null ? rows : rows.filter((r) => groupsOf(r, board).includes(group)));
+export const inGroup = (rows: Row[], group: string | null): Row[] => (group == null ? rows : rows.filter((r) => groupsOf(r).includes(group)));
 
 /**
  * Without what the card already shows: this market's trades in the journal of the account it trades (`owner`), and
