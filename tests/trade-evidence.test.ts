@@ -12,7 +12,7 @@ import { readingLate } from "@/lib/coach-reading";
 import { cleanEntryContext, buildEntryContext } from "@shared/entry-context";
 import { chartLevels } from "@/components/chart-levels";
 import { fillHistory } from "@shared/fills";
-import { executionRead, pairedResult, evidenceGroups, factorTrades } from "@/lib/trade-evidence";
+import { evidenceLabels, executionRead, pairedResult, evidenceGroups, factorTrades } from "@/lib/trade-evidence";
 import { statsAnswer } from "@shared/stats-answer";
 import { REPLAY_VERSION } from "@shared/placement";
 
@@ -92,12 +92,21 @@ it("only pairs resolved recorded plans, comparing before costs",()=>{
 it("separates entry repricing, fill differences and management without inventing unknown fills", () => {
   const ref={symbol:"TEST",venue:"binance",env:"live",entryOrderId:7,positionSide:"LONG",idea:{entry:100,stop:90},moves:[{kind:"entry",to:98},{kind:"stop",to:96}]};
   const held=trade({terminal:JSON.stringify(ref),entryPrice:99});
-  expect(executionRead(held)).toMatchObject({fillR:0.1, repricedR:-0.2, stops:1, management:null});
+  expect(executionRead(held)).toMatchObject({fillR:0.1, repricedR:-0.2, stops:1});
   const short=trade({terminal:JSON.stringify({...ref,positionSide:"SHORT",idea:{entry:100,stop:110},moves:[]}),direction:"short",entryPrice:101});
   expect(executionRead(short)?.fillR).toBe(-0.1);
   expect(executionRead({...held, status:"pending"})).toBeNull();
   expect(executionRead({...held, terminal:JSON.stringify({...ref,addOrderIds:[10]})})).toBeNull();
   expect(executionRead(trade())).toBeNull();
+  // Followed by the tracker: its plan is the fill itself, so there is nothing to compare.
+  expect(executionRead({...held, terminal:JSON.stringify({...ref,tracked:true})})).toBeNull();
+});
+it("still groups a trade on a drawn fib that no setup names, beside other drawings", () => {
+  const drawn=(names:string[])=>names.map((name,i)=>({id:String(i),name,since:60000,price:100}));
+  const setup=setupSnapshot(100,"long",drawn(["Fib .5","Line"]))!;
+  const labels=(s:typeof setup)=>evidenceLabels(trade({entryContext:JSON.stringify({v:1,side:"long",entry:100,stop:90,tf:"15m",on:{kind:"fib",name:"0.5",price:100,source:null},setup:s})}));
+  expect(setup.ratio).toBeNull();
+  expect(labels(setup)).toEqual(["Recorded Fib · 0.5"]);
 });
 it("keeps bounded drawing evidence without chart text, IDs or hidden settings", () => {
   const guides = [{id:"private",name:"AVWAP",since:60000,price:100.02,curve:new Map()}];

@@ -12,7 +12,8 @@ import type { TradeWithTags } from "@shared/schema";
 export function executionRead(t: TradeWithTags) {
   const ref = parseTerminalRef(t.terminal);
   const plan = ref?.idea;
-  if (!ref || !plan || !ref.entryOrderId || ref.env !== "live" || t.paper || t.scalp || t.pairId ||
+  // Of a trade the tracker follows, the plan was written from the fill: what was ordered is not known.
+  if (!ref || ref.tracked || !plan || !ref.entryOrderId || ref.env !== "live" || t.paper || t.scalp || t.pairId ||
       !["open","closed"].includes(t.status) || !Number.isFinite(t.entryPrice) || t.entryPrice <= 0 ||
       !Number.isFinite(plan.entry) || plan.entry <= 0 || !plan.stop || !Number.isFinite(plan.stop) ||
       !["long","short"].includes(t.direction) || ref.positionSide !== t.direction.toUpperCase()) return null;
@@ -26,11 +27,9 @@ export function executionRead(t: TradeWithTags) {
   const limit = changed.length ? changed.at(-1)?.to : plan.entry;
   if (!limit || !Number.isFinite(limit) || limit<=0) return null;
   const fill = sign * (t.entryPrice - limit);
-  const pair = pairedResult(t);
   return {
     entry: plan.entry, limit, logged:t.entryPrice,
     fillBps:10000*fill/limit, fillR:fill/unit, repricedR:sign*(limit-plan.entry)/unit,
-    management:pair ? pair.actual - pair.f.held : null,
     stops:moves.filter(m=>m.kind==="stop").length,
     targets:moves.filter(m=>m.kind==="target").length,
   };
@@ -59,8 +58,8 @@ export function evidenceLabels(t:TradeWithTags):string[] {
   if (s?.ratio) {
     labels.push(s.ratio + " retracement");
     if (s.touch) labels.push(s.ratio + (s.touch==="untested" ? " · first test pending" : " · already tested"));
-  } else if (!s && c.on?.kind==="fib") {
-    // Older drawings did not preserve visibility or touch history.
+  } else if (!s?.avwap && !s?.profile && c.on?.kind==="fib") {
+    // Nothing but the drawn level itself: its visibility and touch history are not recorded.
     labels.push("Recorded Fib · " + c.on.name);
   }
   if (s?.avwap) labels.push("Anchored VWAP");

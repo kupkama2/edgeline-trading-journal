@@ -97,11 +97,16 @@ export function drawingMatches(guides: Guide[], entry: number, leg?: Leg | null)
     const was = byId.get(g.id);
     if (!was || Math.abs(g.price-entry)<Math.abs(was.price-entry)) byId.set(g.id,g);
   }
-  return [...byId.values()].sort((a,b)=>Math.abs(a.price-entry)-Math.abs(b.price-entry)).slice(0,5).map(g=>{
+  const said = new Set<string>();
+  return [...byId.values()].sort((a,b)=>Math.abs(a.price-entry)-Math.abs(b.price-entry)).map(g=>{
     const since = g.range?.from ?? g.anchor ?? g.since;
     const until = g.range?.to ?? (g.anchor ? g.since : undefined);
     return { label:g.name, price:g.price, bps:10000*(g.price-entry)/entry, since, ...(until ? {until} : {}) };
-  });
+  }).filter(m=>{
+    // The same swing drawn twice is one drawing.
+    const key = [m.label,m.price,m.since,m.until].join("|");
+    return !said.has(key) && !!said.add(key);
+  }).slice(0,5);
 }
 
 /** A decision-time reading only. A drawn fib alone cannot establish
