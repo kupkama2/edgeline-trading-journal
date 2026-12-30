@@ -57,7 +57,7 @@ export function closedPlaces({ journal = [], settings, propr = [], coaches, owni
   /** Each of theirs is one of the journal's at most: the nearest to it. */
   const twice = new Set<number>();
   for (const x of followed.size ? theirs : []) {
-    const off = (t: TradeWithTags) => Math.max(Math.abs(Date.parse(t.exitTime ?? "") - x.closedAt!), Math.abs(Date.parse(t.entryTime) - x.filledAt!));
+    const off = (t: TradeWithTags) => Math.abs(Date.parse(t.exitTime ?? "") - x.closedAt!);
     const name = (coin: string) => coin.split(":").pop()!.toUpperCase();
     const [its] = journal.filter((t) => t.account && followed.has(t.account) && !twice.has(t.id) && t.direction === x.ticket.side && name(t.symbol) === name(x.ticket.coin) && off(t) < SAME).sort((a, b) => off(a) - off(b));
     if (its) twice.add(its.id);
@@ -80,13 +80,13 @@ export function closedPlaces({ journal = [], settings, propr = [], coaches, owni
     if (t.state !== "done" || !t.held || !t.doneAt) continue;
     const call = propr.find((x) => x.id === t.id);
     rows.push({ ...at, key: `ownit-${t.id}-${t.at}`, refs: [t.id], by: [opener(t.source, isHand(t.id) || !!call?.forced)], market: call?.instrument ?? t.coin, gap: call?.gap, side: t.long ? "long" : "short",
-      opened: t.openedAt, since: (t.openedAt ?? t.doneAt) - LATE, closed: t.doneAt, price: t.fill ?? t.entry, size: t.held, stop: t.stop, target: t.target, pnl: null, r: null, initialRisk: t.risk });
+      opened: t.openedAt, closed: t.doneAt, price: t.fill ?? t.entry, size: t.held, stop: t.stop, target: t.target, pnl: null, r: null, initialRisk: t.risk });
   }
   for (const t of ownit?.own?.closed ?? []) {
     const stop = t.first.stop ?? t.stop;
     const each = stop == null ? 0 : (t.entry - stop) * (t.long ? 1 : -1);
     const risk = each > 0 ? each * t.whole : undefined;
-    rows.push({ ...at, key: `${t.ref}-${t.closed}`, refs: [t.ref], by: his(t.ref), market: t.coin, side: t.long ? "long" : "short", opened: t.before ? undefined : t.filled ?? t.since, since: (t.filled ?? t.since) - LATE, closed: t.closed,
+    rows.push({ ...at, key: `${t.ref}-${t.closed}`, refs: [t.ref], by: his(t.ref), market: t.coin, side: t.long ? "long" : "short", opened: t.before ? undefined : t.filled ?? t.since, since: t.filled ?? t.since, closed: t.closed,
       price: t.entry, size: t.whole, stop, target: t.first.target ?? t.target, mark: t.pnl == null ? undefined : t.mark, pnl: t.pnl, r: t.pnl != null && risk ? t.pnl / risk : null, initialRisk: risk, about: t.pnl != null || undefined });
   }
   for (const r of rows) r.copied = r.venue === "hl" && !!r.by?.some((o) => o.coach);
@@ -98,23 +98,26 @@ export function closedPlaces({ journal = [], settings, propr = [], coaches, owni
  * more than once: only what was on at the same time is one trade. It closed where its result is from. The last closed first.
  */
 export function closedTogether(places: ClosedRow[], beside?: With): ClosedRow[] {
-  const groups: { id: string; from: number; to: number; list: ClosedRow[] }[] = [];
+  // When it began is not always known: it was on at least as it ended.
+  const on = (p: ClosedRow) => ({ from: p.since ?? p.opened ?? p.closed, to: p.closed });
+  const met = (a: ClosedRow, b: ClosedRow, slack = 0) => on(a).from <= on(b).to + slack && on(b).from <= on(a).to + slack;
+  const groups: { id: string; list: ClosedRow[] }[] = [];
+  const gather = (id: string, list: ClosedRow[], is: (g: ClosedRow[]) => boolean) => {
+    // One that was on longer can join two that were apart.
+    const same = groups.filter((g) => g.id === id && is(g.list));
+    for (const g of same) groups.splice(groups.indexOf(g), 1);
+    return { id, list: [...same.flatMap((g) => g.list), ...list] };
+  };
   for (const p of places) {
     const ref = p.refs![0];
-    const id = beside?.[ref]?.id ?? ref;
-    // When it began is not always known: it was on at least as it ended.
-    const from = p.since ?? p.opened ?? p.closed;
-    const same = groups.filter((g) => g.id === id && from <= g.to && p.closed >= g.from);
-    const into = same[0] ?? { id, from, to: p.closed, list: [] };
-    if (!same.length) groups.push(into);
-    // One that was on longer can join two that were apart.
-    for (const g of same.slice(1)) {
-      into.list.push(...g.list);
-      groups.splice(groups.indexOf(g), 1);
-    }
-    into.list.push(p);
-    into.from = Math.min(into.from, from, ...same.map((g) => g.from));
-    into.to = Math.max(into.to, p.closed, ...same.map((g) => g.to));
+    groups.push(gather(beside?.[ref]?.id ?? ref, [p], (g) => g.some((x) => met(x, p))));
+  }
+  // A short one may have been over elsewhere before Ownit's page was read. Two on one account are two trades.
+  for (const own of groups.filter((g) => g.list.every((p) => p.source === OWNIT))) {
+    const near = groups.filter((g) => g !== own && g.id === own.id && !g.list.some((x) => x.source === OWNIT) && g.list.some((x) => own.list.some((p) => met(x, p, LATE))));
+    if (near.length !== 1) continue;
+    near[0].list.push(...own.list);
+    groups.splice(groups.indexOf(own), 1);
   }
   return groups.map(({ list }) => {
     if (list.length === 1) return list[0];

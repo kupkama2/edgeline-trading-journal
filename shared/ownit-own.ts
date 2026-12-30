@@ -142,7 +142,14 @@ export function seeOwn(doc: OwnitLive, snap: OwnitSnap, now: number): void {
       keep(was, t);
       continue;
     }
-    const back = closed.find((x) => sameWay(x, t) && x.entry === t.entry && Math.abs(x.size - t.size) <= t.size * 1e-6 && now - x.closed < BACK);
+    const order = known(t, (x) => filledFrom(x, t));
+    if (order) {
+      grown[grown.length - 1].by -= order.size;
+      keep(Object.assign(order, { filled: now }), t);
+      continue;
+    }
+    const from = list.find((x) => part.has(x) && filledFrom(x, t));
+    const back = from ? undefined : closed.find((x) => sameWay(x, t) && x.entry === t.entry && Math.abs(x.size - t.size) <= t.size * 1e-6 && now - x.closed < BACK);
     if (back) {
       const { closed: _closed, pnl: _pnl, ...was } = back;
       closed = closed.filter((x) => x !== back);
@@ -150,12 +157,7 @@ export function seeOwn(doc: OwnitLive, snap: OwnitSnap, now: number): void {
       keep({ ...was, ref: named(t) }, t);
       continue;
     }
-    const order = known(t, (x) => filledFrom(x, t));
-    if (order) {
-      grown[grown.length - 1].by -= order.size;
-      keep(Object.assign(order, { filled: now }), t);
-    }
-    else add(t, list.find((x) => part.has(x) && filledFrom(x, t)));
+    add(t, from);
   }
   // Beside its filled part, an order is only for what is left.
   for (const t of list) if (!t.open && list.some((x) => x.open && x.ref === t.ref)) t.whole = t.size;
@@ -169,8 +171,8 @@ export function seeOwn(doc: OwnitLive, snap: OwnitSnap, now: number): void {
   const over = (t: OwnTrade) => (closed = [{ ...t, closed: t.left!, pnl: madeOn(t, t.size, t.left!) }, ...closed].slice(0, KEPT));
   for (const t of old.filter((x) => !list.includes(x)).sort((a, b) => (b.entry - a.entry) * (a.long ? 1 : -1))) {
     if (t.open ? positions.some((p) => sameWay(p, t)) : into(t)) {
-      // It was gone before the other came: that is another trade.
-      if (t.open && t.left) over(t);
+      // It was gone before the other came: that is another trade. A larger one may be this, added to.
+      if (t.open && t.left && positions.every((p) => !sameWay(p, t) || p.size <= t.size)) over(t);
       continue;
     }
     if (t.open) t.left ??= now;

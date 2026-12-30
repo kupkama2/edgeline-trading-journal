@@ -73,9 +73,13 @@ describe("closed trades on Home", () => {
     expect(list(of)[0].opened).toBe(NOW - 2 * HOUR);
     const quick = { id: "a", at: 1, source: "coach-a", coin: "ABC", long: true, entry: 1, stop: 0.5, target: 2, size: 5, risk: 2, state: "done", held: 5, openedAt: NOW - HOUR + MIN, doneAt: NOW - HOUR + 2 * MIN } as FollowTrade;
     expect(list({ propr: [sent("a")], ownit: { trades: [quick] } })).toHaveLength(1);
+    // Two on one account are two, however soon the second came.
+    const second = { ...quick, at: 2, openedAt: NOW - HOUR + 4 * MIN, doneAt: NOW };
+    expect(list({ ownit: { trades: [quick, second] } })).toHaveLength(2);
+    expect(list({ propr: [sent("a")], ownit: { trades: [quick, second] } }).map((r) => r.places?.length)).toEqual([undefined, 2]);
   });
   it("does not list a coach's trade twice when the journal follows that wallet too", () => {
-    const of: ClosedOf = { settings: [{ name: "Main", wallet: "0xSUB", kind: "live", feeMode: "percent", takerFee: 0 }] as ClosedOf["settings"], journal: [mine(3, { entryTime: at(NOW - HOUR + MIN), exitTime: at(NOW - HOUR + 5 * MIN) }), mine(1, { exitTime: at(NOW - HOUR + MIN) }), mine(2, { exitTime: at(NOW - 9 * HOUR) })], coaches: { sub: "0xsub", trades: [hl("h")] } };
+    const of: ClosedOf = { settings: [{ name: "Main", wallet: "0xSUB", kind: "live", feeMode: "percent", takerFee: 0 }] as ClosedOf["settings"], journal: [mine(3, { entryTime: at(NOW - HOUR + MIN), exitTime: at(NOW - HOUR + 5 * MIN) }), mine(1, { exitTime: at(NOW - HOUR + MIN) }), mine(2, { exitTime: at(NOW - 9 * HOUR) })], coaches: { sub: "0xsub", trades: [hl("h", { filledAt: NOW - HOUR - 40 * MIN })] } };
     expect(closedPlaces(of).map((r) => r.key)).toEqual(["journal-3", `hl-h-${NOW - 3 * HOUR}`, "journal-2"]);
   });
   it("draws from the entry to the exit, in the coach's prices, and only lines when the start is not known", () => {
@@ -109,6 +113,21 @@ describe("what is over on Ownit", () => {
     const again = read([...gone, [4, 4]]);
     expect(again.closed).toBeUndefined();
     expect(again.list).toMatchObject([{ size: 4, since: NOW }]);
+    // Its order at the same price filled: that is a new trade.
+    const twice = emptyFollow();
+    const order = { coin: "ABC", long: true, kind: "limit" as const, size: 4, filled: 0, price: "100", stop: "90", target: "130" };
+    [4, null, null, null].forEach((n, i) => seeOwn(twice, page(n), NOW + i * MIN));
+    seeOwn(twice, { ...page(null), orders: [order] }, NOW + 4 * MIN);
+    const { ref } = twice.own!.list[0];
+    seeOwn(twice, page(4), NOW + 5 * MIN);
+    expect(twice.own!.list).toMatchObject([{ ref, open: true, since: NOW + 4 * MIN }]);
+    expect(twice.own!.closed).toHaveLength(1);
+    // Missed once, then larger with its stop moved: it may have been added to.
+    const more = emptyFollow();
+    const grown = page(9);
+    Object.assign(grown.positions[0], { entry: "104", stop: "99" });
+    [page(4), page(null), grown].forEach((p, i) => seeOwn(more, p, NOW + i * MIN));
+    expect(more.own!.closed).toBeUndefined();
     const doc = emptyFollow();
     seeOwn(doc, page(4), NOW);
     seeOwn(doc, page(null), NOW + MIN);

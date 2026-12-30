@@ -73,11 +73,12 @@ async function change<T>(fn: (d: OwnitLive) => Promise<T> | T, needed: (got: T) 
 
 /** The owner's own trades there. Only for show: it never keeps a step from being given. */
 function see(d: OwnitLive, snap: OwnitSnap, now: number): void {
+  const closed = d.own?.closed;
   try {
     seeOwn(d, snap, now);
   } catch (err) {
     // What is on is read again; what has ended could not be.
-    d.own = d.own?.closed?.length ? { at: 0, list: [], closed: d.own.closed } : undefined;
+    d.own = closed?.length ? { at: 0, list: [], closed } : undefined;
     console.error(`[ownit] own trades: ${said(err)}`);
   }
 }
