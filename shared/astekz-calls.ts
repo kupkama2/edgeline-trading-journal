@@ -32,6 +32,10 @@ export interface AstekzLot {
   qty: number;
   left: number;
   costUsd: number;
+  /** Of `qty` and of `left`, the share its trade was written for, where small additions grew it since (absent: all of it). */
+  own?: number;
+  /** When what is held of the coin last changed here. */
+  at?: string;
 }
 /** What a read does to one trade: a new one (`set`), or `data` and one more event on one there is. Done twice, it is done once (`astekzWrite`). */
 export type AstekzStep = { id: string; set: Record<string, unknown> } | { id: string; data: Record<string, unknown>; event: TradeEvent };
@@ -56,15 +60,16 @@ function heldIn(s: AstekzSnapshot | null): Map<string, Held> {
   return out;
 }
 
-/** An addition under this share of what is held is no trade of its own: sent, it would risk as much as a whole buy. */
+/** An addition under this share of what is held is no trade of its own: sent, it would risk as much as a whole buy. Several add up until they are one. */
 const ADD_MIN = 0.1;
 
-/** When the page first showed this amount, or any at all where `qty` is null: the oldest of the unbroken run of reads that do, up to now. */
-function since(history: AstekzSnapshot[], ticker: string, qty: number | null, now: string): string {
+/** When the page first showed this amount, or any at all where `qty` is null: the oldest of the unbroken run of reads that do, up to now.
+ * Never as far back as `after`, the last change written down: one read is kept of each day, so a coin sold and bought back within one shows no gap. */
+function since(history: AstekzSnapshot[], ticker: string, qty: number | null, now: string, after: string): string {
   let at = now;
   for (let i = history.length - 1; i >= 0; i--) {
     const h = heldIn(history[i]).get(ticker);
-    if (!h || (qty != null && !near(h.qty, qty))) break;
+    if (!h || history[i].at <= after || (qty != null && !near(h.qty, qty))) break;
     at = history[i].at;
   }
   return at;
@@ -111,21 +116,26 @@ export function astekzCalls(was: AstekzLots, next: AstekzSnapshot, history: Aste
     }
 
     if (h && qty > had) {
-      const more = qty - had;
-      if (on.length && more < ADD_MIN * had) {
-        for (const l of on) Object.assign(l, { qty: (l.qty * qty) / had, left: (l.left * qty) / had, costUsd: (l.costUsd * qty) / had });
-        continue;
+      const traded = on.reduce((x, l) => x + l.left * (l.own ?? 1), 0);
+      const more = qty - traded;
+      const small = on.length > 0 && more < ADD_MIN * traded;
+      const after = lots.reduce((x, l) => (l.ticker === ticker && l.at && l.at > x ? l.at : x), "");
+      // Too small for a trade: the buys held grow by it. Otherwise they go back to what they were bought as, and all since is the new one.
+      for (const l of on) {
+        const by = small ? qty / had : (l.own ?? 1);
+        Object.assign(l, { qty: l.qty * by, left: l.left * by, costUsd: l.costUsd * by, own: small ? (l.own ?? 1) / by : 1, at });
       }
+      if (small) continue;
       const cost = h.costUsd - on.reduce((x, l) => x + l.costUsd, 0);
       const said = cost > 0 && (!on.length || Math.abs(cost / more / h.priceUsd - 1) <= COST_OFF);
       const entry = six(said ? cost / more : h.priceUsd);
       // The first here of a coin may have been held, and cut or added to, long before: it is as old as the holding.
-      const opened = since(history, ticker, on.length ? qty : null, at);
+      const opened = since(history, ticker, on.length ? qty : null, at, after);
       const stem = `${opened.slice(0, 10)}-${ASTEKZ_SOURCE}-${ticker.toLowerCase()}`;
       let n = 1;
       while (lots.some((l) => l.id === `${stem}-${n}`)) n++;
       const id = `${stem}-${n}`;
-      lots.push({ id, ticker, qty: more, left: more, costUsd: more * entry });
+      lots.push({ id, ticker, qty: more, left: more, costUsd: more * entry, at });
       const stop = six(entry * (1 - ASTEKZ_STOP));
       todo.push({
         id,
@@ -149,6 +159,7 @@ export function astekzCalls(was: AstekzLots, next: AstekzSnapshot, history: Aste
       const cut = l.left * (1 - keep);
       l.left = qty > 0 ? l.left - cut : 0;
       l.costUsd *= keep;
+      l.at = at;
       const t = trades.get(l.id);
       // Deleted by the owner, or over here already (its stop was reached): only the record moves on.
       if (!t || t.status !== "open") continue;

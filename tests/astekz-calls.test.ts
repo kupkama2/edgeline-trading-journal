@@ -129,6 +129,41 @@ describe("the Astekz portfolio as calls", () => {
     expect(sheet.get("2026-11-10-astekz-sol-2")!.status).toBe("open");
   });
 
+  /** As the server keeps them: of each day only its last read. */
+  const daily = (reads: AstekzSnapshot[]) => {
+    let lots: AstekzLots = { lots: [] };
+    const sheet = new Map<string, CoachTrade>();
+    reads.forEach((next, i) => {
+      const days = new Map(reads.slice(0, i).map((s) => [s.at.slice(0, 10), s]));
+      const { todo = [], ...rest } = astekzCalls(lots, next, Array.from(days.values()), sheet, LINK).lots;
+      lots = rest;
+      for (const step of todo) {
+        const w = astekzWrite(step, sheet.get(step.id) ?? null);
+        if (w) sheet.set(w.id, { ...(w.op === "update" ? sheet.get(w.id) : {}), ...w.data, id: w.id } as CoachTrade);
+      }
+    });
+    return Array.from(sheet.values());
+  };
+
+  it("dates a coin sold and bought back, or cut and added to again, within one day from the second buy", () => {
+    const held = [snap(T(1, 1), 100_000), snap(T(1, 2), 90_000, SOL), snap(T(1, 3), 90_000, SOL), snap(T(1, 9), 90_000, SOL)];
+    const back = [snap(T(15), 90_000, SOL), snap(T(16), 90_000, SOL)];
+    expect(daily([...held, snap(T(5), 100_000), snap(T(6), 100_000), ...back]).map((t) => t.postedAt)).toEqual([T(1, 2), T(15)]);
+    const half: Held = ["SOL", 50, 5_000, 100];
+    expect(daily([...held, snap(T(5), 95_000, half), snap(T(6), 95_000, half), ...back]).map((t) => t.postedAt)).toEqual([T(1, 2), T(15)]);
+  });
+
+  it("adds small additions up until they are a trade, and sells the right share of each", () => {
+    const at = (qty: number): [number, Held] => [200_000 - qty * 100, ["SOL", qty, qty * 100, 100]];
+    const { sheet, lots, wrote } = run(twice([200_000], at(100), at(106), at(112), at(56), [200_000]));
+    expect(wrote).toEqual([0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0, 2]);
+    expect(lots.lots.map((l) => Math.round(l.qty))).toEqual([100, 12]);
+    expect(Array.from(sheet.values()).map((t) => (t.events as { kind: string; pct?: number }[]).map((e) => e.pct ?? e.kind))).toEqual([[50, "close"], [50, "close"]]);
+    // A part sold between two of them: 106 halved is 53, of which 50 is the first trade's.
+    const cut = run(twice([200_000], at(100), at(106), at(53), at(58)));
+    expect(cut.lots.lots.map((l) => [Math.round(l.qty), Math.round(l.left)])).toEqual([[100, 50], [8, 8]]);
+  });
+
   it("is a trade Propr takes at half size while price is near what was paid, and not one held for weeks", () => {
     const t = run(twice([100_000], [90_000, ["SOL", 100, 10_000, 101]])).sheet.get(ID)!;
     const book: ProprBook = { openRisk: 0, margin: 0, day: 0, sides: new Map() };
@@ -223,6 +258,21 @@ describe.skipIf(!process.env.DATABASE_URL)("on the Call Sheet", () => {
     }
     await follow([...reads.slice(0, 6), snap(T(7), 95_000, ["SOL", 50, 5_000, 100])]);
     expect((await doc("trades", ID)).events).toMatchObject([{ kind: "tp", pct: 50 }]);
+  });
+
+  it("leaves a trade whole when the read just before the write comes back empty", async () => {
+    const store = await sheet();
+    const get = store.get;
+    await upTo(5);
+    let n = 0;
+    store.get = async (c: string, ...rest: [string, boolean?]) => (c === "trades" && ++n === 2 ? null : get.call(store, c, ...rest));
+    try {
+      await expect(follow(reads.slice(0, 6))).rejects.toThrow(/could not be read/);
+    } finally {
+      store.get = get;
+    }
+    await follow([...reads.slice(0, 6), snap(T(7), 95_000, ["SOL", 50, 5_000, 100])]);
+    expect(await doc("trades", ID)).toMatchObject({ source: ASTEKZ_SOURCE, status: "open", stop: 75, events: [{ kind: "tp", pct: 50 }] });
   });
 
   it("lets one of two servers write a change", async () => {
