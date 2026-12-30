@@ -12,6 +12,8 @@ describe("a condition's prices in a list", () => {
     expect(grouped("first above 0.0587")).toBe("first above 0.0587");
     expect(grouped("held since 2026-12-28, 1400 UTC")).toBe("held since 2026-12-28, 1400 UTC");
     expect(grouped("since 30 Dec 2026, 1600 ET")).toBe("since 30 Dec 2026, 1600 ET");
+    expect(grouped("Dec 30, 2026 above 47573")).toBe("Dec 30, 2026 above 47,573");
+    expect(grouped("Mark 47573")).toBe("Mark 47,573");
     expect(grouped("above 47573: long")).toBe("above 47,573: long");
     expect(grouped("4h close above 92,400")).toBe("4h close above 92,400");
   });
