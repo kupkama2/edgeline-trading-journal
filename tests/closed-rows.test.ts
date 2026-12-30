@@ -66,6 +66,11 @@ describe("closed trades on Home", () => {
     // One that was on through both is with the one it ended with, and what the other made still shows.
     const both = list({ propr: [sent("a", { pnl: -100 }), again], coaches: { sub: null, trades: [hl("a", { closedAt: NOW })] } });
     expect(both.map((r) => [r.places?.length, r.pnl])).toEqual([[2, 60], [undefined, -100]]);
+    // The nearest end counts, in whatever order they come.
+    const early = [mine(1, { exitTime: at(NOW - 58 * MIN) })];
+    expect(list({ journal: early, propr: [sent("a"), again], coaches: { sub: null, trades: [hl("a", { closedAt: NOW - MIN })] }, with: { "journal:1": { id: "a" } } }).map((r) => (r.places ?? [r]).length).sort()).toEqual([2, 2]);
+    // Five minutes of slack are Ownit's only.
+    expect(list({ propr: [sent("a")], coaches: { sub: null, trades: [hl("a", { filledAt: NOW - HOUR + MIN, closedAt: NOW })] } })).toHaveLength(2);
     // So do two at once on one account.
     const twice = { journal: [mine(1, { account: "Firm" }), mine(2, { account: "Firm", exitPrice: 90, exitTime: at(NOW) })], with: { "journal:1": { id: "a" }, "journal:2": { id: "a" } } };
     expect(list(twice).map((r) => r.pnl)).toEqual([-100, 100]);
@@ -126,6 +131,13 @@ describe("what is over on Ownit", () => {
     seeOwn(twice, page(4), NOW + 5 * MIN);
     expect(twice.own!.list).toMatchObject([{ ref, open: true, since: NOW + 4 * MIN }]);
     expect(twice.own!.closed).toHaveLength(1);
+    // So it is where the page shows the fill a little beside the order's price.
+    const beside = emptyFollow();
+    [4, null, null, null].forEach((n, i) => seeOwn(beside, page(n), NOW + i * MIN));
+    seeOwn(beside, { ...page(null), orders: [{ ...order, price: "100.04" }] }, NOW + 4 * MIN);
+    seeOwn(beside, page(4), NOW + 5 * MIN);
+    expect(beside.own!.closed).toHaveLength(1);
+    expect(beside.own!.list).toMatchObject([{ open: true, since: NOW + 4 * MIN }]);
     // One at another price that is not on the page yet did not go into it.
     const still = emptyFollow();
     const higher = { ...order, price: "110" };

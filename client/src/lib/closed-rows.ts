@@ -106,15 +106,14 @@ export function closedTogether(places: ClosedRow[], beside?: With): ClosedRow[] 
     const id = beside?.[p.refs![0]]?.id ?? p.refs![0];
     byCall.set(id, [...(byCall.get(id) ?? []), p]);
   }
-  const pairs = Array.from(byCall.values()).flatMap((all) => all.flatMap((a, i) => all.slice(i + 1).flatMap((b) => {
-    const apart = Math.max(0, on(a).from - on(b).to, on(b).from - on(a).to);
-    // A short one may have been over elsewhere before Ownit's page was read.
-    return apart <= (a.source === OWNIT || b.source === OWNIT ? LATE : 0) ? [{ a, b, apart, ends: Math.abs(a.closed - b.closed) }] : [];
-  })));
-  // The nearest first. Two on one account are two trades: joined, one would hide what the other made.
+  const apart = (a: ClosedRow, b: ClosedRow) => Math.max(0, on(a).from - on(b).to, on(b).from - on(a).to);
+  // A short one may have been over elsewhere before Ownit's page was read. Two on one account are two trades: joined, one would hide what the other made.
+  const fits = (a: ClosedRow, b: ClosedRow) => a.source !== b.source && apart(a, b) <= (a.source === OWNIT || b.source === OWNIT ? LATE : 0);
+  const pairs = Array.from(byCall.values()).flatMap((all) => all.flatMap((a, i) => all.slice(i + 1).flatMap((b) => (fits(a, b) ? [{ a, b, apart: apart(a, b), ends: Math.abs(a.closed - b.closed) }] : []))));
+  // The nearest first.
   for (const { a, b } of pairs.sort((x, y) => x.apart - y.apart || x.ends - y.ends)) {
     const [one, two] = [groups.get(a)!, groups.get(b)!];
-    if (one === two || one.some((x) => two.some((y) => x.source === y.source))) continue;
+    if (one === two || !one.every((x) => two.every((y) => fits(x, y)))) continue;
     one.push(...two);
     for (const p of two) groups.set(p, one);
   }

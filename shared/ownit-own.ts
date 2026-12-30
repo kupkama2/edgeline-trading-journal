@@ -145,7 +145,8 @@ export function seeOwn(doc: OwnitLive, snap: OwnitSnap, now: number): void {
     const order = known(t, (x) => filledFrom(x, t));
     const from = list.find((x) => part.has(x) && filledFrom(x, t));
     // Shown again as it was, unless an order at that price went into it: that is a new trade.
-    const back = (order ?? from)?.entry === t.entry ? undefined : closed.find((x) => sameWay(x, t) && x.entry === t.entry && Math.abs(x.size - t.size) <= t.size * 1e-6 && now - x.closed < BACK);
+    const into = order ?? from;
+    const back = into && atPrice(t.entry, into.entry) ? undefined : closed.find((x) => sameWay(x, t) && x.entry === t.entry && Math.abs(x.size - t.size) <= t.size * 1e-6 && now - x.closed < BACK);
     if (back) {
       const { closed: _closed, pnl: _pnl, ...was } = back;
       closed = closed.filter((x) => x !== back);
