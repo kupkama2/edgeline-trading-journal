@@ -3,6 +3,16 @@ import { planSides } from "../shared/terminal-levels";
 import { num, shareOf, ticketTrades, unreadBoxes } from "../client/src/components/call-sheet/plan-ticket";
 
 describe("a coach's trades ready to place from the Call Sheet", () => {
+  it("keeps plan-only orders on their post until one source trade is unambiguous", () => {
+    const call = {id:"day__coach", coach:"coach", instrument:"BTC", postId:"discord__1"};
+    const plan = planSides(["Long at 42, stop 40 → 47"]);
+    const logged = {id:"one", source:"coach", instrument:"BTC", postId:"discord__1", side:"long", entry:42, stop:40};
+    expect(ticketTrades(plan,[logged],call)[0].origin).toMatchObject({kind:"trade",id:"one"});
+    expect(ticketTrades(plan,[logged,{...logged,id:"two"}],call)[0].origin).toMatchObject({kind:"call",id:call.id});
+    expect(ticketTrades(plan,[{...logged,postId:"discord__2"}],call)[0].origin).toMatchObject({kind:"call",id:call.id});
+    expect(ticketTrades(plan,[{...logged,entry:65}],call)[0].origin).toMatchObject({kind:"call"});
+    expect(ticketTrades([], [logged],call)[0].origin).toMatchObject({kind:"trade",id:"one"});
+  });
   it("takes his plan's whole trades, then his logged ones not already among them", () => {
     const plan = planSides(["Short 40-42, stop H4 close above 43.50 → 36", "Long at 30 (no stop given)"]);
     const out = ticketTrades(plan, [

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { pairsElsewhere } from "../client/src/components/all-open";
-import type { Row } from "../client/src/lib/home-trade";
+import { journalIds, type Row } from "../client/src/lib/home-trade";
 import { accountsOf, deskTrade, groupsIn, inGroup, markCopied, notShown, pickOf } from "../client/src/lib/trade-list";
 
 const row = (x: Partial<Row>): Row => ({ key: "k", market: "BTC", side: "long", source: "Propr · Auto", price: 1, size: 1, href: "/calls/propr", refs: ["a"], ...x });
@@ -103,4 +103,8 @@ it("makes a pair one line, unless a leg of it is on this market", () => {
   expect(pairsElsewhere(pair, ["BTC"])).toEqual([pair]);
   expect(pairsElsewhere(pair, ["ETH"])).toEqual([]);
   expect(pairsElsewhere([leg(1, "SOL"), leg(2, "ETH", { status: "closed" })], [])).toEqual([]);
+});
+it("knows the journal's trades in a row, every order and account of it, each once", () => {
+  const mine = row({ refs: ["me:1", "journal:3", "ownit:ABC:long:1"], desk: { id: 4 } });
+  expect(journalIds({ ...both, places: [propr, { ...own, entries: [mine, mine] }] })).toEqual([3, 4]);
 });

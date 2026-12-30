@@ -12,7 +12,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { store } from "@/lib/scoped-storage";
 import { inOrder, nextSort, readSort, sortRows, type Sort, type SortBy } from "@/lib/sort-rows";
 import { tradeGrid } from "@/components/trade-line";
-import { isStop, onChart, orderName, tradeView, viewOf, type Row } from "@/lib/home-trade";
+import { CoachLinks } from "@/components/call-sheet/coach-links";
+import { isStop, journalIds, onChart, orderName, tradeView, viewOf, type Row } from "@/lib/home-trade";
 import { currentStop } from "@shared/stops";
 import { plannedRisk, positionLedger } from "@shared/fills";
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
@@ -201,6 +202,7 @@ function BookRows({ rows: given, fold: [unfolded, toggle], alone, venueOf, filte
                         </div>)}
                       </div>}
                       <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+                        <CoachLinks journalIds={journalIds(r)}/>
                         {orders && r.entries?.map((e,i) => <span key={e.key}>Entry{r.entries!.length > 1 && " " + (i+1)} <EntryGap entry={e.price} mark={r.mark}/></span>)}
                         {r.average != null && <span title="Average entry if all of them fill">Avg {number(r.average)}</span>}
                         {!r.management && r.exits?.map(e => <span key={e.key}>{isStop(e.kind) ? "Stop" : "Target"} {distance(e.price, r.mark) ?? "—"}{!orders && e.size != null && r.size != null && e.size < r.size * (1 - 1e-9) ? ` · ${number(e.size)} of ${number(r.size)}` : ""}</span>)}

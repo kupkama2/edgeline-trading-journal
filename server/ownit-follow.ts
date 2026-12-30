@@ -107,7 +107,7 @@ const press = z.discriminatedUnion("do", [
   z.object({ do: z.literal("stop") }),
   z.object({ do: z.literal("seen"), snap: snapshot }),
   z.object({ do: z.literal("missed"), text: z.string().min(1).max(200) }),
-  z.object({ do: z.literal("next"), runner, snap: snapshot }),
+  z.object({ do: z.literal("next"), runner, snap: snapshot, expiry: z.literal(true).optional() }),
   z.object({ do: z.literal("result"), runner, id: z.string().max(60), result: z.object({ ok: z.boolean(), text: z.string().max(2000), pressed: z.boolean().optional(), submitted: z.boolean().optional(), none: z.boolean().optional() }) }),
 ]);
 
@@ -163,6 +163,7 @@ export function registerOwnitFollowRoutes(app: Express): void {
           followResult(d, w.id, w.result, now);
           return {};
         }
+        if (!w.expiry) return { message: "Reload Edgeline to continue with expiring Ownit instructions." };
         const live = await readLive(true);
         if (!live) return { step: null };
         const step = followNext(d, live, w.snap, now);

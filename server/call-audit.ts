@@ -74,12 +74,12 @@ export async function callAudit(req: Request, res: Response) {
     .sort((a,b) => Date.parse(a.postedAt) - Date.parse(b.postedAt));
   const now = Date.now();
   const records = Array.from(matches, ([key, { trade: t, label }]) => ({
-    label, entry: t?.entry, stop: t?.stop, target: t?.target, note: typeof t?.note === "string" ? t.note : undefined,
+    tradeId:t?.id, label, entry: t?.entry, stop: t?.stop, target: t?.target, note: typeof t?.note === "string" ? t.note : undefined,
     inferred: t ? (["entry", "stop", "target"] as const).filter(k => isInferred(t, k)) : [],
     pilot: pilotOutcome(key, t, pilot, process.env.PILOT !== "off", now),
     propr: proprOutcome(key, t, live, process.env.PROPR_LIVE !== "off", now),
   }));
-  res.json({ posts, records } satisfies CallAudit);
+  res.json({ posts, records, ...(req.query.kind === "call" && typeof original === "string" ? {callPostId:original} : {}) } satisfies CallAudit);
 }
 
 /** How every call stands in Pilot and Propr, for the rows of the Call Sheet. Read from the two records alone. */

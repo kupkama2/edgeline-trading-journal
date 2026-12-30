@@ -1,3 +1,4 @@
+import { registerVenueLinks } from "./call-venues";
 import { publishReview, listReviews, readReview } from "./video-review";
 import { registerIntakeReport } from "./intake-report";
 import { registerPlaybook } from "./playbook-review";
@@ -529,6 +530,7 @@ function candlesDelta(since: number, gen: number): Promise<string | null> {
 /** The page's door: the owner's, behind the wall. */
 export function registerCallSheetRoutes(app: Express): void {
   app.use("/api/call-sheet", adminOnly);
+  registerVenueLinks(app);
   registerPlaybook(app);
   registerIntakeReport(app);
   app.get("/api/call-sheet/video-reviews",listReviews);

@@ -7,10 +7,11 @@ describe.skipIf(!process.env.DATABASE_URL)("the accounts' board, as the page ask
   let ref = "";
   let clean = async () => {};
   const NAME = `Wallet ${Date.now()}`;
+  let userId: number | undefined;
   const ask = async (fn: (req: never, res: never) => Promise<unknown>, body?: unknown) => {
     const out = { status: 200, body: null as unknown };
     const res = { set: () => res, status: (s: number) => ((out.status = s), res), json: (b: unknown) => ((out.body = b), res) };
-    await fn({ body } as never, res as never);
+    await fn({ body, userId } as never, res as never);
     return out;
   };
   const board = async () => (await ask(route.accountsRoute)).body as Board;
@@ -59,6 +60,30 @@ describe.skipIf(!process.env.DATABASE_URL)("the accounts' board, as the page ask
     const row = (await store.get("trades", "c1", true))!;
     await store.set("trades", "c1", JSON.stringify({ ...JSON.parse(row.body), target: 140 }), new Date().toISOString());
     expect((await board()).rows.map((r) => [r.id, r.cells.hl?.state])).toEqual([["c1", "open"]]);
+  });
+  it("goes by the call an order was sent for, and by its prices where that call is no more", async () => {
+    const { sql } = await import("../server/db");
+    const { accounts } = await import("../server/storage");
+    const id = Number(ref.slice(8));
+    userId = (await accounts.owner())!.id;
+    const link = (call: string) => sql`INSERT INTO call_venue_links (user_id, at, origin, receipt) VALUES (${userId!}, ${new Date().toISOString()},
+      ${JSON.stringify({ kind: "trade", id: call, coach: "coach-a", instrument: "ABC", side: "long" })}, ${JSON.stringify({ kind: "hl", account: NAME, coin: "ABC", orders: [{ oid: 1, tradeId: id }], total: 1 })})`;
+    const hl = async () => (await board()).rows.filter((r) => r.cells.hl?.refs?.some((x) => x.id === ref)).map((r) => r.id);
+    try {
+      await sql`UPDATE trades SET external_id = ${`hl:${NAME}:1`}, terminal = ${JSON.stringify({ account: NAME, venue: "hyperliquid", symbol: "ABC", entryOrderId: 1 })} WHERE id = ${id}`;
+      const at = new Date().toISOString();
+      await store.set("trades", "c2", JSON.stringify({ id: "c2", source: "coach-a", instrument: "ABC", status: "open", side: "long", entry: 100, stop: 80, target: 200, postedAt: at }), at);
+      expect(await hl()).toEqual(["c1"]);
+      await link("c2");
+      expect(await hl()).toEqual(["c2"]);
+      await store.remove("trades", "c2");
+      expect(await hl()).toEqual(["c1"]);
+    } finally {
+      await sql`DELETE FROM call_venue_links WHERE user_id = ${userId!}`;
+      await sql`UPDATE trades SET external_id = NULL, terminal = NULL WHERE id = ${id}`;
+      await store.remove("trades", "c2");
+      userId = undefined;
+    }
   });
   it("shows Ownit once it was started, his own trade there with the same call", async () => {
     const at = Date.now();
