@@ -186,7 +186,7 @@ kbd { border:1px solid #323949; border-radius:4px; padding:1px 4px }
 #examples button:hover { background:#1b273b }
 #examples button b { font:600 1rem var(--mono) }
 #replays footer { display:flex; align-items:center; padding:10px 0 }
-@media (max-width:760px) {
+@media (max-width:850px) {
   header .wrap:has(#modes:not([hidden])) { flex-wrap:wrap; height:auto; padding-block:10px }
   #modes { order:5; width:100%; margin:5px 0 0 }
   #modes button,#modes a { font-size:.8125rem; padding-inline:5px; flex:1 }
