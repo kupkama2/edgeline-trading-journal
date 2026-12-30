@@ -10,7 +10,8 @@ import { sql } from "./db";
 
 // Public, so the response is constructed field by field from closed *paper*
 // positions only. Neither a request parameter nor a Host header selects data.
-const allowed = new Set("BTC ETH SOL ZEC HYPE DOGE LINK AVAX XRP SUI BNB ADA LTC BCH INJ PUMP TRUMP SPX NQ ES YM QQQ DXY XAU XAG GOLD SILVER WTI EURUSD USDJPY GBPUSD NVDA AAPL TSLA GOOGL META AMD AMZN SNDK MSFT INTC".split(" "));
+// Not every market the Pilot trades: only where the market alone says nothing of who called it.
+const allowed = new Set("BTC ETH SOL HYPE DOGE LINK AVAX XRP SUI BNB ADA LTC BCH INJ PUMP TRUMP SPX YM QQQ DXY XAU XAG GOLD SILVER WTI EURUSD USDJPY GBPUSD NVDA AAPL TSLA GOOGL META AMD AMZN SNDK MSFT INTC".split(" "));
 const delay = 72 * 3600;
 const maxExamples = 8;
 const positive = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
@@ -127,14 +128,16 @@ export async function tourReplays(now = Date.now()) {
   const symbols = [...new Set(recent.map(p=>p.instrument))];
   const bodies = await callSheetStore.candleBodies(symbols.map(s=>s+"@5m"));
   const prices = new Map(symbols.map(s=>[s,parse<CandleDoc>(bodies.get(s+"@5m"))]));
-  return recent.flatMap(p=>publicReplay(p,sources.get(p.id),prices.get(p.instrument)??null,now) ?? []);
+  // By market: their order doesn't say when each was.
+  return recent.flatMap(p=>publicReplay(p,sources.get(p.id),prices.get(p.instrument)??null,now) ?? [])
+    .sort((a,b)=>a.symbol.localeCompare(b.symbol) || b.net-a.net);
 }
 
 export function registerTourReplays(app: Express, demoEnabled: ()=>boolean, load=tourReplays) {
   let cached: {until:number; result:ReturnType<typeof tourReplays>} | undefined;
   app.get("/tour/replays.json",async (req,res)=>{
-    // Off until the owner says so: the shape of the candles is enough to find the market, the hour and the prices of a coach's call.
-    const enabled = process.env.TOUR_REPLAYS === "on";
+    // On since the owner said so (30 Dec 2026), without anything of whose call it was.
+    const enabled = process.env.TOUR_REPLAYS !== "off";
     res.setHeader("Cache-Control","no-store");
     if (!demoEnabled() || !enabled || Object.keys(req.query).length) return res.sendStatus(404);
     const now = Date.now();
