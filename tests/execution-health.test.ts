@@ -18,3 +18,10 @@ it("never marks an unread or halted session healthy",()=>{
   board.accounts[0].halted="Check account";
   expect(executionHealth(board,now)).toMatchObject([{attention:true,stale:true,status:"Check account · Stale"}]);
 });
+it("says nothing against an account that is switched off, however old its reading",()=>{
+  const board=read(t);
+  board.accounts[0].on=false;
+  expect(executionHealth(board,now+3_600_000)).toMatchObject([{attention:false,status:"Off"}]);
+  board.accounts[0].extra=1;
+  expect(executionHealth(board,now)).toMatchObject([{attention:true,status:"1 untracked"}]);
+});

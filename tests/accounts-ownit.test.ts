@@ -127,6 +127,26 @@ describe("Ownit on the accounts' board", () => {
       seeOwn(doc, snap([{ size: 12, entry: "49" }]), NOW + HOUR);
       expect(doc.own!.list[0].ref).toBe(refs[2]);
     });
+    it("does not take an order waiting at a worse price for the one a position came from", () => {
+      const page = snap([{ entry: "50", stop: "40", target: "90" }], [{ price: "53", stop: "52", target: "56" }]);
+      const doc = follow();
+      seeOwn(doc, page, NOW);
+      const [order, open] = doc.own!.list;
+      expect(open).toMatchObject({ first: { stop: 40, target: 90 }, open: true });
+      expect(open.ref).not.toBe(order.ref);
+      // One that shows a part of it filled is that.
+      const half = follow();
+      seeOwn(half, snap([{ size: 1 }], [{ price: "50", filled: 0.25 }]), NOW);
+      expect(new Set(half.own!.list.map((t) => t.ref)).size).toBe(1);
+      // Kept wrong before, it is put right by the next reading.
+      const kept = follow({ own: { at: NOW, account: "me", list: [{ ...order }, { ...open, ref: order.ref, first: order.first, filled: NOW }] } });
+      seeOwn(kept, page, NOW + 20_000);
+      const [was, now] = kept.own!.list;
+      expect([was.ref, now.ref === order.ref, now.first]).toEqual([order.ref, false, { stop: 40, target: 90 }]);
+      const names = kept.own!.list.map((t) => t.ref);
+      seeOwn(kept, page, NOW + 40_000);
+      expect(kept.own!.list.map((t) => t.ref)).toEqual(names);
+    });
     it("knows an order again whose price was moved, and one the page missed once", () => {
       const doc = follow();
       seeOwn(doc, snap([{ entry: "46" }], [{}]), NOW);

@@ -22,7 +22,8 @@ export function JumpResults({ query, terminal, calls, jump }: {
   const group = (name: string, hits: Hit[]) => hits.length > 0 && (
     <CommandGroup heading={name}>
       {hits.slice(0, 7).map(h => <CommandItem key={h.href} value={`${h.label} ${h.detail} ${h.href}`} onSelect={() => { jump(h.href); if (h.market) window.dispatchEvent(new CustomEvent(PICK_MARKET, { detail: h.market })); }}>
-        {h.label}<span className="ml-auto pl-2 text-xs text-muted-foreground">{h.detail}</span>
+        <span className="min-w-0 truncate" title={h.label}>{h.label}</span>
+        <span className="ml-auto max-w-[52%] truncate pl-2 text-xs text-muted-foreground" title={h.detail}>{h.detail}</span>
       </CommandItem>)}
     </CommandGroup>
   );

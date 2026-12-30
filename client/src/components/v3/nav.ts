@@ -73,7 +73,7 @@ export function placesFor(session: SessionResponse | undefined): PlaceGroup[] {
 export function mainPlaces(session: SessionResponse | undefined, prefs: NavPrefs = {}): Place[] {
   const all = placesFor(session).flatMap((g) => g.places);
   const want = prefs.top ?? (session?.admin ? ["/", "/calls", "/portfolio", "/screener"] : ["/", "/journal", "/stats"]);
-  return want.map((href) => all.find((p) => p.href === href)).filter((p): p is Place => !!p);
+  return [...new Set(want)].map((href) => all.find((p) => p.href === href)).filter((p): p is Place => !!p);
 }
 
 /** How the reader arranged the bars: the places pinned across the top in their order, and the sidebar's order. */
@@ -130,6 +130,8 @@ export function writeNavPrefs(p: NavPrefs, key = NAV_KEY): void {
 
 /** Which place a location belongs to: the longest address that starts it. */
 export function activeHref(groups: PlaceGroup[], location: string): string | null {
+  if (location === "/continuations") location = "/terminal";
+  if (location === "/today" && !groups.some(g => g.places.some(p => p.href === "/today"))) location = "/";
   let best: string | null = null;
   for (const g of groups)
     for (const p of g.places) {
@@ -173,4 +175,11 @@ export function focusPins(groups: PlaceGroup[], prefs: NavPrefs): Place[] {
   const available = groups.flatMap((g) => g.places);
   if (!prefs.top) return groups[0]?.places ?? [];
   return [...new Set(prefs.top)].flatMap((href) => available.filter((p) => p.href === href));
+}
+
+/** Only one pin is current, even when both a section and one of its pages are pinned. */
+export function activePin(pins: Place[], active: string | null): string | null {
+  if (!active) return null;
+  return pins.filter(p => p.href === active || (p.href !== "/" && active.startsWith(p.href + "/")))
+    .sort((a, b) => b.href.length - a.href.length)[0]?.href ?? null;
 }

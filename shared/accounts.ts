@@ -5,6 +5,7 @@
 import { callLinks, type LinkState, type LiveRecord } from "./call-audit";
 import { PROPR_FEE } from "./propr";
 import type { HlCoachDoc, HlTrade } from "./coach-hl";
+import { hlOwnNow } from "./hl-own";
 import { isHand } from "./propr-desk";
 import { ownitBeside } from "./ownit-own";
 import { FOLLOW, isEntered, running, type FollowTrade, type OwnitLive } from "./ownit-follow";
@@ -26,7 +27,7 @@ function held(t: LiveTrade, pos: LivePosition | undefined): number | null {
 const parts = (k: LiveTrade["ticket"]) => [{ entry: k.entry, size: k.size }, ...(k.rungs ?? [])];
 const wholeSize = (k: LiveTrade["ticket"]) => parts(k).reduce((x, p) => x + p.size, 0);
 /** One way's cost, as a share. A market beside crypto has a fee of its own: the one its ticket was sized with. */
-function feeOf(k: LiveTrade["ticket"]): number {
+export function feeOf(k: LiveTrade["ticket"]): number {
   if (!k.coin.includes(":")) return PROPR_FEE;
   const gross = parts(k).reduce((x, p) => x + p.size * Math.abs(p.entry - k.stop), 0);
   const paid = parts(k).reduce((x, p) => x + p.size * p.entry, 0);
@@ -60,6 +61,8 @@ export interface Ref {
   id: string;
   /** Placed by the owner himself, and put with this trade by its prices ("guess") or by his own word. */
   hand?: "guess" | "said";
+  /** Opened by the owner: by hand, or a coach's call he sent off himself. */
+  mine?: true;
 }
 /** One call on one account. */
 export interface AccountCell {
@@ -133,7 +136,7 @@ export function liveView(id: AccountId, doc: LiveRecord & Pick<ProprLive, "posit
     rows.push({ id: t.id, source: t.source, instrument: t.instrument, side: k.side, coin: k.coin, entry: open ? inAt(t, pos) : k.entry, stop: t.stop, target: t.mine?.target ?? (t.noTarget ? null : k.target), ...(t.gap ? { gap: t.gap } : {}), from: t.filledAt ?? t.at, riskUnit: k.risk / ((open && held(t, pos)) || wholeSize(k)), meant: { symbol: t.instrument, coin: k.coin, side: k.side, entry: t.fill ?? k.entry, stop: k.stop, target: k.target, at: t.at, to: t.filledAt ?? now, ...(t.mine || t.noTarget ? { moved: { stop: t.mine?.stop ?? t.stop, target: t.mine?.target ?? (t.noTarget ? null : k.target) } } : {}) } });
     cells[t.id] = {
       ...cells[t.id],
-      refs: [{ id: t.id }],
+      refs: [{ id: t.id, ...(isHand(t.id) || t.forced ? { mine: true as const } : {}) }],
       unit: k.risk,
       // The stop in the record is not on the account's book: what it can lose is not known.
       ...(open ? { open: t.noStopTold ? null : atStop(t, pos), ...(t.noStopTold ? { why: "no stop" } : {}) } : {}),
@@ -167,8 +170,10 @@ export function hlView(doc: HlCoachDoc, enabled: boolean, now: number): AccountV
     ...(t.state === "open" && !hlStopped(t, partHeld(t, doc.positions ?? [])?.qty ?? 0) ? { noStopTold: true as const } : {}),
   }));
   // Off and with nothing on, the account is no longer read: what was there then says nothing of now.
+  // The owner's own are listed as his.
+  const own = hlOwnNow(doc, enabled);
   const read = (enabled && doc.on) || trades.some((t) => t.state !== "done");
-  return liveView("hl", { ...doc, trades, positions: read ? doc.positions : [] }, enabled, doc.readAt ?? null, now);
+  return liveView("hl", { ...doc, trades, positions: read ? doc.positions?.filter((p) => !own.some((o) => o.coin === p.coin && o.side === p.side)) : [] }, enabled, doc.readAt ?? null, now);
 }
 
 /** Propr's trades as they are followed on Ownit, each by Propr's name for it. Ownit's costs are not known: they are in no figure. */
@@ -189,7 +194,7 @@ export function ownitView(doc: OwnitLive, now: number, propr?: Pick<ProprLive, "
     const p = propr?.trades.find((x) => x.id === t.id);
     const instrument = p?.instrument ?? t.coin.replace(/^.*:/, "");
     rows.push({ id: t.id, source: t.source, instrument, ...(p?.gap ? { gap: p.gap } : {}), side, coin: t.coin, entry, stop: t.stop, target: t.target, from: t.openedAt ?? t.at, riskUnit: t.risk / t.size, meant: { symbol: instrument, coin: t.coin, side, entry: t.entry, stop: t.stop, target: t.target, at: t.at, to: t.openedAt ?? now } });
-    cells[t.id] = { ...followed(t, entry), ...(rest ? { rest } : {}), refs: [{ id: t.id }], unit: t.risk };
+    cells[t.id] = { ...followed(t, entry), ...(rest ? { rest } : {}), refs: [{ id: t.id, ...(isHand(t.id) || p?.forced ? { mine: true as const } : {}) }], unit: t.risk };
   }
   return { id: "ownit", on: doc.on, ...(doc.halted ? { halted: doc.halted } : {}), at: Math.max(doc.readAt ?? 0, doc.own?.at ?? 0) || null, ...(ownitBeside(doc, now) ? { extra: ownitBeside(doc, now) } : {}), rows, cells };
 }
@@ -226,6 +231,8 @@ export interface Board {
   waiting: Risk;
   accounts: AccountSum[];
   rows: BoardRow[];
+  /** What the coaches of these rows are called. */
+  names?: Record<string, string>;
   /** The owner's own trades that belong to no row, for him to put with one. In no figure. */
   loose: Pick<HandTrade, "ref" | "account" | "symbol" | "side" | "entry">[];
 }
@@ -311,7 +318,7 @@ export function joinHand(views: AccountView[], hand: HandTrade[], calls: Call[],
     if (row) put(x.id, home(row), "guess");
   }
   const out = views.map((v) => ({ ...v, rows: [] as AccountView["rows"], cells: { ...v.cells } }));
-  const mark = (c: AccountCell, id: string): AccountCell => (to.get(id)?.hand ? { ...c, refs: [{ id, hand: to.get(id)!.hand }] } : c);
+  const mark = (c: AccountCell, id: string): AccountCell => (to.get(id)?.hand ? { ...c, refs: [{ id, hand: to.get(id)!.hand, mine: true }] } : c);
   const named = (r: Omit<AccountRow, "cells">, id: string) => {
     const call = calls.find((c) => c.id === id);
     return { ...r, id, ...(call ? { source: call.source, instrument: call.symbol } : {}) };
@@ -345,7 +352,7 @@ export function joinHand(views: AccountView[], hand: HandTrade[], calls: Call[],
     const each = h.stop == null ? 0 : Math.abs(h.entry - h.stop) + cost;
     const unit = each * Math.max(h.whole ?? 0, h.qty);
     const cell: AccountCell = {
-      state: h.open ? "open" : "order", unit, refs: [{ id: h.ref, ...(to.get(h.ref)?.hand ? { hand: to.get(h.ref)!.hand } : {}) }],
+      state: h.open ? "open" : "order", unit, refs: [{ id: h.ref, ...(to.get(h.ref)?.hand ? { hand: to.get(h.ref)!.hand } : {}), mine: true }],
       ...(h.open ? { open: h.now == null ? null : (dir * (h.entry - h.now) + cost) * h.qty, at: { entry: h.entry, qty: dir * h.qty } } : { rest: each * h.qty }),
     };
     view.cells[id] = both(view.cells[id], cell);
@@ -363,7 +370,9 @@ export function boardOf(views: AccountView[], loose: HandTrade[] = []): Board {
       const state = v.cells[r.id]?.state === "open" ? "open" : r.coin ? "order" : "waiting";
       const further = was && ["waiting", "order", "open"].indexOf(state) <= ["waiting", "order", "open"].indexOf(was.state);
       // Where accounts stand differently, the row is drawn from the one that is furthest along.
-      if (!further) byId.set(r.id, { ...r, cells: {}, state, open: { usd: 0, r: 0 }, waiting: { usd: 0, r: 0 } });
+      const source = was && r.source === "you" ? was.source : r.source;
+      if (further) was.source = was.source === "you" ? r.source : was.source;
+      else byId.set(r.id, { ...r, source, cells: {}, state, open: { usd: 0, r: 0 }, waiting: { usd: 0, r: 0 } });
     }
   const rows = Array.from(byId.values());
   for (const row of rows) {

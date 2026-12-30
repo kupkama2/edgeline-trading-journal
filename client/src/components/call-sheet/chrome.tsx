@@ -154,7 +154,8 @@ export function WalkBar({ sheet, page, go }: { sheet: CallSheet; page: CallPage;
       const el = e.target as HTMLElement | null;
       if (e.ctrlKey || e.metaKey || e.altKey || (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable))) return;
       if (e.key !== "Enter" && e.key !== "ArrowRight") return;
-      // Before a focused button takes the Enter as a click.
+      if (e.defaultPrevented || e.isComposing || el?.closest('button, a, [role="tablist"], [role="dialog"], [role="menu"], [role="listbox"], [cmdk-root]')) return;
+      // Only advance from the page itself, never from an interactive control.
       e.preventDefault();
       e.stopPropagation();
       moveRef.current(e.key === "Enter");
@@ -166,7 +167,7 @@ export function WalkBar({ sheet, page, go }: { sheet: CallSheet; page: CallPage;
   const others = new Set(left.filter((i) => feedKey(i) !== feedKey(cur) && (!cur.source || i.source !== cur.source)).map((i) => i.source ?? feedKey(i))).size;
   return (
     <div className="fixed inset-x-0 bottom-4 z-50 flex justify-center px-3" data-testid="calls-walk">
-      <div className="flex max-w-full items-center gap-3 rounded-full border border-border bg-card px-4 py-2 shadow-lg">
+      <div className="flex max-w-full flex-wrap items-center justify-center gap-2 rounded-xl border border-border bg-card px-3 py-2 shadow-lg sm:rounded-full">
         <span className="flex min-w-0 items-center gap-2 text-xs">
           {cur.source && <CoachTag ctx={ctx} id={cur.source} />}
           {cur.instrument && <b>{cur.instrument}</b>}
@@ -205,7 +206,7 @@ export function JumpBar({ sheet, page, go, tab, arg }: { sheet: CallSheet; page:
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2" data-testid="calls-jump">
       <form
-        className="flex items-center gap-2"
+        className="flex min-w-0 items-center gap-2"
         autoComplete="off"
         onSubmit={(e) => {
           e.preventDefault();
@@ -221,15 +222,19 @@ export function JumpBar({ sheet, page, go, tab, arg }: { sheet: CallSheet; page:
           value={q}
           onChange={(e) => {
             const v = e.target.value;
-            // Picked from the list: go at once.
-            if (symbols.includes(v.trim().toUpperCase()) || coaches.some((id) => coachName(ctx, id) === v)) open(v);
+            // A typed prefix can itself be a symbol (ETH in ETHBTC).
+            // Only jump on a picked suggestion, or when the form is submitted.
+            const input = e.nativeEvent as InputEvent;
+            const picked = !input.inputType || input.inputType === "insertReplacementText";
+            if (picked && (symbols.includes(v.trim().toUpperCase()) || coaches.some(id => coachName(ctx, id) === v))) open(v);
             else setQ(v);
           }}
           placeholder="Asset or coach"
           aria-label="Search an asset or a coach"
-          className="h-8 w-44 rounded-md border border-border bg-background px-2 text-xs"
+          className="h-9 w-44 min-w-0 rounded-md border border-border bg-background px-2 text-xs"
           data-testid="input-calls-search"
         />
+        <button type="submit" disabled={!q.trim()} className="h-9 rounded-md border border-border px-2 text-xs font-medium text-primary hover:bg-secondary disabled:text-muted-foreground disabled:opacity-60">Go</button>
         <datalist id="calls-search-list">
           {symbols.map((k) => (
             <option key={k} value={k}>
