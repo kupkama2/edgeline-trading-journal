@@ -93,10 +93,14 @@
   &:not([data-palette='chart']) :is([role="tab"], [role="radio"], button):is([aria-selected="true"], [aria-checked="true"], [aria-pressed="true"]):not(.w-full, .block, .bg-primary, :has(> svg:only-child)) {
     --gain: 152 80% 23%;
     --loss: 4 72% 40%;
+    --bull: var(--gain);
+    --bear: var(--loss);
   }
   &[data-palette='chart'] :is([role="tab"], [role="radio"], button):is([aria-selected="true"], [aria-checked="true"], [aria-pressed="true"]):not(.w-full, .block, .bg-primary, :has(> svg:only-child)) {
     --gain: 40 95% 27%;
     --loss: 224 85% 45%;
+    --bull: var(--gain);
+    --bear: var(--loss);
   }
   /* A tool that is on, an icon alone, stays quiet and keeps its own colour: it sits over the chart or in a row. */
   & button[aria-pressed="true"]:has(> svg:only-child) {
@@ -111,7 +115,7 @@
 
   & [data-layout="focus"] [data-testid="journal-list"] { border-radius: 3px; border-color: transparent; }
   & [data-layout="focus"] [data-testid="journal-list"] .bg-card { border-radius: 0; border-bottom-color: hsl(var(--border)); }
-  & [data-testid="page-today"] :is(button[data-testid^="today-open-"], button[data-testid^="today-waiting-"], button[data-testid^="today-pair-"]) {
+  & [data-testid="page-today"] :is(button[data-testid^="today-open-"], button[data-testid^="today-waiting-"], button[data-testid^="today-pair-"]):not(.border-sky-500) {
     background: none;
     border-color: transparent transparent hsl(var(--border));
     border-radius: 0;

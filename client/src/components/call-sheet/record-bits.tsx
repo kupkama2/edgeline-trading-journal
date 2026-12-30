@@ -163,4 +163,4 @@ export function HideControl({ ctx, t }: { ctx: CallCtx; t: CoachTrade }) {
 }
 const thousands = keptNumberFormat("en-US", () => ({ maximumFractionDigits: 0 }));
 /** A condition in words, its prices with their thousands apart: "first below 47573" reads 47,573. */
-export const grouped = (said: string): string => said.replace(/(?<![\w.,:-])\d{4,}(?=\.\d|[^\w.:-]|\.?$)(?! ?UTC)/g, (n) => thousands(Number(n), 0));
+export const grouped = (said: string): string => said.replace(/(?<![\w.,:-])(?<!\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* )\d{4,}(?=\.\d|[^\w.-]|\.?$)(?!:\d| ?(?:UTC|ET)\b)/g, (n) => thousands(Number(n), 0));
