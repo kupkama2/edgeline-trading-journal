@@ -225,6 +225,44 @@ describe("a rest that can't be taken back", () => {
   });
 });
 
+describe("a part off, by what it ever got", () => {
+  /** What is left after the coach took half off, each reduce done as asked. */
+  const half = (size: number) => {
+    live.trades = [filled({ filledAt: now }, 10, 5)];
+    for (let i = 0; i < 30; i++) {
+      const x = look();
+      if (!x) continue;
+      if (x.do === "reduce") snap.positions = [position({ size: (size = Math.round(size * (100 - x.pct!)) / 100) })];
+      did(x);
+    }
+    return size;
+  };
+  it("takes it once from a trade that was thought never to have come", () => {
+    placed();
+    snap.orders = [];
+    for (let i = 0; i < 5; i++) look();
+    expect(doc.trades[0].state).toBe("done");
+    live.trades = [filled({ filledAt: now })];
+    snap.positions = [position()];
+    look();
+    expect(doc.trades[0]).toMatchObject({ state: "open", held: 10 });
+    expect(half(10)).toBe(5);
+  });
+  it("does not count a size that went away and came back as bought twice", () => {
+    placed();
+    live.trades = [filled({ filledAt: now })];
+    for (const size of [8, 4, 8]) {
+      snap.orders = [order({ filled: 0.8 })];
+      snap.positions = [position({ size })];
+      look();
+    }
+    snap.orders = [];
+    snap.positions = [position()];
+    look();
+    expect(half(10)).toBe(5);
+  });
+});
+
 describe("the owner adding to a trade", () => {
   it("leaves a stop never seen unconfirmed, at what it was sent to risk", () => {
     on();

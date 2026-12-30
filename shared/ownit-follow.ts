@@ -295,7 +295,7 @@ function look(doc: OwnitLive, snap: OwnitSnap, now: number): void {
     if (t.state !== "done" || t.out || now - (t.doneAt ?? 0) > FOLLOW.back || running(doc).some((x) => sameCoin(x.coin, t.coin))) continue;
     const { order, pos, mixed } = mineOf({ ...t, state: "open", left: t.last?.size, entered: t.last ? FOLLOW.gone : 0 }, snap);
     if (mixed) continue;
-    if (pos && (t.last ? pos.entry === t.last.entry && near(pos.size, t.last.size) : near(pos.size, t.size, 1e-3))) Object.assign(t, { state: "open", left: pos.size });
+    if (pos && (t.last ? pos.entry === t.last.entry && near(pos.size, t.last.size) : near(pos.size, t.size, 1e-3))) Object.assign(t, { state: "open", left: pos.size, held: t.held ?? pos.size });
     else if (order && !t.last) t.state = "resting";
     else continue;
     Object.assign(t, { doneAt: undefined, endedBy: undefined, why: undefined, gone: 0 });
@@ -307,7 +307,7 @@ function look(doc: OwnitLive, snap: OwnitSnap, now: number): void {
     if (t.state === "resting" && order) t.beside = order.filled === 0 && positionsOf(snap, t.coin).some((x) => x.long === t.long && x.size > t.size * 0.01) ? (t.beside ?? 0) + 1 : 0;
     if (pos) {
       if (t.state !== "open") Object.assign(t, { state: "open", openedAt: now });
-      Object.assign(t, { left: pos.size, fill: Number(pos.entry), held: (t.held ?? 0) + Math.max(0, pos.size - (t.left ?? 0)), last: { entry: pos.entry, size: pos.size }, gone: 0 });
+      Object.assign(t, { left: pos.size, fill: Number(pos.entry), held: Math.max(pos.size, Math.min(t.size, (t.held ?? 0) + Math.max(0, pos.size - (t.left ?? 0)))), last: { entry: pos.entry, size: pos.size }, gone: 0 });
       if (!isEntered(t)) t.entered = near(pos.size, t.size) ? FOLLOW.gone : order ? 0 : (t.entered ?? 0) + 1;
       if (order) {
         // The size column sometimes shows the remainder, sometimes the original.
