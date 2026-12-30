@@ -1,3 +1,4 @@
+import { useVenues, forTrade, VenueBadges } from "./venue-links";
 import { useQuery } from "@tanstack/react-query";
 import { CALL_LINKS } from "@/components/propr-act";
 import { useLayout } from "@/lib/layout";
@@ -15,6 +16,7 @@ const NAME: Record<Venue, string> = { pilot: "Pilot", propr: "Propr" };
 
 /** V5 only, as its rows are. Asked again while the page is open. One place asks: a row each would be hundreds of clocks. */
 export function useCallLinksClock() {
+  useVenues(true);
   const { isPublic } = usePublicMode();
   const focus = useLayout().version === "v5";
   useQuery<Links>({ queryKey: CALL_LINKS, enabled: focus && !isPublic, refetchInterval: 30_000, refetchOnWindowFocus: true });
@@ -52,10 +54,11 @@ export const Mark = ({ state }: { state: LinkState }) =>
  */
 export function CallLinks({ id, t, linked, quiet }: { id: string; t?: CoachTrade; linked?: boolean; quiet?: boolean }) {
   const links = useCallLink(id);
+  const personal = forTrade(useVenues().rows, id);
   const known = (["pilot", "propr"] as const).flatMap((venue) => (links[venue] ? [{ venue, l: links[venue]! }] : []));
   const out = known.filter((x) => x.l.state === "none");
   const list = known.filter((x) => x.l.state !== "none");
-  if (!known.length || (quiet && !list.length)) return null;
+  if (!personal.length && (!known.length || (quiet && !list.length))) return null;
   return (
     <span className="inline-flex flex-wrap items-center gap-x-2.5 text-[11px] font-normal text-muted-foreground" data-testid={`call-links-${id}`}>
       {list.map(({ venue, l }) => {
@@ -67,7 +70,8 @@ export function CallLinks({ id, t, linked, quiet }: { id: string; t?: CoachTrade
           ? <a key={venue} href={recordHref(venue, id)} title={why || undefined} className={`${cls} hover:underline`}>{body}</a>
           : <span key={venue} title={why || undefined} className={cls}>{body}</span>;
       })}
-      {!quiet && out.length > 0 && <span className="whitespace-nowrap">Not in {out.map((x) => NAME[x.venue]).join(" or ")}</span>}
+      <VenueBadges rows={personal} linked={linked}/>
+      {!personal.length && !quiet && out.length > 0 && <span className="whitespace-nowrap">Not in {out.map((x) => NAME[x.venue]).join(" or ")}</span>}
     </span>
   );
 }

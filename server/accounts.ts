@@ -7,6 +7,8 @@ import { hlHand } from "@shared/hl-own";
 import { ownitHand } from "@shared/ownit-own";
 import { PROPR_FEE, gotInAt, saidSec } from "@shared/propr";
 import { currentStop } from "@shared/stops";
+import { receiptOwners } from "@shared/call-venues";
+import { venueLinks } from "./call-venues";
 import { coachHlOn, readHl } from "./coach-hl";
 import { readFollow } from "./ownit-follow";
 import { proprLiveOn, proprReadAt, readLive } from "./propr-live";
@@ -77,7 +79,14 @@ export async function accountsRoute(_req: Request, res: Response) {
   if (hl) views.push(hlView(hl, coachHlOn(), now));
   // It is shown once something of it was read.
   if (ownit.account || ownit.own) views.push(ownitView(ownit, now, live));
-  const all = joinHand(views, [...hand, ...(hl ? hlHand(hl, coachHlOn(), now) : []), ...ownitHand(ownit, now)], await readCalls(now, new Set([...Object.values(before), ...Object.values(said).filter((x) => x != null)])), said, before);
+  // What an exchange answered to a sent call is known, not guessed from prices; the owner's own word still comes first.
+  // One sent from a day's plan, from two calls, or from a call that is no more names no trade: its prices tell.
+  const receipts = hand.length && _req.userId ? receiptOwners(await venueLinks(_req.userId).catch(() => [])) : {};
+  const known = new Set([...Object.values(before), ...Object.values({ ...receipts, ...said }).filter((x) => x != null)]);
+  const calls = await readCalls(now, known);
+  const there = new Set(calls.map((c) => c.id));
+  const identity: Said = { ...Object.fromEntries(Object.entries(receipts).filter(([, id]) => id && there.has(id))), ...said };
+  const all = joinHand(views, [...hand, ...(hl ? hlHand(hl, coachHlOn(), now) : []), ...ownitHand(ownit, now)], calls, identity, before);
   if (Object.entries(all.found).some(([ref, row]) => before[ref] !== row)) await keep(FOUND, { ...before, ...all.found });
   const board = boardOf(all.views, all.loose);
   res.json({ ...board, names: await readNames(board.rows.map((r) => r.source)) } satisfies Board);
