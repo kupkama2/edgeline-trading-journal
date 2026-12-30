@@ -1,7 +1,7 @@
 import { SymbolIcon } from "@/components/symbol-icon";
 import { VenueMarks, readOwnitSends, venuesOf } from "@/lib/venue-marks";
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
-import { failed, reportFailure } from "@/lib/report";
+import { reportFailure } from "@/lib/report";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
 import { ArrowDownRight, ArrowUpRight, Check, ChevronRight } from "lucide-react";
@@ -16,7 +16,7 @@ import { useGuardRails } from "@/lib/prefs";
 import { store } from "@/lib/scoped-storage";
 import { useLayout } from "@/lib/layout";
 import type { SessionResponse } from "@/components/login-gate";
-import type { CalendarEvent } from "@shared/calendar";
+import { calendarWarning, type CalendarView } from "@/lib/calendar-view";
 import type { MoveEvent } from "@shared/position-moves";
 import { edgeScore } from "@shared/edge-score";
 import { fmtAmount, fmtMoney, fmtR } from "@shared/metrics";
@@ -46,7 +46,7 @@ const PlanChart = lazy(() => import("@/components/plan-chart"));
  * its own is a number to misread, so levels stay on the trade's chart.
  */
 const localDay = (ms: number) => new Date(ms).toLocaleDateString("en-CA");
-const hhmm = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const hhmm = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 const tone = (r: number | null | undefined) => (r == null || r === 0 ? "text-muted-foreground" : r > 0 ? "text-gain" : "text-loss");
 /** A size of risk, not a result: no sign. */
 const risk = (r: number) => `${r.toFixed(1)}R`;
@@ -113,24 +113,22 @@ function WaitingBar({ bar }: { bar: ReturnType<typeof waitingStanding>["bar"] })
 
 /** The day's plan: the day's own note, written here and read here all session. */
 function Plan({ day }: { day: string }) {
-  const { data: notes } = useDailyNotes();
+  const notesQuery = useDailyNotes();
+  const notes = notesQuery.data;
   const save = useSaveDailyNote();
   const saved = notes?.find((n) => n.day === day)?.body ?? "";
   const [text, setText] = useState<string | null>(null);
-  /** Typed and not saved yet, with the day it was typed for: midnight or leaving the page saves it instead of dropping it. */
+  // Plan is keyed by day. A save may finish after the next draft has been
+  // started, even when that draft restores the original text.
   const typed = useRef<{ day: string; body: string } | null>(null);
-  // The note as stored, until it is typed into here.
-  useEffect(() => {
-    setText(null);
-    return () => {
-      const p = typed.current;
-      typed.current = null;
-      if (p) save.mutateAsync(p).catch((err) => reportFailure("Plan", err));
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [day]);
+  const sent = useRef<typeof typed.current>(null);
+  const [saveFailed, setSaveFailed] = useState(false);
   const shown = text ?? saved;
-  const dirty = text != null && text !== saved;
+  const dirty = text !== null && (text !== saved || save.isPending || saveFailed);
+  useEffect(() => () => {
+    const draft = typed.current;
+    if (draft && draft !== sent.current) save.mutateAsync(draft).catch((err) => reportFailure("Plan", err));
+  }, [save.mutateAsync]);
   // The tickers the plan names, with what to do with each, read as it is typed: the markets the journal has traded count as known.
   const { data: trades } = useTrades();
   const known = useMemo(() => new Set((trades ?? []).map((t) => t.symbol.toUpperCase().replace(/[-/]?(USDT|USDC|USD|PERP)$/, ""))), [trades]);
@@ -141,18 +139,45 @@ function Plan({ day }: { day: string }) {
   const [reading, setReading] = useState<"idle" | "busy" | "failed">("idle");
   const [editing, setEditing] = useState(false);
   const [focus, setFocus] = useState<PlanFocus | null>(null);
-  const readNow = () => {
+  // Request one reading per saved revision, never while a newer edit is in progress.
+  const requested = useRef<string | null>(null);
+  useEffect(() => {
+    if (!saved.trim() || read || text !== null || !note || save.isPending) return;
+    const revision = JSON.stringify([note.updatedAt, saved]);
+    if (requested.current === revision) return;
+    requested.current = revision;
     setReading("busy");
     apiRequest("POST", `/api/daily-notes/${day}/read`)
       .then(() => queryClient.invalidateQueries({ queryKey: ["/api/daily-notes"] }))
-      .then(() => setReading("idle"))
-      .catch(() => setReading("failed"));
+      .then(() => { if (requested.current === revision) setReading("idle"); })
+      .catch(() => { if (requested.current === revision) setReading("failed"); });
+  }, [day, saved, Boolean(read), text, note?.updatedAt, save.isPending]);
+  const commit = () => {
+    const draft = typed.current;
+    if (draft && draft === sent.current) return;
+    if (!draft || !dirty) {
+      typed.current = null;
+      setText(null);
+      setEditing(false);
+      return;
+    }
+    sent.current = draft;
+    setSaveFailed(false);
+    save.mutate(draft, {
+      onSuccess: () => {
+        if (typed.current !== draft) return;
+        typed.current = null;
+        setText(null);
+        setEditing(false);
+        setReading("idle");
+      },
+      onError: (err) => {
+        sent.current = null;
+        if (typed.current === draft) setSaveFailed(true);
+        reportFailure("Plan", err);
+      },
+    });
   };
-  // A plan saved before its reading existed is read once when it is shown.
-  useEffect(() => {
-    if (saved.trim() && !read && reading === "idle" && !dirty && note) readNow();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [saved, Boolean(read), note?.updatedAt]);
   // A symbol clicked in the reading opens on the chart below, with the prices the plan gives for it.
   const open = (x: PlanItem, what: string) => setFocus((f) => ({ symbol: x.symbol, levels: x.levels.map((p) => ({ price: p, title: what })), n: (f?.n ?? 0) + 1 }));
   const chart = (
@@ -160,7 +185,10 @@ function Plan({ day }: { day: string }) {
       <PlanChart day={day} focus={focus} />
     </Suspense>
   );
-  if (read && !editing && !dirty)
+  if (!notes) return notesQuery.isError
+    ? <p role="alert" className="text-sm text-muted-foreground">Plan unavailable. <button className="text-primary hover:underline" onClick={() => void notesQuery.refetch()}>Retry</button></p>
+    : <p role="status" className="text-sm text-muted-foreground">Loading plan…</p>;
+  if (read && !editing && !dirty && text === null)
     return (
       <div className="space-y-1.5">
         <PlanView read={read} onOpen={open} />
@@ -176,21 +204,19 @@ function Plan({ day }: { day: string }) {
         value={shown}
         onChange={(e) => {
           setText(e.target.value);
+          setSaveFailed(false);
           typed.current = { day, body: e.target.value };
         }}
-        onBlur={() => {
-          if (!dirty) {
-            typed.current = null;
-            setEditing(false);
-          } else
-            save.mutate(
-              { day, body: shown },
-              { onSuccess: () => ((typed.current = null), setText(null), setEditing(false), readNow()), onError: failed("Plan") },
-            );
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            e.currentTarget.blur();
+          }
         }}
         autoFocus={editing}
         placeholder="Bias for the day, what would change it, and your limits. Saved when you click away."
-        className="min-h-[7.5rem] resize-y text-sm"
+        className="min-h-[7.5rem] scroll-mt-40 resize-y text-sm"
         aria-label="Today's plan"
         data-testid="today-plan"
       />
@@ -206,7 +232,12 @@ function Plan({ day }: { day: string }) {
           ))}
         </div>
       )}
-      <p className="text-[12px] text-muted-foreground">{save.isPending ? "Saving…" : dirty ? "Not saved · click away to save" : reading === "busy" ? "Reading the plan…" : reading === "failed" ? "Saved. The plan could not be read just now." : saved ? "Saved in today's note." : notes ? "No note today." : ""}</p>
+      <p role="status" className="text-xs text-muted-foreground">
+        {saveFailed ? <span className="text-loss">Plan not saved. <button type="button" className="text-primary underline-offset-2 hover:underline" onClick={commit}>Retry</button></span>
+          : save.isPending ? "Saving…" : dirty ? "Click away or press Ctrl / ⌘ + Enter to save"
+          : !saved ? "No note today." : reading === "busy" ? "Reading the plan…"
+          : reading === "failed" ? "Saved. The plan could not be read just now." : "Saved in today's note."}
+      </p>
       {/* The plan's levels live on a chart, never in the text: a price on its own is a number to misread. */}
       {chart}
     </div>
@@ -318,7 +349,8 @@ export default function TodayPage() {
   const day = localDay(now);
   const b = useMemo(() => (trades ? todayBoard(trades, marks, new Date(now)) : null), [trades, marks, now]);
   const score = useMemo(() => (trades ? edgeScore(trades, { rails, tags: tags ?? [] }) : null), [trades, rails, tags]);
-  const cal = useQuery<{ events: CalendarEvent[] }>({ queryKey: ["/api/calendar"], staleTime: 30 * 60_000 });
+  const cal = useQuery<CalendarView>({ queryKey: ["/api/calendar"], staleTime: 30 * 60_000 });
+  const warning = calendarWarning(cal.data, cal.isError);
   const events = (cal.data?.events ?? []).filter((e) => localDay(new Date(e.at).getTime()) === day).sort((a, z) => a.at.localeCompare(z.at));
   const held = new Set((trades ?? []).filter((t) => t.status === "open").map((t) => t.symbol.toUpperCase()));
 
@@ -473,8 +505,8 @@ export default function TodayPage() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
-      if (e.ctrlKey || e.metaKey || e.altKey || !rows.length) return;
-      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable || el.closest('[role="dialog"],[cmdk-root]'))) return;
+      if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || !rows.length || editing) return;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable || el.closest('[role="dialog"],[role="menu"],[role="listbox"],[cmdk-root],aside,header'))) return;
       const k = e.key.toLowerCase();
       const at = selected == null ? -1 : rows.indexOf(selected);
       if (k === "j") setPicked(rows[Math.min(rows.length - 1, at + 1)]);
@@ -484,7 +516,7 @@ export default function TodayPage() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [rows, selected, navigate]);
+  }, [rows, selected, navigate, editing]);
   /* In profit reads green at a glance, a loser faintly red; the picked one keeps its blue edge. */
   const rowCls = (id: number, r?: number | null) =>
     editing
@@ -648,7 +680,7 @@ export default function TodayPage() {
       {b && (
         <Card className="space-y-2 border-card-border bg-card p-4" data-testid="today-needs">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <H2>Needs you · one list, in order</H2>
+            <H2>Needs you</H2>
             {needs.length === 0 && <span className="text-[11px] text-gain">Nothing waiting</span>}
           </div>
           {needs.length > 0 && (
@@ -692,7 +724,7 @@ export default function TodayPage() {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card className="space-y-2.5 border-card-border bg-card p-4">
           <H2>Plan</H2>
-          <Plan day={day} />
+          <Plan key={day} day={day} />
           {score?.weakest && score.weakest.score != null && score.weakest.score < 90 && (
             <p className="rounded-md bg-secondary/40 px-2.5 py-2 text-xs" data-testid="today-fix">
               <span className="font-semibold">The one thing to fix:</span> {score.weakest.label.toLowerCase()} ({score.weakest.score}/100). <span className="text-muted-foreground">{score.weakest.tip}</span>
@@ -702,7 +734,9 @@ export default function TodayPage() {
         <Card className="space-y-2 border-card-border bg-card p-4" data-testid="today-events">
           <H2>Events</H2>
           {cal.isLoading && <p className="text-xs text-muted-foreground">Reading the calendar…</p>}
-          {!cal.isLoading && events.length === 0 && <p className="text-sm text-muted-foreground">Nothing on the calendar today.</p>}
+          {warning && <p role="status" className="text-xs text-amber-500">{warning} {cal.isError &&
+            <button type="button" className="text-primary hover:underline" onClick={() => void cal.refetch()}>Retry</button>}</p>}
+          {cal.data && !warning && events.length === 0 && <p className="text-sm text-muted-foreground">No upcoming events today.</p>}
           <ul className="space-y-1.5">
             {events.map((e) => {
               const past = new Date(e.at).getTime() < now;

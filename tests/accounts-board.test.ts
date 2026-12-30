@@ -197,8 +197,38 @@ describe("the accounts' board", () => {
       const b = board(undefined, []);
       expect(b.rows.map((r) => [r.id, Object.keys(r.cells)])).toEqual([["me:1", ["propr", "hl"]]]);
     });
+    it("is the same though the price had run when he got in, minutes after the coach", () => {
+      const call: Call = { id: "c1", source: "coach-a", symbol: "ABC", side: "long", entry: 32.7, stop: 32, at: AT - 5 * 60_000 };
+      const late = (x: Partial<HandTrade> = {}) => board([main({ symbol: "ABC", entry: 33.45, stop: 32, now: 32, target: null, ...x })], [call]).rows.map((r) => r.id);
+      expect(late()).toContain("c1");
+      expect(late({ stop: 32.005, now: 32.005 })).toContain("c1");
+      // A call still open for days is no reason: he got in long after it was given.
+      const old = { ...call, at: AT - 72 * 3600_000, to: NOW };
+      expect(board([main({ symbol: "ABC", entry: 33.45, stop: 32, now: 32, target: null })], [old]).rows.map((r) => r.id)).not.toContain("c1");
+      for (const x of [{ at: AT + 3600_000 }, { stop: 32.2 }, { entry: 34 }, { entry: 31.5 }]) expect(late(x)).not.toContain("c1");
+    });
+    it("is the same though only one of them has a target, when got into close together", () => {
+      const call: Call = { id: "c1", source: "coach-a", symbol: "ABC", side: "long", entry: 32.7, stop: 32, at: AT - 5 * 60_000 };
+      const mine = (x: Partial<HandTrade> = {}, c = call) => board([main({ symbol: "ABC", entry: 32.8, stop: 32, now: 32, target: 37, ...x })], [c]).rows.map((r) => r.id);
+      expect(mine()).toContain("c1");
+      expect(mine({ at: 0, to: AT })).toContain("c1");
+      expect(mine({ target: null }, { ...call, target: 37 })).toContain("c1");
+      for (const x of [{ at: AT + 3600_000 }, { stop: 31.5 }]) expect(mine(x)).not.toContain("c1");
+      expect(mine({}, { ...call, target: 36 })).not.toContain("c1");
+      // First seen on Ownit after the call was over.
+      expect(mine({ at: 0, to: AT }, { ...call, at: AT - 40 * 86_400_000, to: AT - 39 * 86_400_000 })).not.toContain("c1");
+      // The coach who gave that target comes first, though the other's entry is nearer.
+      const both = board([main({ symbol: "ABC", entry: 32.8, stop: 32, now: 32, target: 37 })], [{ ...call, id: "c2", entry: 32.8 }, { ...call, target: 37 }]);
+      expect(both.rows.map((r) => r.id).filter((id) => id !== "me:1")).toEqual(["c1"]);
+      const none = board([main({ symbol: "ABC", entry: 32.8, stop: 32, now: 32, target: 37 })], [{ ...call, id: "c2", entry: 32.4 }, call]);
+      expect(none.rows.map((r) => r.id).filter((id) => id !== "me:1")).toEqual(["c1"]);
+    });
+    it("keeps two orders he has on one account apart", () => {
+      const rest = (id: string, entry: number) => ({ ...byHand, id, state: "resting" as const, positionId: undefined, filledAt: undefined, fill: undefined, ticket: { ...byHand.ticket, entry } });
+      expect(boardOf(joinHand([propr(doc([rest("me:2", 40500), rest("me:3", 40600)]))], [], [], {}).views).rows).toHaveLength(2);
+    });
     it("is not the same with another stop, target or side, a far entry, or hours apart", () => {
-      for (const x of [{ stop: 39900, now: 39900 }, { target: 41800 }, { target: null }, { entry: 40900 }, { at: AT + 3 * 3600_000 }, { symbol: "ETH" }]) {
+      for (const x of [{ stop: 39900, now: 39900 }, { target: 41800 }, { target: null }, { entry: 41300 }, { entry: 40900, at: AT + 3600_000 }, { at: AT + 3 * 3600_000 }, { symbol: "ETH" }]) {
         const b = board([main(x)], []);
         expect([b.rows.length, b.loose.map((h) => h.ref)]).toEqual([1, ["journal:7"]]);
         expect(b.accounts.map((a) => a.id)).toEqual(["propr"]);

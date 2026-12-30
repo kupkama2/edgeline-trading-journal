@@ -85,7 +85,7 @@ export function PublicChart({ binanceSymbols }: { binanceSymbols: () => Promise<
   const hl = useHlSymbols(true);
   const pairs = useQuery({ queryKey: ["binance-perps"], queryFn: binanceSymbols, staleTime: 3600_000, retry: false });
   // "BTCUSDT" is Binance's; any other name is Hyperliquid's where it lists it.
-  const market = useMemo<{ feed: Feed; symbol: string } | null>(() => (/^[A-Z0-9]{2,}USDT$/.test(symbol) ? { feed: "binance", symbol } : sheetFeed(symbol, hl.data, hl.isPending)), [symbol, hl.data, hl.isPending]);
+  const market = useMemo<{ feed: Feed; symbol: string } | null>(() => (/^[A-Z0-9]{2,}USDT$/.test(symbol) ? { feed: "binance", symbol } : sheetFeed(symbol, hl.data, !hl.isFetched)), [symbol, hl.data, !hl.isFetched]);
   const charted = market?.symbol ?? null;
   const feed = market?.feed ?? "hyperliquid";
 
@@ -158,7 +158,7 @@ export function PublicChart({ binanceSymbols }: { binanceSymbols: () => Promise<
   const file = useRef<HTMLInputElement>(null);
   const flip = (k: Key) => change({ on: { ...on, [k]: !on[k] } });
   const watchlist = (handle?:React.ReactNode) => <Watchlist handle={handle} charted={charted} resolve={listMarket}
-    ready={!hl.isPending && !pairs.isPending} onBinance={onBinance} markets={all} onOpen={openListed}
+    ready={hl.isFetched && !pairs.isPending} onBinance={onBinance} markets={all} onOpen={openListed}
     onFold={()=>foldList(false)} className={narrow ? "!absolute inset-y-0 right-0 z-30 border-l border-border shadow-xl" : "border-l border-border"} />;
   const count = INDICATORS.filter(([k]) => on[k]).length;
   const row = "flex w-full items-center gap-2 rounded px-2 py-1 text-left text-[12px] text-muted-foreground hover:bg-secondary hover:text-foreground";
@@ -328,7 +328,7 @@ export function PublicChart({ binanceSymbols }: { binanceSymbols: () => Promise<
       </div>
       {listOpen && (narrow ? watchlist() :
         <WatchlistDock storageKey={scopedKey("edgeline.chart-page.watchlist")}>{watchlist}</WatchlistDock>)}
-      {!listOpen && !narrow && <FoldedWatchlist charted={charted} resolve={listMarket} ready={!hl.isPending && !pairs.isPending} onBinance={onBinance} markets={all} onOpen={openListed} onUnfold={() => foldList(true)} />}
+      {!listOpen && !narrow && <FoldedWatchlist charted={charted} resolve={listMarket} ready={hl.isFetched && !pairs.isPending} onBinance={onBinance} markets={all} onOpen={openListed} onUnfold={() => foldList(true)} />}
       </div>
     </div>
   );

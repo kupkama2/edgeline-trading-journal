@@ -290,12 +290,9 @@ export default function Analysis({ embedded = false, overview = false }: { embed
           </Button>
           {/* A plain link, not fetch-and-blob: the browser's own download path
               handles the Content-Disposition header and streams large files. */}
-          <a href="/api/export.csv" download>
-            <Button size="sm" variant="outline" className="h-7 text-[12px]" data-testid="button-export-csv">
-              <Download className="mr-1.5 h-3 w-3" />
-              Export CSV
-            </Button>
-          </a>
+          <Button asChild size="sm" variant="outline" className="h-7 text-[12px]" data-testid="button-export-csv">
+            <a href="/api/export.csv" download><Download className="h-3 w-3" /> Export CSV</a>
+          </Button>
         </div>
       </div>
   );
@@ -305,9 +302,8 @@ export default function Analysis({ embedded = false, overview = false }: { embed
       {!overview && tools}
 
       {/* ---------------------------- the curve ---------------------------- */}
-      <Fold defaultOpen={!overview} id="stats.Streaks and drawdown" title="Streaks and drawdown">
+      {closed.length > 0 && <Fold defaultOpen={!overview} id="stats.Streaks and drawdown" title="Streaks and drawdown">
       <Card className="border-card-border bg-card p-4">
-        {!overview && <h2 className="mb-3 text-sm font-semibold tracking-tight">Streaks and drawdown</h2>}
         {!overview && dd.equityR.length >= 2 && (
           <div className="mb-4">
             <p className="mb-1 text-[11px] uppercase tracking-wider text-muted-foreground">
@@ -383,7 +379,7 @@ export default function Analysis({ embedded = false, overview = false }: { embed
           </div>
         )}
       </Card>
-      </Fold>
+      </Fold>}
 
       {/* --------------------------- R distribution -------------------------- */}
       {dist && (

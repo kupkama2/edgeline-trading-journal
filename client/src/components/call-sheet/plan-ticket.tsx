@@ -147,7 +147,7 @@ async function sendLadder(body: object, onStep: (placed: number, of: number) => 
 
 export function PlanTicket({ instrument, trades, last, coach, onClose }: { instrument: string; trades: TicketTrade[]; last: number | null; coach: string; onClose: () => void }) {
   const names = useHlSymbols(true);
-  const at = sheetFeed(instrument, names.data, names.isLoading);
+  const at = sheetFeed(instrument, names.data, !names.isFetched);
   const coin = at?.feed === "hyperliquid" ? at.symbol : null;
   const status = useHlStatus();
   const accounts = (status.data?.accounts ?? []).filter((a) => a.canTrade);

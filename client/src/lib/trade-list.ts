@@ -1,7 +1,10 @@
 /** The trades of every account as the Terminal lists them, and what picking one does. */
+import type { Board } from "@shared/accounts";
+import { openedParts, openedText, opener, type Opener } from "@shared/opened-by";
 import type { Feed } from "./terminal";
 import type { DeskPick } from "./terminal-trade";
 import { placeName } from "./one-trade";
+import { isProp } from "./open-risk";
 import { positionFeed } from "./position-bars";
 import type { Row } from "./home-trade";
 
@@ -10,11 +13,41 @@ const placesOf = (r: Row) => r.places ?? [r];
 const accountOf = (source: string) => placeName(source) + (source.endsWith(" · Testnet") ? " Testnet" : "");
 /** The accounts one trade is on. */
 export const accountsOf = (r: Row): string[] => Array.from(new Set(placesOf(r).map((p) => accountOf(p.source))));
-/** The accounts that have a trade on or waiting, in the order they come. */
-export const accountsIn = (rows: Row[]): string[] => Array.from(new Set(rows.flatMap(accountsOf)));
-
-/** Those of one account, or of all. A trade on several accounts is on each of them. */
-export const onAccount = (rows: Row[], account: string | null): Row[] => (account == null ? rows : rows.filter((r) => accountsOf(r).includes(account)));
+/** Who opened it and where, in the board's words: what the owner opened himself may be a coach's call there. */
+export function openedOf(r: Row, board?: Pick<Board, "rows" | "names">): { who: string; where: string } {
+  return openedText(...openedBy(r, board));
+}
+/** The same in parts, the accounts of each as a list. */
+export const openedOn = (r: Row, board?: Pick<Board, "rows" | "names">) => openedParts(...openedBy(r, board));
+const openedBy = (r: Row, board?: Pick<Board, "rows" | "names">): Parameters<typeof openedText> =>
+  [placesOf(r).map((p) => ({ where: accountOf(p.source), who: openersOf(p, board) })), (id) => board?.names?.[id] ?? "a coach"];
+/** Its own account says who opened it. The board adds the call one of the owner's own belongs to. */
+function openersOf(p: Row, board?: Pick<Board, "rows">): Opener[] {
+  const own = p.by ?? [{ me: true }];
+  if (!p.refs || (p.by && p.by.length !== p.refs.length)) return own;
+  return p.refs.map((id, i) => {
+    const row = board?.rows.find((r) => Object.values(r.cells).some((c) => c.refs?.some((x) => x.id === id && x.hand)));
+    return row ? opener(row.source, true) : own[i] ?? own[0];
+  });
+}
+export const PERSONAL = "Personal";
+export const COPIED = "Hyperliquid";
+/** Marks what is a coach's trade on Hyperliquid with the owner's own money, whoever sent it. `rows`: all that are open or waiting. A plan of several orders is, filled ones too, when any of them is. */
+export function markCopied(rows: Row[], board?: Pick<Board, "rows">): void {
+  const is = (r: Row) => r.venue === "hl" && openersOf(r, board).some((o) => o.coach);
+  const plans = new Set(rows.flatMap((r) => (r.tradeId && is(r) ? [r.tradeId] : [])));
+  for (const r of rows) r.copied = is(r) || (!!r.tradeId && plans.has(r.tradeId));
+}
+/** Whose trade it is: a coach's on Hyperliquid, the owner's own, or one on an account that is not his money, by that account's name. A trade on several accounts can be in more than one. */
+export const groupsOf = (r: Row): string[] =>
+  Array.from(new Set(placesOf(r).map((p) => (isProp(p.venue) || p.venue === "test" ? accountOf(p.source) : p.copied ? COPIED : PERSONAL))));
+/** The groups that have a trade on or waiting: his own money's first. */
+export function groupsIn(rows: Row[]): string[] {
+  const all = new Set(rows.flatMap(groupsOf));
+  return [...[PERSONAL, COPIED].filter((g) => all.delete(g)), ...Array.from(all)];
+}
+/** Those of one group, or of all. */
+export const inGroup = (rows: Row[], group: string | null): Row[] => (group == null ? rows : rows.filter((r) => groupsOf(r).includes(group)));
 
 /**
  * Without what the card already shows: this market's trades in the journal of the account it trades (`owner`), and
