@@ -4,7 +4,7 @@ import { executionHealth } from "@shared/execution-health";
 
 export function ExecutionHealth({board}:{board?:Board}) {
   if (!board) return null;
-  const rows=executionHealth(board,Date.now());
+  const rows=executionHealth(board);
   const alerts=rows.filter(r=>r.attention);
   if (!alerts.length) return null;
   return <details className="text-xs text-muted-foreground">
