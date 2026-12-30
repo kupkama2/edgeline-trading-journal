@@ -26,8 +26,7 @@ import { applyCallWrites } from "./call-sheet-api";
 import { notifyAll } from "./events";
 import { parseLlamaPrices } from "@shared/portfolio";
 import { astekzChanges, astekzCoinIds, astekzExchangePairs, exchangeKey, parseAstekzWidget, parseExchangeLast, parseSimplePrices, valueAstekz, type AstekzSnapshot } from "@shared/astekz";
-import { ASTEKZ_SOURCE, astekzCalls, type AstekzLots } from "@shared/astekz-calls";
-import type { CallWrite } from "@shared/call-sheet";
+import { ASTEKZ_SOURCE, astekzCalls, astekzWrite, type AstekzLots } from "@shared/astekz-calls";
 import type { CoachTrade } from "@shared/call-sheet-view";
 
 const WIDGET_URL = process.env.ASTEKZ_WIDGET_URL || "https://astekz.co.uk/portfolio-widget/index.html?embed=1";
@@ -75,30 +74,56 @@ const snapOf = (body: string): AstekzSnapshot[] => {
   }
 };
 
-/** Write what a read changed onto the Call Sheet. `kept` are the days stored before it, oldest first. */
-export async function followAstekz(next: AstekzSnapshot, kept: { body: string }[]): Promise<number> {
-  const [row, sheet, names] = await Promise.all([callSheetStore.get("meta", LOTS, true), callSheetStore.list("trades"), callSheetStore.get("meta", "sources", true)]);
-  const trades = new Map(sheet.flatMap((r): [string, CoachTrade][] => {
+/** Do what the record still has to write, each step against the trade as it is now, and then clear it. */
+async function finishLots(d: AstekzLots, version: number): Promise<number> {
+  for (const step of d.todo ?? []) {
+    const row = await callSheetStore.get("trades", step.id, true);
+    const w = astekzWrite(step, row ? { ...(JSON.parse(row.body) as CoachTrade), id: step.id } : null);
+    if (w) await applyCallWrites([w]);
+  }
+  const { todo: _done, ...rest } = d;
+  // Lost to another server that was at the same steps: it has cleared them.
+  return (await callSheetStore.setAt("meta", LOTS, version, JSON.stringify(rest), new Date().toISOString())) ?? 0;
+}
+
+/**
+ * Write what a read changed onto the Call Sheet. `kept` are the days stored before it, oldest first. Answers whether a
+ * change waits for a second read.
+ *
+ * The record goes first, with what is to be written in it, and only over the version it was made from: of two servers
+ * during a deploy one gets to. Cut short after that, the next read does the same steps, not new ones.
+ */
+export async function followAstekz(next: AstekzSnapshot, kept: { body: string }[]): Promise<boolean> {
+  const row = await callSheetStore.get("meta", LOTS, true);
+  let was = row ? (JSON.parse(row.body) as AstekzLots) : { lots: [] };
+  if (!Array.isArray(was.lots)) throw new Error(`meta/${LOTS} is not readable`);
+  let version = row?.version ?? 0;
+  if (was.todo?.length) {
+    if (!(version = await finishLots(was, version))) return true;
+    was = { lots: was.lots };
+  }
+  const trades = new Map((await callSheetStore.list("trades")).flatMap((r): [string, CoachTrade][] => {
     try {
       return [[r.id, { ...(JSON.parse(r.body) as CoachTrade), id: r.id }]];
     } catch {
       return [];
     }
   }));
-  const was = row ? (JSON.parse(row.body) as AstekzLots) : { lots: [] };
-  if (!Array.isArray(was.lots)) throw new Error(`meta/${LOTS} is not readable`);
-  // A read that came back empty is not an empty sheet: begun anew from it, every buy would be written, and sent, again.
-  if (row ? was.lots.some((l) => l.left > 0) && !trades.size : Array.from(trades.values()).some((t) => t.source === ASTEKZ_SOURCE)) throw new Error("the Call Sheet could not be read");
-  const history = kept.flatMap((r) => snapOf(r.body));
-  const { lots, writes } = astekzCalls(was, history[history.length - 1] ?? null, next, history, trades, ASTEKZ_PAGE);
-  const all: CallWrite[] = [...writes];
-  // His name, beside the coaches'. Only added to a list that was read.
+  // A sheet with no trades at all is not in use, or was not read: left for the next hour.
+  if (!trades.size) return false;
+  // A record missing beside its trades is not begun anew: every buy would be sent again.
+  if (!row && Array.from(trades.values()).some((t) => t.source === ASTEKZ_SOURCE)) throw new Error(`meta/${LOTS} could not be read`);
+  const { lots, unsettled } = astekzCalls(was, next, kept.flatMap((r) => snapOf(r.body)), trades, ASTEKZ_PAGE);
+  if (JSON.stringify(lots) === JSON.stringify(was)) return unsettled;
+  const saved = await callSheetStore.setAt("meta", LOTS, version, JSON.stringify(lots), new Date().toISOString());
+  if (!saved) return true;
+  if (!lots.todo) return unsettled;
+  // The name, beside the coaches'. Only added to a list that was read.
+  const names = await callSheetStore.get("meta", "sources", true);
   const sources = names ? (JSON.parse(names.body) as { sources?: Record<string, unknown> }).sources : null;
-  if (writes.length && sources && !sources[ASTEKZ_SOURCE]) all.unshift({ op: "update", collection: "meta", id: "sources", data: { sources: { ...sources, [ASTEKZ_SOURCE]: { name: "Astekz", short: "ASTK", group: "Independent" } } } });
-  // The record last: stopped in between, the next read writes the same trades under the same names.
-  if (JSON.stringify(lots) !== JSON.stringify(was)) all.push({ op: "set", collection: "meta", id: LOTS, data: { ...lots } });
-  if (all.length) await applyCallWrites(all);
-  return writes.length;
+  if (sources && !sources[ASTEKZ_SOURCE]) await applyCallWrites([{ op: "update", collection: "meta", id: "sources", data: { sources: { ...sources, [ASTEKZ_SOURCE]: { name: "Astekz", short: "ASTK", group: "Independent" } } } }]);
+  await finishLots(lots, saved);
+  return unsettled;
 }
 
 let reading: Promise<{ ok: boolean; error: string | null }> | null = null;
@@ -113,6 +138,9 @@ let reading: Promise<{ ok: boolean; error: string | null }> | null = null;
  */
 let lastGoodAt = 0;
 let retryNotBefore = 0;
+/** The last read showed a change that counts once a second one shows it too, or could not write one down: read again soon. */
+let unsettled = false;
+const AGAIN_MS = 10 * 60_000;
 
 /** Read and keep today's snapshot; a failure is recorded and nothing stored is touched. One at a time. */
 export function refreshAstekz(now = Date.now()): Promise<{ ok: boolean; error: string | null }> {
@@ -127,7 +155,7 @@ export function refreshAstekz(now = Date.now()): Promise<{ ok: boolean; error: s
       lastGoodAt = now;
       retryNotBefore = 0;
       // The read stands whatever comes of this: the next one catches up with what was not written.
-      if ((process.env.ASTEKZ_CALLS ?? "on").toLowerCase() !== "off") await followAstekz(snap, kept).catch((err) => console.error(`[astekz] calls: ${String(err?.message ?? err).slice(0, 240)}`));
+      if ((process.env.ASTEKZ_CALLS ?? "on").toLowerCase() !== "off") unsettled = await followAstekz(snap, kept).catch((err) => (console.error(`[astekz] calls: ${String(err?.message ?? err).slice(0, 240)}`), true));
       return { ok: true, error: null };
     } catch (err: any) {
       const error = String(err?.message ?? err).slice(0, 240);
@@ -146,7 +174,7 @@ export function refreshAstekz(now = Date.now()): Promise<{ ok: boolean; error: s
 /** The clock's tick: a read once the last good one is an hour old, and not within the hour of a failed attempt. */
 export async function astekzTick(now = Date.now()): Promise<boolean> {
   if (!astekzEnabled() || reading) return false;
-  const due = (at: number) => now - at >= everyMs();
+  const due = (at: number) => now - at >= (unsettled ? Math.min(AGAIN_MS, everyMs()) : everyMs());
   if (!due(lastGoodAt) || now < retryNotBefore) return false;
   const days = await astekzStore.all(1);
   const stored = days[0] ? new Date(days[0].at).getTime() : 0;

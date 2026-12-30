@@ -4,16 +4,15 @@
  * it or leave it by their own rules.
  *
  * The page lists amounts, not orders, so each read is held against the buys already written down (`AstekzLots`), not
- * against the read before: one that failed, or whose trades could not be saved, is caught up with by the next. That
- * record is its own: a trade the owner deleted, or one closed at its stop here while the page still holds the coin,
- * is not written a second time.
+ * against the read before: one that failed is caught up with by the next. That record is its own: a trade the owner
+ * deleted, or one closed at its stop here while the page still holds the coin, is not written a second time.
  *
- * Nothing is done on one odd read. A change counts once cash moved by about as much the other way, or once a second
- * read shows the same amount.
+ * A change counts once two reads in a row, minutes apart, show the same amount: an old copy of the page, or a row missing from it for
+ * a moment, buys and sells nothing. `unsettled` asks for that second read soon.
  */
-import type { AstekzHolding, AstekzSnapshot } from "./astekz";
+import type { AstekzSnapshot } from "./astekz";
 import type { CallWrite } from "./call-sheet";
-import { initialStop, tradeEvents } from "./call-sheet-trades";
+import { initialStop, tradeEvents, type TradeEvent } from "./call-sheet-trades";
 import type { CoachTrade } from "./call-sheet-view";
 
 export const ASTEKZ_SOURCE = "astekz";
@@ -21,12 +20,12 @@ export const ASTEKZ_SOURCE = "astekz";
 export const ASTEKZ_STOP = 0.25;
 /** Amounts nearer than this are the same: the page rounds. */
 const SAME = 0.01;
-/** How far cash may be from what the buys and sales come to, as a share of them. */
-const CASH_OFF = 0.1;
-/** What an addition cost is read off the page's total cost, unless that is this far from the price: then the price. */
-const COST_OFF = 0.3;
+/** Reads nearer in time than this are one look at the page: two servers during a deploy, or the button pressed twice. */
+const APART_MS = 5 * 60_000;
+/** What an addition cost is read off the page's total cost, unless that is this far from the price (its cost may not shrink with a sale): then the price. */
+const COST_OFF = 0.1;
 
-/** One buy: how much, how much of it is still held, and what it cost. `id` is its trade. */
+/** One buy: how much, how much of it is still held, and what that cost. `id` is its trade. */
 export interface AstekzLot {
   id: string;
   ticker: string;
@@ -34,37 +33,34 @@ export interface AstekzLot {
   left: number;
   costUsd: number;
 }
+/** What a read does to one trade: a new one (`set`), or `data` and one more event on one there is. Done twice, it is done once (`astekzWrite`). */
+export type AstekzStep = { id: string; set: Record<string, unknown> } | { id: string; data: Record<string, unknown>; event: TradeEvent };
 export interface AstekzLots {
   lots: AstekzLot[];
+  /** Of the last change, what is still to be written on the sheet. Saved with the record in one go, and done before anything else. */
+  todo?: AstekzStep[];
 }
 
 const near = (a: number, b: number) => Math.abs(a - b) <= SAME * Math.max(a, b);
 const six = (x: number) => Number(x.toPrecision(6));
-const held = (s: AstekzSnapshot | null, ticker: string): AstekzHolding | null => s?.holdings.find((h) => !h.cash && h.ticker === ticker) ?? null;
-const cashOf = (s: AstekzSnapshot) => s.holdings.filter((h) => h.cash).reduce((t, h) => t + h.qty, 0);
-const tickersOf = (s: AstekzSnapshot | null) => (s?.holdings ?? []).filter((h) => !h.cash).map((h) => h.ticker);
-
-/** Whether cash moved between two reads by about what the coins bought and sold between them come to. */
-function cashAgrees(prev: AstekzSnapshot | null, next: AstekzSnapshot): boolean {
-  if (!prev) return false;
-  let net = 0;
-  let gross = 0;
-  for (const k of Array.from(new Set([...tickersOf(prev), ...tickersOf(next)]))) {
-    const [a, b] = [held(prev, k), held(next, k)];
-    const d = (b?.qty ?? 0) - (a?.qty ?? 0);
-    if (near(a?.qty ?? 0, b?.qty ?? 0)) continue;
-    const usd = d * (b ?? a)!.priceUsd;
-    net += usd;
-    gross += Math.abs(usd);
+interface Held { qty: number; costUsd: number; priceUsd: number }
+/** What a read holds of each coin, by its ticker in capitals; a coin listed in two rows is one holding. */
+function heldIn(s: AstekzSnapshot | null): Map<string, Held> {
+  const out = new Map<string, Held>();
+  for (const h of s?.holdings ?? []) {
+    if (h.cash || !(h.qty > 0)) continue;
+    const k = h.ticker.toUpperCase();
+    const x = out.get(k);
+    out.set(k, x ? { ...x, qty: x.qty + h.qty, costUsd: x.costUsd + h.costUsd } : { qty: h.qty, costUsd: h.costUsd, priceUsd: h.priceUsd });
   }
-  return gross > 0 && Math.abs(cashOf(next) - cashOf(prev) + net) <= CASH_OFF * gross;
+  return out;
 }
 
 /** When the page first showed this amount: the oldest of the unbroken run of reads that do, up to now. */
 function since(history: AstekzSnapshot[], ticker: string, qty: number, now: string): string {
   let at = now;
   for (let i = history.length - 1; i >= 0; i--) {
-    const h = held(history[i], ticker);
+    const h = heldIn(history[i]).get(ticker);
     if (!h || !near(h.qty, qty)) break;
     at = history[i].at;
   }
@@ -87,45 +83,49 @@ function resultOf(t: CoachTrade, exit: number): number | null {
 }
 
 /**
- * What a read of the page changes: the trades to write, and the record of buys after it. `prev` is the read before,
- * `history` the reads kept until then, oldest first, `trades` the calls there are, by id.
+ * What a read of the page changes: the record of buys after it, with what to write on the sheet in `todo`. `history`
+ * are the reads kept until then, oldest first, `trades` the calls there are, by id.
  */
-export function astekzCalls(was: AstekzLots, prev: AstekzSnapshot | null, next: AstekzSnapshot, history: AstekzSnapshot[], trades: ReadonlyMap<string, CoachTrade>, link: string): { lots: AstekzLots; writes: CallWrite[] } {
+export function astekzCalls(was: AstekzLots, next: AstekzSnapshot, history: AstekzSnapshot[], trades: ReadonlyMap<string, CoachTrade>, link: string): { lots: AstekzLots; unsettled: boolean } {
   const lots = was.lots.map((l) => ({ ...l }));
-  const writes: CallWrite[] = [];
-  const paid = cashAgrees(prev, next);
+  const todo: AstekzStep[] = [];
   const at = next.at;
-  for (const ticker of Array.from(new Set([...lots.filter((l) => l.left > 0).map((l) => l.ticker), ...tickersOf(next)]))) {
-    const h = held(next, ticker);
+  const first = history[history.length - 1];
+  const [before, now] = [heldIn(first ?? null), heldIn(next)];
+  const second = !!first && Date.parse(at) - Date.parse(first.at) >= APART_MS;
+  let unsettled = false;
+  for (const ticker of Array.from(new Set([...lots.filter((l) => l.left > 0).map((l) => l.ticker), ...Array.from(now.keys())]))) {
+    // Not a name anything here could price or trade.
+    if (!/^[A-Z0-9]{1,12}$/.test(ticker)) continue;
+    const h = now.get(ticker);
     const qty = h?.qty ?? 0;
     const on = lots.filter((l) => l.ticker === ticker && l.left > 0);
     const had = on.reduce((x, l) => x + l.left, 0);
-    if (near(qty, had) || !(paid || (prev && near(held(prev, ticker)?.qty ?? 0, qty)))) continue;
+    if (near(qty, had)) continue;
+    if (!second || !near(before.get(ticker)?.qty ?? 0, qty)) {
+      unsettled = true;
+      continue;
+    }
 
-    if (qty > had) {
-      const instrument = ticker.toUpperCase();
-      // Not a name anything here could price or trade.
-      if (!h || !/^[A-Z0-9]{1,12}$/.test(instrument)) continue;
+    if (h && qty > had) {
       const more = qty - had;
       const cost = h.costUsd - on.reduce((x, l) => x + l.costUsd, 0);
       const said = cost > 0 && (!on.length || Math.abs(cost / more / h.priceUsd - 1) <= COST_OFF);
       const entry = six(said ? cost / more : h.priceUsd);
       const opened = since(history, ticker, qty, at);
-      const stem = `${opened.slice(0, 10)}-${ASTEKZ_SOURCE}-${instrument.toLowerCase()}`;
+      const stem = `${opened.slice(0, 10)}-${ASTEKZ_SOURCE}-${ticker.toLowerCase()}`;
       let n = 1;
       while (lots.some((l) => l.id === `${stem}-${n}`)) n++;
       const id = `${stem}-${n}`;
       lots.push({ id, ticker, qty: more, left: more, costUsd: more * entry });
       const stop = six(entry * (1 - ASTEKZ_STOP));
-      writes.push({
-        op: "set",
-        collection: "trades",
+      todo.push({
         id,
-        data: {
-          date: opened.slice(0, 10), source: ASTEKZ_SOURCE, instrument, side: "long", status: "open", tf: "1d", horizon: "swing",
+        set: {
+          date: opened.slice(0, 10), source: ASTEKZ_SOURCE, instrument: ticker, side: "long", status: "open", tf: "1d", horizon: "swing",
           entry, stop, stopInitial: stop, openedAt: opened, postedAt: opened,
           inferred: ["stop", "openedAt", ...(said ? [] : ["entry"])],
-          headline: `${on.length ? "Added" : "Long"} ${instrument} at ${entry}`,
+          headline: `${on.length ? "Added" : "Long"} ${ticker} at ${entry}`,
           note: `Spot, ${on.length ? "added" : "bought"} in the public portfolio.`,
           link, events: [],
         },
@@ -134,7 +134,8 @@ export function astekzCalls(was: AstekzLots, prev: AstekzSnapshot | null, next: 
     }
 
     // Sold, some or all: the same share of every buy still held.
-    const px = six((h ?? held(prev, ticker))?.priceUsd ?? 0);
+    const last = h ?? [...history].reverse().map((s) => heldIn(s).get(ticker)).find(Boolean);
+    const px = last && last.priceUsd > 0 ? { price: six(last.priceUsd) } : {};
     const keep = qty / had;
     for (const l of on) {
       const cut = l.left * (1 - keep);
@@ -143,22 +144,29 @@ export function astekzCalls(was: AstekzLots, prev: AstekzSnapshot | null, next: 
       const t = trades.get(l.id);
       // Deleted by the owner, or over here already (its stop was reached): only the record moves on.
       if (!t || t.status !== "open") continue;
-      const exit = px > 0 ? px : null;
-      const events = Array.isArray(t.events) ? t.events : [];
       if (qty > 0) {
+        // Of the whole buy, as a coach's own share is.
         const pct = Math.round((cut / l.qty) * 10_000) / 100;
-        writes.push({ op: "update", collection: "trades", id: l.id, data: { events: [...events, { at, kind: "tp", pct, ...(exit ? { price: exit } : {}), text: `sold ${Math.round((1 - keep) * 100)}% of what was held`, link }] } });
+        todo.push({ id: l.id, data: {}, event: { at, kind: "tp", pct, ...px, text: `sold ${Math.round((1 - keep) * 100)}% of what was held`, link } });
         continue;
       }
-      const r = exit ? resultOf(t, exit) : null;
-      writes.push({
-        op: "update",
-        collection: "trades",
+      const r = px.price ? resultOf(t, px.price) : null;
+      todo.push({
         id: l.id,
-        data: { status: r == null || r === 0 ? "closed" : r > 0 ? "win" : "loss", closedAt: at, resolvedBy: "portfolio", ...(exit ? { exit } : {}), ...(r == null ? {} : { r }), events: [...events, { at, kind: "close", ...(exit ? { price: exit } : {}), text: "sold all", link }] },
+        data: { status: r == null || r === 0 ? "closed" : r > 0 ? "win" : "loss", closedAt: at, resolvedBy: "portfolio", ...(px.price ? { exit: px.price } : {}), ...(r == null ? {} : { r }) },
+        event: { at, kind: "close", ...px, text: "sold all", link },
       });
     }
   }
-  // Sold ones go, but for the names they used: a day's second buy of the same coin is a trade of its own.
-  return { lots: { lots: [...lots.filter((l) => l.left > 0), ...lots.filter((l) => !(l.left > 0)).slice(-100)] }, writes };
+  // Sold ones stay a while for the names they used: a day's second buy of the same coin is a trade of its own.
+  return { lots: { lots: [...lots.filter((l) => l.left > 0), ...lots.filter((l) => !(l.left > 0)).slice(-100)], ...(todo.length ? { todo } : {}) }, unsettled };
+}
+
+/** One step as a write on the trade as it is now (`t`), or null when it is done already, or the trade is gone or over. */
+export function astekzWrite(step: AstekzStep, t: CoachTrade | null): CallWrite | null {
+  if ("set" in step) return t ? null : { op: "set", collection: "trades", id: step.id, data: step.set };
+  if (!t || t.status !== "open") return null;
+  const events = Array.isArray(t.events) ? (t.events as TradeEvent[]) : [];
+  if (events.some((e) => e?.at === step.event.at && e.kind === step.event.kind)) return null;
+  return { op: "update", collection: "trades", id: step.id, data: { ...step.data, events: [...events, step.event] } };
 }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ASTEKZ_SOURCE, astekzCalls, type AstekzLots } from "../shared/astekz-calls";
+import { ASTEKZ_SOURCE, astekzCalls, astekzWrite, type AstekzLots } from "../shared/astekz-calls";
 import type { AstekzSnapshot } from "../shared/astekz";
 import type { CoachTrade } from "../shared/call-sheet-view";
 import { proprJudge, type ProprBook } from "../shared/propr";
@@ -19,125 +19,200 @@ function run(reads: AstekzSnapshot[], touch: (sheet: Map<string, CoachTrade>, i:
   let lots: AstekzLots = { lots: [] };
   const sheet = new Map<string, CoachTrade>();
   const wrote: number[] = [];
+  const asked: boolean[] = [];
   reads.forEach((next, i) => {
-    const got = astekzCalls(lots, reads[i - 1] ?? null, next, reads.slice(0, i), sheet, LINK);
-    lots = got.lots;
-    wrote.push(got.writes.length);
-    for (const w of got.writes) sheet.set(w.id, { ...(w.op === "update" ? sheet.get(w.id) : {}), ...w.data, id: w.id } as CoachTrade);
+    const got = astekzCalls(lots, next, reads.slice(0, i), sheet, LINK);
+    const { todo = [], ...rest } = got.lots;
+    lots = rest;
+    wrote.push(todo.length);
+    asked.push(got.unsettled);
+    // Each step twice, as after a restart half way.
+    for (const step of [...todo, ...todo]) {
+      const w = astekzWrite(step, sheet.get(step.id) ?? null);
+      if (w) sheet.set(w.id, { ...(w.op === "update" ? sheet.get(w.id) : {}), ...w.data, id: w.id } as CoachTrade);
+    }
     touch(sheet, i);
   });
-  return { lots, sheet, wrote };
+  return { lots, sheet, wrote, asked };
 }
 const T = (h: number, d = 10) => new Date(Date.UTC(2026, 10, d, h)).toISOString();
+const SOL: Held = ["SOL", 100, 10_000, 100];
+const ID = "2026-11-10-astekz-sol-1";
+/** Each state of the page read twice, an hour apart, from 01:00. */
+const twice = (...states: [cash: number, ...held: Held[]][]) => states.flatMap(([cash, ...held], i) => [snap(T(2 * i + 1), cash, ...held), snap(T(2 * i + 2), cash, ...held)]);
 
 describe("the Astekz portfolio as calls", () => {
-  it("writes a buy at what was paid, with a stop worked out", () => {
-    const { sheet } = run([snap(T(1), 100_000), snap(T(2), 90_000, ["SOL", 100, 10_000, 101])]);
-    const t = sheet.get("2026-11-10-astekz-sol-1")!;
-    expect(t).toMatchObject({ source: ASTEKZ_SOURCE, instrument: "SOL", side: "long", status: "open", entry: 100, stop: 75, stopInitial: 75, postedAt: T(2), horizon: "swing" });
+  it("writes a buy at what was paid once a second read shows it, dated from the first, with a stop worked out", () => {
+    const { sheet, wrote, asked } = run(twice([100_000], [90_000, ["SOL", 100, 10_000, 101]]));
+    expect(wrote).toEqual([0, 0, 0, 1]);
+    expect(asked).toEqual([false, false, true, false]);
+    const t = sheet.get(ID)!;
+    expect(t).toMatchObject({ source: ASTEKZ_SOURCE, instrument: "SOL", side: "long", status: "open", entry: 100, stop: 75, stopInitial: 75, postedAt: T(3), horizon: "swing" });
     expect(t.inferred).toContain("stop");
     expect(t.inferred).not.toContain("entry");
   });
 
-  it("waits for a second read where cash did not move, and dates the buy from the first", () => {
-    const { sheet, wrote } = run([snap(T(1), 100_000), snap(T(2), 100_000, ["SOL", 100, 10_000, 100]), snap(T(3), 100_000, ["SOL", 100, 10_000, 100])]);
-    expect(wrote).toEqual([0, 0, 1]);
-    expect(sheet.get("2026-11-10-astekz-sol-1")!.postedAt).toBe(T(2));
+  it("does nothing on one read that misses a coin, nor on one old copy of the page after a sale", () => {
+    const missed = run([...twice([100_000], [90_000, SOL]), snap(T(5), 90_000), snap(T(6), 90_000, SOL), snap(T(7), 90_000, SOL)]);
+    expect(missed.wrote).toEqual([0, 0, 0, 1, 0, 0, 0]);
+    expect(missed.sheet.get(ID)!.status).toBe("open");
+    const stale = run([...twice([100_000], [90_000, SOL], [100_000]), snap(T(7), 90_000, SOL), snap(T(8), 100_000)]);
+    expect(stale.wrote).toEqual([0, 0, 0, 1, 0, 1, 0, 0]);
+    expect(stale.sheet.size).toBe(1);
   });
 
-  it("does not sell on one read that misses a coin", () => {
-    const sol: Held = ["SOL", 100, 10_000, 100];
-    const { sheet, wrote } = run([snap(T(1), 100_000), snap(T(2), 90_000, sol), snap(T(3), 90_000), snap(T(4), 90_000, sol)]);
-    expect(wrote).toEqual([0, 1, 0, 0]);
-    expect(sheet.get("2026-11-10-astekz-sol-1")!.status).toBe("open");
+  it("takes two reads within minutes for one look at the page", () => {
+    const { wrote, asked } = run([snap(T(1), 100_000), snap(T(2), 90_000, SOL), snap("2026-11-10T02:00:20.000Z", 90_000, SOL), snap("2026-11-10T02:10:00.000Z", 90_000, SOL)]);
+    expect(wrote).toEqual([0, 0, 0, 1]);
+    expect(asked).toEqual([false, true, true, false]);
   });
 
   it("dates what was held before this began from the day it first showed", () => {
-    const old: Held = ["SOL", 100, 10_000, 100];
-    const reads = [snap(T(1, 1), 100_000), snap(T(1, 2), 90_000, old), snap(T(1, 3), 90_000, old)];
-    const got = astekzCalls({ lots: [] }, reads[2], snap(T(1, 4), 90_000, old), reads, new Map(), LINK);
-    expect(got.writes.map((w) => w.id)).toEqual(["2026-11-02-astekz-sol-1"]);
-    expect(got.writes[0].data!.postedAt).toBe(T(1, 2));
+    const reads = [snap(T(1, 1), 100_000), snap(T(1, 2), 90_000, SOL), snap(T(1, 3), 90_000, SOL)];
+    const { todo } = astekzCalls({ lots: [] }, snap(T(1, 4), 90_000, SOL), reads, new Map(), LINK).lots;
+    expect(todo).toMatchObject([{ id: "2026-11-02-astekz-sol-1", set: { postedAt: T(1, 2) } }]);
   });
 
   it("makes an addition a trade of its own at its own price, trims both, and closes both", () => {
-    const { sheet, lots } = run([
-      snap(T(1), 100_000),
-      snap(T(2), 90_000, ["SOL", 100, 10_000, 100]),
-      snap(T(3), 82_000, ["SOL", 200, 18_000, 80]),
-      snap(T(4), 94_000, ["SOL", 100, 9_000, 120]),
-      snap(T(5), 105_000),
-    ]);
-    const [a, b] = [sheet.get("2026-11-10-astekz-sol-1")!, sheet.get("2026-11-10-astekz-sol-2")!];
+    const { sheet, lots } = run(twice([100_000], [90_000, SOL], [82_000, ["SOL", 200, 18_000, 80]], [94_000, ["SOL", 100, 9_000, 120]], [105_000]));
+    const [a, b] = [sheet.get(ID)!, sheet.get("2026-11-10-astekz-sol-2")!];
     expect(b).toMatchObject({ entry: 80, stop: 60 });
-    expect(a.events).toMatchObject([{ kind: "tp", pct: 50, price: 120, at: T(4) }, { kind: "close", at: T(5) }]);
-    // Half at 120 and half at the last price it was seen at, 120: +20 over a risk of 25, and +40 over 20.
+    expect(a.events).toMatchObject([{ kind: "tp", pct: 50, price: 120, at: T(8) }, { kind: "close", at: T(10) }]);
+    // All of it at 120, the last price it was seen at: +20 over a risk of 25, and +40 over 20.
     expect(a).toMatchObject({ status: "win", exit: 120, r: 0.8 });
     expect(b).toMatchObject({ status: "win", r: 2 });
     expect(lots.lots.every((l) => l.left === 0)).toBe(true);
   });
 
+  it("counts every part sold as a share of the whole buy", () => {
+    const { sheet } = run(twice([100_000], [90_000, SOL], [95_000, ["SOL", 50, 5_000, 100]], [97_500, ["SOL", 25, 2_500, 100]]));
+    expect((sheet.get(ID)!.events as { pct: number }[]).map((e) => e.pct)).toEqual([50, 25]);
+  });
+
+  it("prices an addition by the market where the page's cost did not shrink with a sale", () => {
+    const { sheet } = run(twice([100_000], [90_000, SOL], [92_000, ["SOL", 80, 10_000, 100]], [84_000, ["SOL", 160, 20_000, 100]]));
+    expect(sheet.get("2026-11-10-astekz-sol-2")).toMatchObject({ entry: 100, stop: 75, inferred: ["stop", "openedAt", "entry"] });
+    // And by the page where it did: 80 more for 7,600.
+    const shrunk = run(twice([100_000], [90_000, SOL], [92_000, ["SOL", 80, 8_000, 100]], [84_400, ["SOL", 160, 15_600, 97]]));
+    expect(shrunk.sheet.get("2026-11-10-astekz-sol-2")).toMatchObject({ entry: 95 });
+  });
+
+  it("takes a coin in two rows, or spelt another way, for the one holding", () => {
+    const { wrote } = run(twice([100_000], [90_000, SOL], [90_000, ["Sol", 40, 4_000, 100], ["SOL", 60, 6_000, 100]]));
+    expect(wrote).toEqual([0, 0, 0, 1, 0, 0]);
+  });
+
   it("writes nothing again for a trade that ended here, or was deleted, while the coin is still held", () => {
-    const sol: Held = ["SOL", 100, 10_000, 100];
-    const reads = [snap(T(1), 100_000), snap(T(2), 90_000, sol), snap(T(3), 90_000, sol), snap(T(4), 100_000)];
-    const stopped = run(reads, (s, i) => void (i === 1 && Object.assign(s.get("2026-11-10-astekz-sol-1")!, { status: "loss", r: -1 })));
-    expect(stopped.wrote).toEqual([0, 1, 0, 0]);
-    expect(stopped.sheet.get("2026-11-10-astekz-sol-1")).toMatchObject({ status: "loss", r: -1 });
-    expect(run(reads, (s) => s.clear()).wrote).toEqual([0, 1, 0, 0]);
+    const reads = twice([100_000], [90_000, SOL], [90_000, SOL], [100_000]);
+    const stopped = run(reads, (s, i) => void (i === 3 && Object.assign(s.get(ID)!, { status: "loss", r: -1 })));
+    expect(stopped.wrote).toEqual([0, 0, 0, 1, 0, 0, 0, 0]);
+    expect(stopped.sheet.get(ID)).toMatchObject({ status: "loss", r: -1 });
+    expect(run(reads, (s) => s.clear()).wrote).toEqual([0, 0, 0, 1, 0, 0, 0, 0]);
   });
 
   it("gives a coin bought back the same day a trade of its own", () => {
-    const sol: Held = ["SOL", 100, 10_000, 100];
-    const { sheet } = run([snap(T(1), 100_000), snap(T(2), 90_000, sol), snap(T(3), 100_000), snap(T(4), 90_000, sol)]);
-    expect(Array.from(sheet.keys())).toEqual(["2026-11-10-astekz-sol-1", "2026-11-10-astekz-sol-2"]);
+    const { sheet } = run(twice([100_000], [90_000, SOL], [100_000], [90_000, SOL]));
+    expect(Array.from(sheet.keys())).toEqual([ID, "2026-11-10-astekz-sol-2"]);
     expect(sheet.get("2026-11-10-astekz-sol-2")!.status).toBe("open");
   });
 
   it("is a trade Propr takes at half size while price is near what was paid, and not one held for weeks", () => {
-    const { sheet } = run([snap(T(1), 100_000), snap(T(2), 90_000, ["SOL", 100, 10_000, 101])]);
-    const t = sheet.get("2026-11-10-astekz-sol-1")!;
+    const t = run(twice([100_000], [90_000, ["SOL", 100, 10_000, 101]])).sheet.get(ID)!;
     const book: ProprBook = { openRisk: 0, margin: 0, day: 0, sides: new Map() };
     const judge = (mid: number, at: string) => proprJudge(t, { coin: "SOL", szDecimals: 2, mid }, 25_000, book, Date.parse(at));
-    const { ticket, why } = judge(101, T(3));
+    const { ticket, why } = judge(101, T(4));
     expect(why).toBeNull();
     expect(ticket).toMatchObject({ side: "long", stop: 75, target: null, market: true });
     expect(ticket!.risk).toBeGreaterThan(48);
     expect(ticket!.risk).toBeLessThanOrEqual(50.01);
-    expect(judge(110, T(3)).why).toBe("price has left the entry");
-    expect(judge(101, T(3, 20)).why).toBe("seen too late");
+    expect(judge(110, T(4)).why).toBe("price has left the entry");
+    expect(judge(101, T(4, 20)).why).toBe("seen too late");
   });
 });
 
 describe.skipIf(!process.env.DATABASE_URL)("on the Call Sheet", () => {
+  const sheet = async () => (await import("../server/storage")).callSheetStore;
   const clear = async () => {
-    const { callSheetStore, initSchema } = await import("../server/storage");
-    await initSchema();
-    for (const r of await callSheetStore.list("trades")) await callSheetStore.remove("trades", r.id);
-    for (const id of ["astekzLots", "sources"]) await callSheetStore.remove("meta", id);
+    await (await import("../server/storage")).initSchema();
+    const store = await sheet();
+    for (const r of await store.list("trades")) await store.remove("trades", r.id);
+    for (const id of ["astekzLots", "sources"]) await store.remove("meta", id);
   };
-  beforeEach(clear);
+  beforeEach(async () => {
+    await clear();
+    await (await sheet()).set("trades", "a-1", JSON.stringify({ source: "a", instrument: "BTC", status: "win" }), T(0));
+  });
   afterEach(clear);
-  const sol: Held = ["SOL", 100, 10_000, 100];
-  const body = (s: AstekzSnapshot) => ({ body: JSON.stringify(s) });
+  const doc = async (c: string, id: string) => JSON.parse((await (await sheet()).get(c, id, true))!.body);
+  /** One read after others, as the hourly read does it. */
+  const follow = async (reads: AstekzSnapshot[]) => (await import("../server/astekz")).followAstekz(reads[reads.length - 1], reads.slice(0, -1).map((s) => ({ body: JSON.stringify(s) })));
+  const reads = twice([100_000], [90_000, SOL], [95_000, ["SOL", 50, 5_000, 100]], [100_000]);
+  const upTo = async (n: number, from = 1) => {
+    for (let i = from; i <= n; i++) await follow(reads.slice(0, i));
+  };
 
-  it("saves the trade, his name beside the coaches', and the record, once", async () => {
-    const { callSheetStore } = await import("../server/storage");
-    const { followAstekz } = await import("../server/astekz");
-    await callSheetStore.set("meta", "sources", JSON.stringify({ sources: { a: { name: "A coach" } } }), T(0));
-    const [before, bought] = [snap(T(1), 100_000), snap(T(2), 90_000, sol)];
-    expect(await followAstekz(bought, [body(before)])).toBe(1);
-    expect(await followAstekz(snap(T(3), 90_000, sol), [body(bought)])).toBe(0);
-    expect((await callSheetStore.list("trades")).map((r) => r.id)).toEqual(["2026-11-10-astekz-sol-1"]);
-    expect(Object.keys(JSON.parse((await callSheetStore.get("meta", "sources", true))!.body).sources)).toEqual(["a", ASTEKZ_SOURCE]);
-    expect(await followAstekz(snap(T(4), 100_500), [body(snap(T(3), 90_000, sol))])).toBe(1);
-    expect(JSON.parse((await callSheetStore.get("trades", "2026-11-10-astekz-sol-1", true))!.body)).toMatchObject({ status: "closed", exit: 100, resolvedBy: "portfolio" });
+  it("saves the trade, the name beside the coaches', and the record, once", async () => {
+    await (await sheet()).set("meta", "sources", JSON.stringify({ sources: { a: { name: "A coach" } } }), T(0));
+    await upTo(4);
+    expect(await follow([...reads.slice(0, 4), snap(T(5), 90_000, SOL)])).toBe(false);
+    expect((await (await sheet()).list("trades")).map((r) => r.id)).toEqual([ID, "a-1"]);
+    expect(Object.keys((await doc("meta", "sources")).sources)).toEqual(["a", ASTEKZ_SOURCE]);
+    await upTo(8, 5);
+    const t = await doc("trades", ID);
+    expect(t).toMatchObject({ status: "closed", exit: 100, resolvedBy: "portfolio" });
+    expect(t.events.map((e: { kind: string }) => e.kind)).toEqual(["tp", "close"]);
+    expect((await doc("meta", "astekzLots")).todo).toBeUndefined();
   });
 
-  it("begins nothing anew when its record is gone but its trades are there", async () => {
-    const { callSheetStore } = await import("../server/storage");
-    const { followAstekz } = await import("../server/astekz");
-    await followAstekz(snap(T(2), 90_000, sol), [body(snap(T(1), 100_000))]);
-    await callSheetStore.remove("meta", "astekzLots");
-    await expect(followAstekz(snap(T(3), 90_000, sol), [body(snap(T(2), 90_000, sol))])).rejects.toThrow(/could not be read/);
+  it("cut short after any save, does the same steps at the next read and no others", async () => {
+    const store = await sheet();
+    const set = store.set;
+    const fail = (n: number) => {
+      store.set = async (c: string, ...rest: [string, string, string]) => {
+        if (c === "trades" && n-- <= 0) throw new Error("dropped");
+        return set.call(store, c, ...rest);
+      };
+    };
+    try {
+      await upTo(3);
+      fail(0);
+      await expect(follow(reads.slice(0, 4))).rejects.toThrow("dropped");
+      store.set = set;
+      await follow([...reads.slice(0, 4), snap(T(5), 90_000, SOL)]);
+      expect(await doc("trades", ID)).toMatchObject({ status: "open", postedAt: T(3) });
+
+      // The part sold is on the trade, but the record could not be cleared.
+      await follow(reads.slice(0, 5));
+      const setAt = store.setAt;
+      let calls = 0;
+      store.setAt = async (...a) => {
+        if (++calls === 2) throw new Error("dropped");
+        return setAt.apply(store, a);
+      };
+      await expect(follow(reads.slice(0, 6))).rejects.toThrow("dropped");
+      store.setAt = setAt;
+      await follow([...reads.slice(0, 6), snap(T(7), 95_000, ["SOL", 50, 5_000, 100])]);
+      expect((await doc("trades", ID)).events).toMatchObject([{ kind: "tp", pct: 50, at: T(6) }]);
+    } finally {
+      store.set = set;
+    }
+  });
+
+  it("lets one of two servers write a change", async () => {
+    await upTo(5);
+    const other = [...reads.slice(0, 5), snap("2026-11-10T06:00:07.000Z", 95_000, ["SOL", 50, 5_000, 100])];
+    await Promise.all([follow(reads.slice(0, 6)), follow(other), follow(reads.slice(0, 6))]);
+    await follow([...reads.slice(0, 6), snap(T(7), 95_000, ["SOL", 50, 5_000, 100])]);
+    expect((await doc("trades", ID)).events).toHaveLength(1);
+  });
+
+  it("begins nothing anew when its record is gone but its trades are there, nor on an empty sheet", async () => {
+    const store = await sheet();
+    await upTo(4);
+    await store.remove("meta", "astekzLots");
+    await expect(follow(reads.slice(0, 4))).rejects.toThrow(/could not be read/);
+    for (const r of await store.list("trades")) await store.remove("trades", r.id);
+    expect(await follow(reads.slice(0, 4))).toBe(false);
+    expect(await store.get("meta", "astekzLots", true)).toBeNull();
   });
 });

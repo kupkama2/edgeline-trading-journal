@@ -661,6 +661,15 @@ export const callSheetStore = {
     else if (KEPT(collection)) keepDoc(collection, id, { body, version: rows[0].version, updatedAt }, object);
     return rows[0].version;
   },
+  /** Write a document only over the version it was read at (0: only if there is none). The version it has then, or null when another write came first. */
+  async setAt(collection: "meta", id: string, version: number, body: string, updatedAt: string): Promise<number | null> {
+    const rows = version
+      ? await sql<{ version: number }[]>`UPDATE call_sheet_docs SET body = ${body}, version = version + 1, updated_at = ${updatedAt} WHERE collection = ${collection} AND id = ${id} AND version = ${version} RETURNING version`
+      : await sql<{ version: number }[]>`INSERT INTO call_sheet_docs (collection, id, body, version, updated_at) VALUES (${collection}, ${id}, ${body}, 1, ${updatedAt}) ON CONFLICT (collection, id) DO NOTHING RETURNING version`;
+    dropDoc(`${collection}/${id}`);
+    if (rows[0]) bumpGen(collection, id);
+    return rows[0]?.version ?? null;
+  },
   async remove(collection: string, id: string): Promise<boolean> {
     const rows = await sql`DELETE FROM call_sheet_docs WHERE collection = ${collection} AND id = ${id} RETURNING id`;
     bumpGen(collection, id);
