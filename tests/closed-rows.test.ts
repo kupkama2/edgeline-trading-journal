@@ -69,6 +69,9 @@ describe("closed trades on Home", () => {
     // The nearest end counts, in whatever order they come.
     const early = [mine(1, { exitTime: at(NOW - 58 * MIN) })];
     expect(list({ journal: early, propr: [sent("a"), again], coaches: { sub: null, trades: [hl("a", { closedAt: NOW - MIN })] }, with: { "journal:1": { id: "a" } } }).map((r) => (r.places ?? [r]).length).sort()).toEqual([2, 2]);
+    // One that was on all along does not join two that never were at once.
+    const through = { propr: [sent("a", { closedAt: NOW - 90 * MIN, pnl: -100 })], coaches: { sub: null, trades: [hl("a", { closedAt: NOW })] }, journal: [mine(1, { account: "Firm", entryTime: at(NOW - 30 * MIN), exitTime: at(NOW) })], with: { "journal:1": { id: "a" } } };
+    expect(list(through).map((r) => (r.places ?? [r]).length)).toEqual([2, 1]);
     // Five minutes of slack are Ownit's only.
     expect(list({ propr: [sent("a")], coaches: { sub: null, trades: [hl("a", { filledAt: NOW - HOUR + MIN, closedAt: NOW })] } })).toHaveLength(2);
     // So do two at once on one account.
