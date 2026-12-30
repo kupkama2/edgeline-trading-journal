@@ -86,7 +86,7 @@ export const CODE_META: readonly string[] = ["pinegen", "pinepost", "pinepatch",
 
 /** The document a write builds on. A read that came back empty for one that is there would have the write drop all it holds. */
 async function standing(collection: string, id: string): Promise<{ body: string } | null> {
-  const have = await callSheetStore.get(collection, id);
+  const have = (await callSheetStore.get(collection, id)) ?? (await callSheetStore.get(collection, id, true));
   if (!have && (await callSheetStore.has(collection, id))) throw new Error(`${collection}/${id} could not be read`);
   return have;
 }

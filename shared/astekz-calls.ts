@@ -36,6 +36,8 @@ export interface AstekzLot {
   own?: number;
   /** When what is held of the coin last changed here. */
   at?: string;
+  /** The coin's price at the last read that still showed it, noted when one first does not: by the second, that day's row no longer has it. */
+  px?: number;
 }
 /** What a read does to one trade: a new one (`set`), or `data` and one more event on one there is. Done twice, it is done once (`astekzWrite`). */
 export type AstekzStep = { id: string; set: Record<string, unknown> } | { id: string; data: Record<string, unknown>; event: TradeEvent };
@@ -112,6 +114,8 @@ export function astekzCalls(was: AstekzLots, next: AstekzSnapshot, history: Aste
     if (near(qty, had)) continue;
     if (!second || !near(before.get(ticker)?.qty ?? 0, qty)) {
       unsettled = true;
+      const seen = before.get(ticker);
+      if (!h && seen) for (const l of on) l.px = seen.priceUsd;
       continue;
     }
 
@@ -152,8 +156,8 @@ export function astekzCalls(was: AstekzLots, next: AstekzSnapshot, history: Aste
     }
 
     // Sold, some or all: the same share of every buy still held.
-    const last = h ?? [...history].reverse().map((s) => heldIn(s).get(ticker)).find(Boolean);
-    const px = last && last.priceUsd > 0 ? { price: six(last.priceUsd) } : {};
+    const last = h?.priceUsd ?? on[0].px ?? [...history].reverse().map((s) => heldIn(s).get(ticker)).find(Boolean)?.priceUsd;
+    const px = last && last > 0 ? { price: six(last) } : {};
     const keep = qty / had;
     for (const l of on) {
       const cut = l.left * (1 - keep);

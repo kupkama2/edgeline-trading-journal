@@ -153,6 +153,14 @@ describe("the Astekz portfolio as calls", () => {
     expect(daily([...held, snap(T(5), 95_000, half), snap(T(6), 95_000, half), ...back]).map((t) => t.postedAt)).toEqual([T(1, 2), T(15)]);
   });
 
+  it("closes a sold coin at the price it was last seen at that day, not the day before's", () => {
+    const at = (h: number, d: number, priceUsd: number) => snap(T(h, d), 90_000, ["SOL", 100, 10_000, priceUsd]);
+    const [t] = daily([snap(T(1, 1), 100_000), at(1, 2, 100), at(2, 2, 104), at(1, 3, 80), at(9, 3, 62), snap(T(10, 3), 96_200), snap(T(11, 3), 96_200)]);
+    expect(t).toMatchObject({ status: "loss", exit: 62, r: -1.52 });
+    const [day] = daily([snap(T(1, 1), 100_000), at(1, 2, 100), at(2, 2, 130), snap(T(3, 2), 113_000), snap(T(4, 2), 113_000)]);
+    expect(day).toMatchObject({ status: "win", exit: 130, r: 1.2 });
+  });
+
   it("adds small additions up until they are a trade, and sells the right share of each", () => {
     const at = (qty: number): [number, Held] => [200_000 - qty * 100, ["SOL", qty, qty * 100, 100]];
     const { sheet, lots, wrote } = run(twice([200_000], at(100), at(106), at(112), at(56), [200_000]));
@@ -260,12 +268,12 @@ describe.skipIf(!process.env.DATABASE_URL)("on the Call Sheet", () => {
     expect((await doc("trades", ID)).events).toMatchObject([{ kind: "tp", pct: 50 }]);
   });
 
-  it("leaves a trade whole when the read just before the write comes back empty", async () => {
+  it("leaves a trade whole when the reads just before the write come back empty", async () => {
     const store = await sheet();
     const get = store.get;
     await upTo(5);
     let n = 0;
-    store.get = async (c: string, ...rest: [string, boolean?]) => (c === "trades" && ++n === 2 ? null : get.call(store, c, ...rest));
+    store.get = async (c: string, ...rest: [string, boolean?]) => (c === "trades" && ++n > 1 ? null : get.call(store, c, ...rest));
     try {
       await expect(follow(reads.slice(0, 6))).rejects.toThrow(/could not be read/);
     } finally {
