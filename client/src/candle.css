@@ -29,8 +29,6 @@
   --accent-foreground: 44 14% 90%;
   --input: 40 4% 28%;
   --ring: 224 100% 70%;
-  --gain: 152 52% 55%;
-  --loss: 4 80% 66%;
   --link: 224 100% 76%;
   --font-sans: 'Barlow', 'Helvetica Neue', Arial, sans-serif;
   --font-mono: 'Barlow Semi Condensed', 'Barlow', 'Arial Narrow', Arial, sans-serif;
@@ -57,9 +55,17 @@
   }
   & main h2 { font-weight: 600; }
 
-  /* Sheets, not boxes: a panel is a lighter piece of paper with square corners and no line round it. */
-  & .rounded-xl, & .rounded-lg, & .rounded-md { border-radius: 3px; }
-  & .shadcn-card, & .bg-card.border { border-color: transparent; box-shadow: none; }
+  /* Sheets, not boxes: a panel is a lighter piece of paper with square corners. Its line has the paper's own colour,
+     so a card outlined on purpose, a warning or a new one, still shows its outline. */
+  & :is(.rounded-xl, .rounded-lg, .rounded-md, .rounded, .rounded-\[5px\], button.rounded-full.border) { border-radius: 3px; }
+  & .shadcn-card { box-shadow: none; }
+  & [role="dialog"] { background: hsl(var(--card)); }
+  & [role="dialog"] > .shadcn-card { background: transparent; border-color: transparent; }
+  & [role="dialog"]:focus-visible { outline: none; }
+
+  /* Faded money was too faint in small print: the weight already sets it apart. */
+  & .text-loss\/80, & .text-loss\/90 { color: hsl(var(--loss)); }
+  & .text-gain\/80, & .text-gain\/90 { color: hsl(var(--gain)); }
 
   & .text-primary, & a.text-sky-400, & button.text-sky-400, & .text-sky-400 { color: hsl(var(--link)); }
   & [data-layout="focus"] main :is(a, button).text-sky-400 { color: hsl(var(--link)); }
@@ -73,17 +79,31 @@
     --tw-ring-shadow: none;
   }
   & [data-layout="focus"] > aside nav a[aria-current="page"] { box-shadow: inset 3px 0 hsl(var(--foreground)); }
-  & :is([role="tab"][aria-selected="true"], button[aria-pressed="true"]:not(.w-full, .block)):not(.bg-primary) {
+  & :is([role="tab"], button)[aria-selected="true"]:not(.bg-primary),
+  & [role="radio"][aria-checked="true"]:not(.bg-primary),
+  & button[aria-pressed="true"]:not(.w-full, .block, .bg-primary, :has(> svg:only-child)) {
+    /* What stands on the light keeps its meaning in a darker shade: money, sides, small print. */
+    --muted-foreground: 40 4% 34%;
+    --link: 224 90% 46%;
     color: hsl(var(--background));
     background: hsl(var(--foreground));
     border-color: hsl(var(--foreground));
+    box-shadow: none;
   }
-  /* A tool that is on, an icon alone, stays quiet: it sits over the chart. */
+  &:not([data-palette='chart']) :is([role="tab"], [role="radio"], button):is([aria-selected="true"], [aria-checked="true"], [aria-pressed="true"]):not(.w-full, .block, .bg-primary, :has(> svg:only-child)) {
+    --gain: 152 80% 23%;
+    --loss: 4 72% 40%;
+  }
+  &[data-palette='chart'] :is([role="tab"], [role="radio"], button):is([aria-selected="true"], [aria-checked="true"], [aria-pressed="true"]):not(.w-full, .block, .bg-primary, :has(> svg:only-child)) {
+    --gain: 40 95% 27%;
+    --loss: 224 85% 45%;
+  }
+  /* A tool that is on, an icon alone, stays quiet and keeps its own colour: it sits over the chart or in a row. */
   & button[aria-pressed="true"]:has(> svg:only-child) {
-    color: hsl(var(--foreground));
     background: hsl(var(--foreground) / .16);
     border-color: transparent;
   }
+  & main button[aria-expanded="true"]:not(.bg-primary, .w-full, .trade-line) { background: hsl(var(--foreground) / .1); color: hsl(var(--foreground)); }
   & [data-layout="focus"] :is(button[aria-expanded=true]:is([data-testid^="pilot-row-"], [data-testid^="propr-row-"], .trade-line), [data-testid="trading-home"] button[aria-expanded=true]:not([data-fold])) {
     background: hsl(var(--secondary) / .6);
     box-shadow: inset 3px 0 hsl(var(--foreground));
@@ -91,7 +111,12 @@
 
   & [data-layout="focus"] [data-testid="journal-list"] { border-radius: 3px; border-color: transparent; }
   & [data-layout="focus"] [data-testid="journal-list"] .bg-card { border-radius: 0; border-bottom-color: hsl(var(--border)); }
-  & [data-testid="page-today"] :is([data-testid^="today-open-"], [data-testid^="today-waiting-"]) { background: none; }
+  & [data-testid="page-today"] :is(button[data-testid^="today-open-"], button[data-testid^="today-waiting-"], button[data-testid^="today-pair-"]) {
+    background: none;
+    border-color: transparent transparent hsl(var(--border));
+    border-radius: 0;
+  }
+  & [data-testid="page-today"] :is(button[data-testid^="today-open-"], button[data-testid^="today-waiting-"], button[data-testid^="today-pair-"])[aria-pressed="true"] { box-shadow: inset 3px 0 hsl(var(--foreground)); }
   & .stroke-sky-400 { stroke: hsl(var(--foreground)); }
 
   /* The trade as a candle. */
@@ -99,4 +124,10 @@
   & .range-part { height: 2px; border-radius: 0; }
   & .range-move { height: 14px; top: -6px; border-radius: 1px; }
   & .range-mark { width: 3px; height: 20px; top: -9px; border: 0; border-radius: 0; }
+}
+
+/* Its own green and red, unless gold and blue were picked in the theme menu. */
+.dark[data-theme='candle']:not([data-palette='chart']) {
+  --gain: 152 52% 55%;
+  --loss: 4 80% 66%;
 }

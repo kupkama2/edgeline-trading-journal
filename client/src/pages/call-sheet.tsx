@@ -273,7 +273,7 @@ export default function CallSheetPage() {
           {intake?.readerDownAt && <span className="font-medium text-amber-500">Reader offline · </span>}
           Prices {prices ? `${ago(prices.at)}${prices.failed.length ? ` (no feed: ${prices.failed.join(", ")})` : ""}` : prices === null ? "not read yet" : "…"}
         </p>
-        {!tracking && sheet.data?.copy && <RefreshNow copy={sheet.data.copy} />}
+        {sheet.data?.copy && (tracking ? <CallAlertsSwitch /> : <RefreshNow copy={sheet.data.copy} />)}
         <AddPost sources={sheet.ctx.sources} />
         {!tracking && <CopyIndicator />}
         {intake?.counts && (intake.counts.new || intake.counts.failed || intake.counts.unassigned) ? (

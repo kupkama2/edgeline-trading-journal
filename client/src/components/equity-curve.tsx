@@ -23,13 +23,7 @@ export interface EquityPoint {
 
 const W = 800;
 const H = 180;
-/*
- * The right gutter holds the end-of-curve label, so it has to fit the widest
- * thing that label can say. "+35.74R" needed 56px; "+$51,209" does not fit in
- * it and ran off the edge of the chart the moment the page could be read in
- * dollars.
- */
-const PAD = { top: 12, right: 76, bottom: 20, left: 8 };
+const PAD = { top: 12, bottom: 20, left: 8 };
 
 export function EquityCurve({
   points,
@@ -56,7 +50,7 @@ export function EquityCurve({
   const at = (p: EquityPoint) => (denom === "USD" ? p.cumulativePnL : p.cumulativeR);
   const label = (v: number) => (denom === "USD" ? fmtMoney(v) : fmtR(v));
 
-  const right = compact ? PAD.left : PAD.right;
+  const right = PAD.left;
   const geom = useMemo(() => {
     if (points.length < 2) return null;
     const ys = points.map(at);
@@ -94,6 +88,9 @@ export function EquityCurve({
   }
 
   return (
+    /* The end label has a gutter of its own, in pixels: as a share of the picture it was too narrow on a phone.
+       It fits "+$51,209", the widest thing the label says. */
+    <div className={compact ? "" : "pr-[4.5rem]"}>
     <div ref={wrapRef} className="relative" data-testid="equity-curve">
       <svg
         viewBox={`0 0 ${W} ${H}`}
@@ -140,8 +137,8 @@ export function EquityCurve({
 
       </svg>
 
-      {/* Where the account stands now, at the last point. Outside the picture: that one is stretched to the
-          card's width, and text in it was stretched with it. */}
+      {/* Where the account stands now, at the last point. Not in the picture: that one is stretched to the card's
+          width, and text in it was stretched with it. */}
       {!compact && (
         <span
           className="pointer-events-none absolute -translate-y-1/2 whitespace-nowrap font-mono text-[12px] tabular-nums"
@@ -175,6 +172,7 @@ export function EquityCurve({
           {onSelect && <p className="text-muted-foreground">click to open the day</p>}
         </div>
       )}
+    </div>
     </div>
   );
 }

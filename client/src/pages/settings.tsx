@@ -322,6 +322,7 @@ function AccountFeesRow({
             key={k}
             type="button"
             onClick={() => setMode(k)}
+            aria-pressed={mode === k}
             data-testid={`button-fee-mode-${name}-${k}`}
             className={`rounded px-1.5 py-0.5 text-[11px] transition-colors ${
               mode === k
@@ -1691,14 +1692,7 @@ function PublicModeCard() {
             Public mode
           </h2>
           <p className="mt-0.5 max-w-prose text-[12px] leading-snug text-muted-foreground">
-            Withholds every figure in your account's own currency — P&amp;L, fees, 1R, position
-            size in USD, the balances and the equity axis — and leaves the rest of the journal
-            exactly as it is. R, the verdicts, the win rate, the expectancy and the shape of the
-            curve all still read, because none of them say how much money you have.
-          </p>
-          <p className="mt-1.5 text-[12px] leading-snug text-muted-foreground">
-            Nothing is changed or deleted, and the statistics stay in R while it is on. Turn it
-            off and the same numbers are where they were.
+            Hides every amount of money. R, win rate and the shape of the curve stay.
           </p>
         </div>
         <Button

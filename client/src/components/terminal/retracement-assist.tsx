@@ -247,7 +247,7 @@ export function useRetracementAssist(market:string, interval:string, recent:Cand
             const Icon = side === "long" ? ArrowUpRight : ArrowDownRight;
             return <button key={side} type="button" aria-pressed={idea?.side === side}
               className={action+" border aria-pressed:border-primary aria-pressed:bg-primary/10"} onClick={() => begin(side)}>
-              <Icon size={15}/>Looking for {side}
+              <Icon size={15}/><span>Looking for {side}</span>
             </button>;
           })}
         </div>
