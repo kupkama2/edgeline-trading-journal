@@ -51,6 +51,10 @@ describe("public paper call projection", () => {
     expect(JSON.stringify(row)).not.toMatch(/private|source|coach|text|image|2026|10000|10200|9900|12345|24690|https|17\d{8}/);
   });
 
+  it.each(["ZEC", "ES", "NQ"])("leaves out %s, not on the public list", (instrument) => {
+    expect(publicReplay({ ...pos, instrument }, { ...source, trade: { ...trade, instrument } }, null, now)).toBeNull();
+    expect(publicReplay({ ...pos, instrument: "ETH" }, { ...source, trade: { ...trade, instrument: "ETH" } }, null, now)).not.toBeNull();
+  });
   it("preserves price orientation for shorts, with the result in trade direction", () => {
     const short = { ...pos, side: "short", stop0: 10100, target: 9800, exit: 9800, tier: 2, chased: true } as const;
     expect(publicReplay(short, { ...source, trade: { ...trade, side: "short" } }, null, now))
