@@ -10,10 +10,11 @@ export const HOME_FILTERS = ["All", "Personal", "Prop", "Hyperliquid", "Ownit"] 
 export type HomeFilter = (typeof HOME_FILTERS)[number];
 
 export const isProp = (v?: Venue) => v === "propr" || v === "ownit" || v === "firm";
-export function listed(filter: HomeFilter, venue?: Venue): boolean {
-  if (filter === "Personal") return !isProp(venue);
+/** `copied`: whether it is a coach's trade there. His own money is split by it: the coaches' on Hyperliquid, and what is his own. Not told: whether one could be there. */
+export function listed(filter: HomeFilter, venue?: Venue, copied?: boolean): boolean {
+  if (filter === "Personal") return !isProp(venue) && !copied;
   if (filter === "Prop") return isProp(venue);
-  if (filter === "Hyperliquid") return venue === "hl";
+  if (filter === "Hyperliquid") return venue === "hl" && copied !== false;
   return filter === "All" || venue === "ownit";
 }
 

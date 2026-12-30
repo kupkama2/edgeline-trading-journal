@@ -4,6 +4,7 @@ import { openedParts, openedText, opener, type Opener } from "@shared/opened-by"
 import type { Feed } from "./terminal";
 import type { DeskPick } from "./terminal-trade";
 import { placeName } from "./one-trade";
+import { isProp } from "./open-risk";
 import { positionFeed } from "./position-bars";
 import type { Row } from "./home-trade";
 
@@ -29,11 +30,24 @@ function openersOf(p: Row, board?: Pick<Board, "rows">): Opener[] {
     return row ? opener(row.source, true) : own[i] ?? own[0];
   });
 }
-/** The accounts that have a trade on or waiting, in the order they come. */
-export const accountsIn = (rows: Row[]): string[] => Array.from(new Set(rows.flatMap(accountsOf)));
-
-/** Those of one account, or of all. A trade on several accounts is on each of them. */
-export const onAccount = (rows: Row[], account: string | null): Row[] => (account == null ? rows : rows.filter((r) => accountsOf(r).includes(account)));
+export const PERSONAL = "Personal";
+export const COPIED = "Hyperliquid";
+/** Marks what is a coach's trade on Hyperliquid with the owner's own money, whoever sent it. `rows`: all that are open or waiting. A plan of several orders is, filled ones too, when any of them is. */
+export function markCopied(rows: Row[], board?: Pick<Board, "rows">): void {
+  const is = (r: Row) => r.venue === "hl" && openersOf(r, board).some((o) => o.coach);
+  const plans = new Set(rows.flatMap((r) => (r.tradeId && is(r) ? [r.tradeId] : [])));
+  for (const r of rows) r.copied = is(r) || (!!r.tradeId && plans.has(r.tradeId));
+}
+/** Whose trade it is: a coach's on Hyperliquid, the owner's own, or one on an account that is not his money, by that account's name. A trade on several accounts can be in more than one. */
+export const groupsOf = (r: Row): string[] =>
+  Array.from(new Set(placesOf(r).map((p) => (isProp(p.venue) || p.venue === "test" ? accountOf(p.source) : p.copied ? COPIED : PERSONAL))));
+/** The groups that have a trade on or waiting: his own money's first. */
+export function groupsIn(rows: Row[]): string[] {
+  const all = new Set(rows.flatMap(groupsOf));
+  return [...[PERSONAL, COPIED].filter((g) => all.delete(g)), ...Array.from(all)];
+}
+/** Those of one group, or of all. */
+export const inGroup = (rows: Row[], group: string | null): Row[] => (group == null ? rows : rows.filter((r) => groupsOf(r).includes(group)));
 
 /**
  * Without what the card already shows: this market's trades in the journal of the account it trades (`owner`), and

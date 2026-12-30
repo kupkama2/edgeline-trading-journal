@@ -37,7 +37,7 @@ import { COACHES_HL, coachRows, coachTrade, coachesStale, type HlCoachLive } fro
 import { OWNIT, otherIssues, ownitAge, ownitListed, ownitMarked, ownitRows, ownitStale } from "@/lib/ownit-rows";
 import { useFollow } from "@/components/ownit-runner";
 import { AccountLogo, type Venue as Logo } from "@/components/account-logo";
-import { openedOf, openedOn } from "@/lib/trade-list";
+import { markCopied, openedOf, openedOn } from "@/lib/trade-list";
 import { opener } from "@shared/opened-by";
 import { HL_COACH, PROPR_DESK, PROPR_LIVE } from "@/components/propr-act";
 import { livePart } from "@shared/propr-live";
@@ -238,7 +238,8 @@ export function useHomeRows(terminal: boolean) {
   const follow = useFollow(!isPublic);
   const ownit = follow.data && ownitListed(follow.data) ? follow.data : null;
   // Which positions are one trade on several accounts.
-  const board = useQuery<Board>({ queryKey: ["/api/call-sheet/accounts"], enabled: (!!live || !!coaches || !!ownit) && !isPublic, refetchInterval: 15000 });
+  const boarded = (!!live || !!coaches || !!ownit) && !isPublic;
+  const board = useQuery<Board>({ queryKey: ["/api/call-sheet/accounts"], enabled: boarded, refetchInterval: 15000 });
   const journal = useTrades();
   const all = useAllTrades();
   const marks = useMarks(!isPublic && !!all.data?.some((t) => (t.status === "open" || t.status === "pending") && !t.contract?.trim()));
@@ -255,6 +256,8 @@ export function useHomeRows(terminal: boolean) {
   if (all.isError) issues.push("Journal");
   if (own.isError) issues.push("Account settings");
   if (marks.isError) issues.push("Prices");
+  // It says which of his own trades are a coach's.
+  if (boarded && board.isFetched && !board.data) issues.push("Accounts");
   if (propr.isError || (live && (desk.isError || !live.at || Date.now() - live.at > 300000))) issues.push("Propr");
   books.forEach((q, i) => {
     const a = accounts[i];
@@ -373,6 +376,7 @@ export function useHomeRows(terminal: boolean) {
   }
   for (const [rows, n] of [[positions, personalOpen], [orders, personalOrders]] as const)
     for (const row of rows.slice(n)) row.venue = row.source === COACHES_HL ? "hl" : row.source === OWNIT ? "ownit" : "propr";
+  markCopied([...positions, ...orders], board.data);
   // An account that did not answer: its prices are not of now.
   for (const row of positions.slice(personalOpen)) if (row.venue !== "ownit" && issues.includes(row.venue === "hl" ? COACHES_HL : "Propr")) row.old = true;
   const mids = useOrderMids(isPublic ? [] : [...orders, ...positions].flatMap(r => r.coin ? [r.coin] : []));
@@ -409,7 +413,7 @@ export function useHomeRows(terminal: boolean) {
   if ((propr.isError && !propr.data) || (live && desk.isError && !desk.data)) silent.push({ name: "Propr", venue: "propr" });
   // A page of half a day ago is no longer listed: positions that were on it may still be on.
   if ((follow.isError && !follow.data) || (ownit ? !ownit.page : follow.data?.page?.positions.length)) silent.push({ name: OWNIT, venue: "ownit" });
-  return { silent, board: board.data, isPublic, accounts, journal, live, coaches, ownit, positions, orders, issues, loading, /** Nothing to add up yet: no prices, or not told whose money each account is. */ unsummed: marks.isLoading || !settings };
+  return { silent, board: board.data, isPublic, accounts, journal, live, coaches, ownit, positions, orders, issues, loading, /** Nothing to add up yet: no prices, or not told whose each account or trade is. */ unsummed: marks.isLoading || (boarded && !board.isFetched) || !settings };
 }
 
 /** The rows with their exits, the waiting ones as the trades they belong to, and a trade on several accounts as one. */
@@ -436,7 +440,7 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
   const { silent, board, isPublic, accounts, journal, live, coaches, ownit, positions, orders, issues, loading, unsummed } = useHomeRows(terminal);
   const all = [...positions, ...orders];
   const hasProp = !!live || !!ownit || [...all, ...silent].some((r) => listed("Prop", r.venue));
-  const filters = HOME_FILTERS.filter((f) => f === "Hyperliquid" ? coaches || all.some((r) => r.venue === "hl") : f === "Ownit" ? ownit : f === "Prop" ? hasProp : true);
+  const filters = HOME_FILTERS.filter((f) => f === "Hyperliquid" ? coaches || all.some((r) => r.copied) : f === "Ownit" ? ownit : f === "Prop" ? hasProp : true);
   const [chosen, setFilter] = useState<HomeFilter>("All");
   const [openPicked, setOpenPicked] = useState<string>();
   const [waitingPicked, setWaitingPicked] = useState<string>();
@@ -453,13 +457,13 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
   const gaps = journalHealth(personal, Date.now(), fees);
   const stats = aggregate(statTrades(personal));
   const missing = personal.filter((t) => !isReviewed(t));
-  const shown = positions.filter((r) => listed(filter, r.venue));
-  const pendingOrders = orders.filter((r) => listed(filter, r.venue));
+  const shown = positions.filter((r) => listed(filter, r.venue, !!r.copied));
+  const pendingOrders = orders.filter((r) => listed(filter, r.venue, !!r.copied));
   const { open, plans, waiting, unmatched } = bookOf(shown, pendingOrders, board);
   const sums = (["real", "prop"] as const).filter((m) => (m === "prop" ? hasProp && ["All", "Prop", OWNIT].includes(filter) : !["Prop", OWNIT].includes(filter))).map((money) => ({ money, missing: silent.filter((x) => listed(money === "prop" ? "Prop" : "Personal", x.venue) && (listed(filter, x.venue) || x.name === "Journal")).map((x) => x.name), risk: openRisk(open, money), pnl: openPnl(open, money) }));
   const charted = open.some((r) => r.key === openPicked) || waiting.some((r) => r.key === waitingPicked);
   usePositionBars(terminal && !isPublic, shown.map(onChart), plans.map(onChart));
-  const partial = otherIssues(issues.filter((x) => x !== "Prices"), !!ownit);
+  const partial = otherIssues(issues.filter((x) => x !== "Prices" && x !== "Accounts"), !!ownit);
   const old = ownit && ownitAge(ownit);
   const unsure = old ? issues.filter((x) => x !== OWNIT) : issues;
   // The journal follows his own Hyperliquid accounts by their wallets.
