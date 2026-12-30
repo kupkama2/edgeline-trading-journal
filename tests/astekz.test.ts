@@ -106,6 +106,8 @@ describe.skipIf(!process.env.DATABASE_URL)("the daily read", () => {
     const base = `http://127.0.0.1:${(fake.address() as any).port}`;
     process.env.ASTEKZ_WIDGET_URL = `${base}/widget`;
     process.env.COINGECKO_BASE = base;
+    // What it writes on the Call Sheet has tests of its own (astekz-calls.test.ts).
+    process.env.ASTEKZ_CALLS = "off";
     try {
       const { astekzStore, initSchema } = await import("../server/storage");
       await initSchema();
@@ -141,6 +143,7 @@ describe.skipIf(!process.env.DATABASE_URL)("the daily read", () => {
     } finally {
       delete process.env.ASTEKZ_WIDGET_URL;
       delete process.env.COINGECKO_BASE;
+      delete process.env.ASTEKZ_CALLS;
       await new Promise((r) => fake.close(r));
     }
   });

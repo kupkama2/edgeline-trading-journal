@@ -14,13 +14,21 @@
  * one small page and two price calls a time. ASTEKZ_EVERY_MIN sets another
  * pace (never under ten minutes); a failure is retried no sooner than an
  * hour later. ASTEKZ=off turns it off.
+ *
+ * What a read shows bought or sold is written on the Call Sheet as trades
+ * (shared/astekz-calls.ts), where the senders find it like any coach's.
+ * ASTEKZ_CALLS=off leaves the page tracked only.
  */
 import type { Express, Request, Response } from "express";
 import { adminOnly } from "./admin";
-import { astekzStore } from "./storage";
+import { astekzStore, callSheetStore } from "./storage";
+import { applyCallWrites } from "./call-sheet-api";
 import { notifyAll } from "./events";
 import { parseLlamaPrices } from "@shared/portfolio";
 import { astekzChanges, astekzCoinIds, astekzExchangePairs, exchangeKey, parseAstekzWidget, parseExchangeLast, parseSimplePrices, valueAstekz, type AstekzSnapshot } from "@shared/astekz";
+import { ASTEKZ_SOURCE, astekzCalls, type AstekzLots } from "@shared/astekz-calls";
+import type { CallWrite } from "@shared/call-sheet";
+import type { CoachTrade } from "@shared/call-sheet-view";
 
 const WIDGET_URL = process.env.ASTEKZ_WIDGET_URL || "https://astekz.co.uk/portfolio-widget/index.html?embed=1";
 export const ASTEKZ_PAGE = "https://astekz.co.uk/portfolio";
@@ -58,6 +66,41 @@ export async function readAstekz(now = Date.now()): Promise<AstekzSnapshot> {
   return valueAstekz(config, prices, new Date(now).toISOString());
 }
 
+const LOTS = "astekzLots";
+const snapOf = (body: string): AstekzSnapshot[] => {
+  try {
+    return [JSON.parse(body) as AstekzSnapshot];
+  } catch {
+    return [];
+  }
+};
+
+/** Write what a read changed onto the Call Sheet. `kept` are the days stored before it, oldest first. */
+export async function followAstekz(next: AstekzSnapshot, kept: { body: string }[]): Promise<number> {
+  const [row, sheet, names] = await Promise.all([callSheetStore.get("meta", LOTS, true), callSheetStore.list("trades"), callSheetStore.get("meta", "sources", true)]);
+  const trades = new Map(sheet.flatMap((r): [string, CoachTrade][] => {
+    try {
+      return [[r.id, { ...(JSON.parse(r.body) as CoachTrade), id: r.id }]];
+    } catch {
+      return [];
+    }
+  }));
+  const was = row ? (JSON.parse(row.body) as AstekzLots) : { lots: [] };
+  if (!Array.isArray(was.lots)) throw new Error(`meta/${LOTS} is not readable`);
+  // A read that came back empty is not an empty sheet: begun anew from it, every buy would be written, and sent, again.
+  if (row ? was.lots.some((l) => l.left > 0) && !trades.size : Array.from(trades.values()).some((t) => t.source === ASTEKZ_SOURCE)) throw new Error("the Call Sheet could not be read");
+  const history = kept.flatMap((r) => snapOf(r.body));
+  const { lots, writes } = astekzCalls(was, history[history.length - 1] ?? null, next, history, trades, ASTEKZ_PAGE);
+  const all: CallWrite[] = [...writes];
+  // His name, beside the coaches'. Only added to a list that was read.
+  const sources = names ? (JSON.parse(names.body) as { sources?: Record<string, unknown> }).sources : null;
+  if (writes.length && sources && !sources[ASTEKZ_SOURCE]) all.unshift({ op: "update", collection: "meta", id: "sources", data: { sources: { ...sources, [ASTEKZ_SOURCE]: { name: "Astekz", short: "ASTK", group: "Independent" } } } });
+  // The record last: stopped in between, the next read writes the same trades under the same names.
+  if (JSON.stringify(lots) !== JSON.stringify(was)) all.push({ op: "set", collection: "meta", id: LOTS, data: { ...lots } });
+  if (all.length) await applyCallWrites(all);
+  return writes.length;
+}
+
 let reading: Promise<{ ok: boolean; error: string | null }> | null = null;
 
 /*
@@ -78,10 +121,13 @@ export function refreshAstekz(now = Date.now()): Promise<{ ok: boolean; error: s
     const at = new Date(now).toISOString();
     try {
       const snap = await readAstekz(now);
+      const kept = await astekzStore.all();
       await astekzStore.save(at.slice(0, 10), at, JSON.stringify(snap));
       await astekzStore.tried(at, null);
       lastGoodAt = now;
       retryNotBefore = 0;
+      // The read stands whatever comes of this: the next one catches up with what was not written.
+      if ((process.env.ASTEKZ_CALLS ?? "on").toLowerCase() !== "off") await followAstekz(snap, kept).catch((err) => console.error(`[astekz] calls: ${String(err?.message ?? err).slice(0, 240)}`));
       return { ok: true, error: null };
     } catch (err: any) {
       const error = String(err?.message ?? err).slice(0, 240);

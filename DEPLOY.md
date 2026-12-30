@@ -337,12 +337,14 @@ the same day sent twice replaces that day.
   The file's own name has to be passed: the time of the export is read from
   it. Unset, the address answers 404.
 
-**Astekz** is read by the server once a day (UTC) from the public page's
+**Astekz** is read by the server every hour from the public page's
 widget, which lists its own holdings, and priced from CoinGecko, falling
-back to DefiLlama. A read that fails leaves the last good day on screen
-with its date and the reason, and is tried again after an hour. On the free
-plan the server sleeps, so the day's read happens at the first request of
-the day, or on the keep-awake pinger's. `ASTEKZ=off` switches it off.
+back to DefiLlama; one snapshot a day is kept. A read that fails leaves the
+last good one on screen with its date and the reason, and is tried again
+after an hour. `ASTEKZ=off` switches it off. What a read shows bought or
+sold is written on the Call Sheet as trades, which the paper pilot and
+Propr then take by their own rules; `ASTEKZ_CALLS=off` leaves the page
+tracked only.
 If the page is ever rebuilt so that its holdings are no longer in the
 widget's source, the read fails with a message saying so.
 
