@@ -24,6 +24,7 @@ import {
 } from "./hyperliquid";
 import { forgetCandles, pairForTradeAt, readCandlesAt } from "./candles";
 import { chartWindow } from "./chart-window";
+import { Turn } from "./read-turn";
 import { syncHyperliquid } from "./hl-sync";
 import { oneAtATime } from "./venue-sync";
 import { syncBinance } from "./binance-account";
@@ -32,6 +33,7 @@ import { hlAsset, splitHlAsset, venueOfAccount } from "@shared/hyperliquid";
 import {
   binanceSymbolForTrade,
   type Candle,
+  type PairRef,
 } from "@shared/binance";
 
 /**
@@ -54,7 +56,44 @@ const MAX_EXCURSION_READS = 12;
  * marks every minute and a window of candles per trade is far dearer than one quote for everything.
  */
 const EXCURSION_TTL_MS = 5 * 60 * 1000;
-const excursionHeld = new Map<string, { at: number; hi: number | null; lo: number | null }>();
+type Excursion = { at: number; hi: number | null; lo: number | null };
+const excursionHeld = new Map<string, Excursion>();
+const excursionReads = new Map<string, Promise<void>>();
+/** How long the prices wait for those highs and lows. A read still queued at the venue goes on, and is there for the next ask. */
+const EXCURSION_WAIT_MS = 500;
+
+/** The high and low since `from`, read again behind the charts on screen and the orders. One read at a time per trade. */
+function readExcursion(key: string, pair: PairRef, from: number, at: number): Promise<void> {
+  const flying = excursionReads.get(key);
+  if (flying) return flying;
+  const run: Promise<void> = (async () => {
+    const age = at - from;
+    const interval = age <= 2 * 86_400_000 ? "15m" : age <= 30 * 86_400_000 ? "1h" : "4h";
+    const old = excursionHeld.get(key);
+    let held: Excursion = { at, hi: old?.hi ?? null, lo: old?.lo ?? null };
+    try {
+      const read = await readCandlesAt(pair, interval, from, at, 1500, true, false, new Turn("beside"));
+      const bars = read.candles.filter((c) => c.t + BAR_MS[interval] > from);
+      if (bars.length) held = { at, hi: Math.max(...bars.map((c) => c.h)), lo: Math.min(...bars.map((c) => c.l)) };
+    } catch {
+      // No history to read: the bar shows where price is, not where it went.
+    }
+    return held;
+  })().then((held) => {
+    // Everything was asked for again meanwhile: this read is of before that.
+    if (excursionReads.get(key) !== run) return;
+    if (excursionHeld.size > 500) excursionHeld.clear();
+    excursionHeld.set(key, held);
+    excursionReads.delete(key);
+  });
+  excursionReads.set(key, run);
+  return run;
+}
+
+function forgetExcursions(): void {
+  excursionHeld.clear();
+  excursionReads.clear();
+}
 
 /**
  * The last close each stranded pair could be read at, held for a few minutes.
@@ -403,38 +442,29 @@ export function registerMarketRoutes(app: Express): void {
     /*
      * How far each open trade has gone either way since its entry (and each waiting order since it was placed):
      * the high and low of the venue's candles to now, with the live price in. Bars as fine as the age allows;
-     * the reads are cached.
+     * the reads are cached. The prices do not wait for a slow one: what was read last, or nothing, goes with them.
      */
-    await Promise.all(
-      wanted
-        // A trade priced from an old close is on a venue that would not quote it: not one to ask for history.
-        // Waiting orders too, from when they were placed: how near price came to the entry, and how far it ran off.
-        .filter((w) => w.pair && (w.t.status === "open" || w.t.status === "pending") && w.t.entryTime && out[w.t.id] && !out[w.t.id].stale)
-        .slice(0, MAX_EXCURSION_READS)
-        .map(async ({ t, pair }) => {
-          const from = new Date(t.entryTime as unknown as string).getTime();
-          if (!Number.isFinite(from) || from >= at) return;
-          const key = `${t.id}:${from}:${pair!.venue}:${pair!.symbol}`;
-          let held = excursionHeld.get(key);
-          if (!held || at - held.at >= EXCURSION_TTL_MS) {
-            const age = at - from;
-            const interval = age <= 2 * 86_400_000 ? "15m" : age <= 30 * 86_400_000 ? "1h" : "4h";
-            held = { at, hi: null, lo: null };
-            try {
-              const read = await readCandlesAt(pair!, interval, from, at, 1500, true);
-              const bars = read.candles.filter((c) => c.t + BAR_MS[interval] > from);
-              if (bars.length) held = { at, hi: Math.max(...bars.map((c) => c.h)), lo: Math.min(...bars.map((c) => c.l)) };
-            } catch {
-              // No history to read: the bar shows where price is, not where it went.
-            }
-            if (excursionHeld.size > 500) excursionHeld.clear();
-            excursionHeld.set(key, held);
-          }
-          const m = out[t.id];
-          if (held.hi != null) m.hi = Math.max(m.price, held.hi);
-          if (held.lo != null) m.lo = Math.min(m.price, held.lo);
-        }),
-    );
+    const excursions = wanted
+      // A trade priced from an old close is on a venue that would not quote it: not one to ask for history.
+      // Waiting orders too, from when they were placed: how near price came to the entry, and how far it ran off.
+      .filter((w) => w.pair && (w.t.status === "open" || w.t.status === "pending") && w.t.entryTime && out[w.t.id] && !out[w.t.id].stale)
+      .slice(0, MAX_EXCURSION_READS)
+      .map(({ t, pair }) => ({ id: t.id, pair: pair!, from: new Date(t.entryTime as unknown as string).getTime() }))
+      .filter(({ from }) => Number.isFinite(from) && from < at)
+      .map((w) => ({ ...w, key: `${w.id}:${w.from}:${w.pair.venue}:${w.pair.symbol}` }));
+    const due = excursions.filter(({ key }) => at - (excursionHeld.get(key)?.at ?? 0) >= EXCURSION_TTL_MS);
+    if (due.length) {
+      let timer: NodeJS.Timeout | undefined;
+      const late = new Promise<void>((done) => (timer = setTimeout(done, EXCURSION_WAIT_MS)));
+      await Promise.race([Promise.all(due.map((w) => readExcursion(w.key, w.pair, w.from, at))), late]);
+      clearTimeout(timer);
+    }
+    for (const { id, key } of excursions) {
+      const held = excursionHeld.get(key);
+      const m = out[id];
+      if (held?.hi != null) m.hi = Math.max(m.price, held.hi);
+      if (held?.lo != null) m.lo = Math.min(m.price, held.lo);
+    }
 
     res.json(out);
   });
@@ -457,7 +487,7 @@ export function registerMarketRoutes(app: Express): void {
     // prices looked wrong hands back the same held prices.
     forgetRefusals();
     lastReadable.clear();
-    excursionHeld.clear();
+    forgetExcursions();
     // The live series too: a price read again from the venue, not cut from what is held (server/bar-store.ts).
     forgetBars();
     const [cat, hl] = await Promise.all([
@@ -710,7 +740,7 @@ export function registerMarketRoutes(app: Express): void {
       forgetRefusals();
       forgetCandles();
       lastReadable.clear();
-      excursionHeld.clear();
+      forgetExcursions();
     }
     const cat = await ensureCatalogue(force).catch(() => []);
     const hl = await ensureHyperliquid(force).catch(() => []);
