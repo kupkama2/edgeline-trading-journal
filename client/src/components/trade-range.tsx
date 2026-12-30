@@ -1,13 +1,13 @@
 import { priceRange, entryGap, distance, type PriceRange } from "@/lib/price-range";
 
-export function TradeRange({ short, waiting, entries, ...levels }: PriceRange & { short?: boolean; waiting?:boolean; entries?:(number|null)[] }) {
+export function TradeRange({ short, waiting, over, entries, ...levels }: PriceRange & { short?: boolean; /** The trade is closed: `mark` is where it was got out. */ over?: boolean; waiting?:boolean; entries?:(number|null)[] }) {
   const x = priceRange(levels, short, entries);
   if (!x) return <span className="block text-center text-xs text-muted-foreground" title="Insufficient levels">—</span>;
   const pending = waiting || x.entry == null;
-  const beyond = !pending && x.mark!=null && x.target!=null && x.mark>x.target;
+  const beyond = !over && !pending && x.mark!=null && x.target!=null && x.mark>x.target;
   const protectedStop = !pending && x.entry!=null && x.stop!=null && x.stop>=x.entry;
   const stopLabel = protectedStop ? x.stop===x.entry ? "BE" : "SL+" : "SL";
-  const description = [
+  const description = over ? levels.mark == null ? "Exit not known" : `Exit ${distance(levels.mark, levels.entry) ?? "—"} from entry` : [
     beyond && "Price beyond target · fill unconfirmed",
     protectedStop && (x.stop===x.entry ? "Stop at breakeven" : "Stop in profit"),
     levels.mark == null && "Current price unavailable",
