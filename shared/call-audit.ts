@@ -106,7 +106,8 @@ export function proprOutcome(id: string, t: CoachTrade | undefined, doc: LiveRec
     status: trade.state === "done" ? trade.filledAt ? "Closed" : "Unfilled" : trade.state === "open" ? "Filled" : "Order out",
     detail: [trade.ticket.market ? "Market" : "Limit", trade.how, trade.mine?.stop != null && "Your stop", trade.mine?.target != null && "Your target", trade.soft && "Candle-close rule"].filter(Boolean).join(" · "),
     decisionAt:d?.ticket && Date.parse(d.at)===trade.at ? trade.at : undefined,
-    execution:trade.filledAt && trade.fill && trade.fill>0 && trade.ticket.entry>0 && !trade.shared && !trade.ticket.rungs?.length
+    // A market order is priced past the market so that it fills: its price says nothing about the entry.
+    execution:!trade.ticket.market && trade.filledAt && trade.fill && trade.fill>0 && trade.ticket.entry>0 && !trade.shared && !trade.ticket.rungs?.length
       ? {order:trade.ticket.entry,fill:trade.fill,costBps:(trade.ticket.side==="long"?1:-1)*10_000*(trade.fill-trade.ticket.entry)/trade.ticket.entry}
       : undefined,
     recorded:trade.at, filled:trade.filledAt, closed:trade.closedAt,

@@ -45,7 +45,7 @@ describe("call history without hindsight",()=>{
     expect(closedAt(undefined,at(120))).toEqual([]);
   });
   it("separates intake and order waits and ignores incomplete, reversed and archive times",()=>{
-    expect(latency(post,propr).map(([,v])=>v)).toEqual([15000,5000,6000,0,14000]);
+    expect(latency(post,propr).map(([,v])=>v)).toEqual([15000,5000,6000,14000]);
     expect(latency({...post,archived:true},propr)[0][1]).toBeNull();
     expect(latency({...post,finishedAt:iso(14)},propr)[1][1]).toBeNull();
     expect(latency(undefined,propr)[2][1]).toBeNull();
@@ -53,6 +53,7 @@ describe("call history without hindsight",()=>{
     const read=(t:object)=>proprOutcome("t",undefined,{trades:[t]} as never,true,at(100));
     expect(read({...trade,ticket:{...trade.ticket,side:"short"}}).execution?.costBps).toBe(-100);
     expect(read({...trade,shared:true}).execution).toBeUndefined();
+    expect(read({...trade,ticket:{...trade.ticket,market:true}}).execution).toBeUndefined();
     expect(read({...trade,filledAt:undefined}).execution).toBeUndefined();
     expect(read({...trade,ticket:{...trade.ticket,rungs:[{entry:97}]}}).execution).toBeUndefined();
   });

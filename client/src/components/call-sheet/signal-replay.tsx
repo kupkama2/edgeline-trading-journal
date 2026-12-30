@@ -27,7 +27,7 @@ export function HistoryTools({data,record,instrument}:{data:CallAudit;record:Rec
         <DialogContent className="max-h-[90dvh] w-[96vw] max-w-3xl overflow-auto">
           <DialogHeader>
             <DialogTitle>{instrument} · Call replay</DialogTitle>
-            <DialogDescription>Closed candles and timestamped evidence only. Lines show the last parsed coach levels, separate from venue orders.</DialogDescription>
+            <DialogDescription className="sr-only">Closed candles, and what was known at each step.</DialogDescription>
           </DialogHeader>
           <Replay instrument={instrument} steps={steps}/>
         </DialogContent>
@@ -41,7 +41,6 @@ export function HistoryTools({data,record,instrument}:{data:CallAudit;record:Rec
       <dl className="mt-1 grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 tabular-nums">
         {times.map(([name,ms])=><div key={name} className="contents"><dt>{name}</dt><dd>{elapsed(ms)}</dd></div>)}
       </dl>
-      <p className="mt-1">The order record can precede venue submission. Time to fill includes waiting for price. A dash means timing is unavailable.</p>
     </details>}
   </div>;
 }
@@ -67,7 +66,7 @@ function Replay({instrument,steps}:{instrument:string;steps:HistoryStep[]}) {
       <PastChart bars={bars} levels={levels} line={doc.line}/>
       <div className="text-muted-foreground">Last close {when(last.end)} · {num(last.close)}</div>
     </> : <div className="rounded border border-dashed p-6 text-center text-muted-foreground">
-      {read.isLoading ? "Loading candles…" : "No closed bars in this window. Try a longer interval."}
+      {read.isLoading ? "Loading candles…" : read.isError ? "Candles unavailable." : "No closed bars in this window. Try a longer interval."}
     </div>}
     <div className="flex items-center gap-2">
       <button type="button" aria-label="Previous event" className={control} disabled={!cursor} onClick={()=>setIndex(cursor-1)}><ChevronLeft size={17}/></button>

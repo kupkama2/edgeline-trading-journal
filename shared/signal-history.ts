@@ -24,8 +24,7 @@ export function latency(post:SourcePost|undefined, outcome:Outcome) {
     ...(eligible && post.queuedAt ? [["Receipt → requeue",span(received,ready)] as const] : []),
     ["Queue + parse",eligible ? span(ready,finished) : null],
     ["Parsed → decision",eligible && span(ready,finished)!=null ? span(finished,outcome.decisionAt) : null],
-    ["Decision → order record",span(outcome.decisionAt,outcome.recorded)],
-    ["Order record → fill",span(outcome.recorded,outcome.filled)],
+    ["Decision → fill seen",span(outcome.recorded,outcome.filled)],
   ] as const;
 }
 
