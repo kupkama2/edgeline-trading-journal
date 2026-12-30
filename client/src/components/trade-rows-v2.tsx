@@ -449,8 +449,8 @@ export function OpenTradeRowV2({
           onSelect();
         }
       }}
-      className={`group flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 rounded-md border bg-card px-3 py-2 max-sm:gap-x-2 transition-colors hover:border-primary/40 ${
-        expanded ? "border-primary/40 bg-secondary/30" : "border-card-border"
+      className={`group flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 border-b px-2 py-2.5 max-sm:gap-x-2 transition-colors hover:bg-secondary/50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${
+        expanded ? "border-primary/40 bg-secondary/40 shadow-[inset_2px_0_hsl(var(--primary))]" : "border-border"
       }`}
       data-testid={`row-v2-open-${t.id}`}
       data-expanded={expanded ? "true" : undefined}

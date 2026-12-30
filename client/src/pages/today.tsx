@@ -6,7 +6,6 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
 import { ArrowDownRight, ArrowUpRight, Check, ChevronRight } from "lucide-react";
 import { SEEN_EVENT, followedSeen, markFollowedSeen } from "@/components/followed-chip";
-import { Card } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { useAccountSettings, useDailyNotes, useMarks, useMistakeTags, useSaveDailyNote, useTrades } from "@/lib/data";
 import { useReviewPressure } from "@/components/review-debt";
@@ -57,13 +56,15 @@ const closedOn = (iso: string, now: number) => {
   if (localDay(at) === localDay(now)) return "today";
   return now - at < 6 * 86400_000 ? new Date(at).toLocaleDateString([], { weekday: "short" }) : new Date(at).toLocaleDateString([], { day: "numeric", month: "short" });
 };
-const H2 = ({ children }: { children: React.ReactNode }) => <h2 className="text-[12px] font-semibold uppercase tracking-wider text-muted-foreground">{children}</h2>;
+const section = "min-w-0 space-y-3 border-t border-foreground/30 pt-3";
+const H2 = ({ children }: { children: React.ReactNode }) => <h2 className="font-display text-lg font-semibold leading-6">{children}</h2>;
+const tradeColumns = "grid grid-cols-[minmax(0,7.25rem)_minmax(0,1fr)_auto] items-center gap-3 px-3 py-1.5 sm:grid-cols-[minmax(0,11rem)_minmax(0,1fr)_8rem_6rem]";
 
 function Tile({ label, value, sub, cls = "" }: { label: string; value: string; sub: string; cls?: string }) {
   return (
-    <div className="min-w-0 bg-card px-3 py-3 last:col-span-2 sm:last:col-span-1 sm:px-4">
-      <p className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</p>
-      <p className={`my-1 font-mono text-xl font-semibold leading-tight tabular-nums ${cls}`}>{value}</p>
+    <div className="min-w-0 last:col-span-2 sm:last:col-span-1">
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <p className={`my-1 font-mono text-lg font-medium leading-tight tabular-nums lg:text-xl ${cls}`}>{value}</p>
       <p className="text-xs text-muted-foreground">{sub}</p>
     </div>
   );
@@ -310,27 +311,27 @@ function Round({ day }: { day: string }) {
   const fresh = (moves.data?.events ?? []).filter((e) => e.date >= cut).length;
   const left = STOPS.filter((s) => !seen.includes(s.id)).length;
   return (
-    <Card className="space-y-2.5 border-card-border bg-card p-4" data-testid="today-round">
+    <section className={section} data-testid="today-round">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <H2>Daily round · once a day</H2>
-        <span className={`text-[12px] ${left ? "text-amber-500" : "text-gain"}`}>{left ? `${left} of ${STOPS.length} left today` : "Done for today"}</span>
+        <H2>Daily round</H2>
+        <span className="text-xs tabular-nums text-muted-foreground">{left ? `${left} of ${STOPS.length} left` : "Complete"}</span>
       </div>
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+      <div className="grid grid-cols-1 divide-y divide-border sm:grid-cols-3 sm:divide-x sm:divide-y-0">
         {STOPS.map((s) => {
           const done = seen.includes(s.id);
           return (
-            <Link key={s.id} href={s.href} onClick={() => mark(s.id)} className="flex items-center gap-2 rounded-md border border-border/70 px-3 py-2.5 transition-colors hover:border-primary/40" data-testid={`today-round-${s.id}`}>
+            <Link key={s.id} href={s.href} onClick={() => mark(s.id)} className="flex min-w-0 items-center gap-2 py-2 transition-colors hover:text-primary sm:px-3 sm:first:pl-0 sm:last:pr-0" data-testid={`today-round-${s.id}`}>
               <span className="min-w-0 flex-1">
                 <span className="block text-sm font-semibold">{s.name}</span>
                 <span className="block truncate text-[12px] text-muted-foreground">{s.id === "following" && fresh > 0 ? `${fresh} position ${fresh === 1 ? "change" : "changes"} in the last 3 days` : s.line}</span>
               </span>
-              <span className={`text-[12px] ${done ? "text-gain" : "text-amber-500"}`}>{done ? "seen" : "to look"}</span>
+              {done && <Check className="size-4 shrink-0 text-muted-foreground" aria-label="Seen" />}
               <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             </Link>
           );
         })}
       </div>
-    </Card>
+    </section>
   );
 }
 
@@ -489,7 +490,7 @@ export default function TodayPage() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           {/* A waiting trade's limits can be paused or pulled here, all of the set at once. */}
           {t.status === "pending" ? <TodayEditBar single picked={(trades ?? []).filter((x) => x.status === "pending" && (x.id === t.id || ((t as any).setId && (x as any).setId === (t as any).setId)))} onDone={() => {}} /> : <span />}
-          <Link href={`/trade/${t.id}`} className="text-xs text-sky-400 underline-offset-2 hover:underline" data-testid="today-chart-open">
+          <Link href={`/trade/${t.id}`} className="text-[13px] text-primary underline-offset-2 hover:underline" data-testid="today-chart-open">
             Open the trade →
           </Link>
         </div>
@@ -517,17 +518,17 @@ export default function TodayPage() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [rows, selected, navigate, editing]);
-  /* In profit reads green at a glance, a loser faintly red; the picked one keeps its blue edge. */
+  /* The selected edge stays distinct from the trade's return. */
   const rowCls = (id: number, r?: number | null) =>
     editing
-      ? `w-full rounded-md border text-left transition-colors ${chosen.has(id) ? "border-sky-500 bg-sky-500/15" : "border-border/60 hover:border-border"}`
-      : `w-full rounded-md border text-left transition-colors ${id === selected ? "border-sky-500/60" : r != null && r > 0 ? "border-gain/30 hover:border-gain/60" : r != null && r < 0 ? "border-loss/20 hover:border-loss/40" : "border-border/60 hover:border-border"} ${r != null && r > 0 ? "bg-gain/10" : r != null && r < 0 ? "bg-loss/5" : id === selected ? "bg-sky-500/10" : ""}`;
+      ? `min-h-11 w-full border-l-2 text-left transition-colors ${chosen.has(id) ? "border-primary bg-primary/10" : "border-border hover:bg-secondary/40"}`
+      : `min-h-11 w-full border-l-2 text-left transition-colors hover:bg-secondary/40 ${id === selected ? "border-primary bg-secondary/50" : r != null && r > 0 ? "border-gain/50" : r != null && r < 0 ? "border-loss/50" : "border-transparent"}`;
   /** The side as an arrow: up for a long, down for a short. */
   const Side = ({ d }: { d: string }) => (d === "short" ? <ArrowDownRight className="h-3.5 w-3.5 shrink-0 text-loss" aria-label="short" /> : <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-gain" aria-label="long" />);
 
   // V4 leads with the score; V3 ends on it.
   const scoreTiles = b && (
-        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-card-border bg-card-border shadow-sm sm:grid-cols-5" data-testid="today-score">
+        <div className="grid grid-cols-2 gap-4 border-t border-foreground/30 pt-3 sm:grid-cols-5" data-testid="today-score">
           <Tile label="Today" {...tally(b.today)} />
           <Tile label="This week" {...tally(b.week)} />
           <Tile label="This month" {...tally(b.month)} />
@@ -537,32 +538,37 @@ export default function TodayPage() {
       );
 
   return (
-    <div className="space-y-4" data-testid="page-today">
+    <div className="space-y-5 lg:space-y-7" data-testid="page-today">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h1 className="text-xl font-bold tracking-tight">Today</h1>
-        <span className="text-xs text-muted-foreground">{new Date(now).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" })}</span>
+        <h1 className="font-display text-2xl font-semibold">Today</h1>
+        <span className="font-display text-base text-muted-foreground">{new Date(now).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" })}</span>
       </div>
 
       {scoreFirst && scoreTiles}
 
       {/* ---------------------------- open trades ---------------------------- */}
-      <Card className="space-y-2.5 border-card-border bg-card p-4" data-testid="today-open">
+      <section className={section} data-testid="today-open">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <span className="flex items-baseline gap-3">
+          <div className="flex items-baseline gap-3">
             <H2>Open trades</H2>
             {b && (b.open.length > 0 || b.waiting.trades > 0) && (
-              <button type="button" onClick={() => (editing ? stopEditing() : setEditing(true))} className="text-[11px] text-sky-400 hover:underline" data-testid="button-today-edit">
+              <button type="button" onClick={() => (editing ? stopEditing() : setEditing(true))} className="min-h-8 text-[13px] text-primary hover:underline" data-testid="button-today-edit">
                 {editing ? "Done" : "Edit"}
               </button>
             )}
-          </span>
+          </div>
           {b && b.open.length > 0 && (
-            <span className="font-mono text-xs">
-              open <span className={tone(b.openR)}>{b.openR == null ? "no live price" : fmtR(b.openR, 1)}</span>
-              {b.openUsd != null && <span className={tone(b.openUsd)}> {fmtMoney(b.openUsd)}</span>} · booked <span className={tone(b.bookedR)}>{fmtR(b.bookedR, 1)}</span>
-              {b.bookedUsd !== 0 && <span className={tone(b.bookedUsd)}> {fmtMoney(b.bookedUsd)}</span>} · at risk <span className="text-amber-500">{risk(b.atRiskR)}</span>
-              {b.atRiskDollars > 0 && <span className="text-muted-foreground"> ({usd(b.atRiskDollars)})</span>}
-              {b.unpriced > 0 && <span className="text-amber-500"> · {b.unpriced} with no stop</span>}
+            <span className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+              <span>Open <span className={`font-mono ${tone(b.openR)}`}>{b.openR == null ? "no live price" : fmtR(b.openR, 1)}</span>
+                {b.openUsd != null && <span className={`font-mono ${tone(b.openUsd)}`}> {fmtMoney(b.openUsd)}</span>}
+              </span>
+              <span>Booked <span className={`font-mono ${tone(b.bookedR)}`}>{fmtR(b.bookedR, 1)}</span>
+                {b.bookedUsd !== 0 && <span className={`font-mono ${tone(b.bookedUsd)}`}> {fmtMoney(b.bookedUsd)}</span>}
+              </span>
+              <span>At risk <span className="font-mono text-amber-500">{risk(b.atRiskR)}</span>
+                {b.atRiskDollars > 0 && <span className="font-mono"> ({usd(b.atRiskDollars)})</span>}
+              </span>
+              {b.unpriced > 0 && <span className="text-amber-500">{b.unpriced} with no stop</span>}
             </span>
           )}
         </div>
@@ -570,9 +576,9 @@ export default function TodayPage() {
         {isLoading && <p className="py-3 text-xs text-muted-foreground">Reading the journal…</p>}
         {isError && !trades && <p className="py-3 text-xs text-amber-500">The journal could not be read just now.</p>}
         {b && b.open.length === 0 && (
-          <p className="py-3 text-sm text-muted-foreground">
-            Nothing open.{" "}
-            <Link href="/trade/new" className="text-sky-400 underline-offset-2 hover:underline">
+          <p className="text-sm text-muted-foreground">
+            No open positions.{" "}
+            <Link href="/trade/new" className="text-primary underline-offset-2 hover:underline">
               Log a trade
             </Link>
           </p>
@@ -592,7 +598,7 @@ export default function TodayPage() {
                       <div className="mt-1.5 space-y-1.5 rounded-md border border-border/60 p-2" data-testid={`today-expanded-${x.id}`}>
                         <PairLegs legs={x.legs.map((l) => (trades ?? []).find((t) => t.id === l.id)!).filter(Boolean)} pnlOf={(t) => x.legs.find((l) => l.id === t.id)?.openUsd ?? null} />
                         <div className="text-right">
-                          <Link href={`/trade/${x.id}`} className="text-xs text-sky-400 underline-offset-2 hover:underline" data-testid="today-chart-open">
+                          <Link href={`/trade/${x.id}`} className="text-[13px] text-primary underline-offset-2 hover:underline" data-testid="today-chart-open">
                             Open the trade →
                           </Link>
                         </div>
@@ -604,7 +610,7 @@ export default function TodayPage() {
               return (
               <div key={t.id}>
               <button type="button" onClick={() => toggle(t.id)} onDoubleClick={() => !editing && navigate(`/trade/${t.id}`)} aria-pressed={t.id === selected} aria-expanded={t.id === shown} className={rowCls(t.id, t.openR)} data-testid={`today-open-${t.id}`}>
-                <span className="grid grid-cols-[minmax(0,7.25rem)_minmax(0,1fr)_auto] items-center gap-3 px-3 py-1.5 sm:grid-cols-[minmax(0,11rem)_minmax(0,1fr)_7.5rem_5.5rem]">
+                <span className={tradeColumns}>
                   <span className="flex min-w-0 items-center gap-1.5 text-sm">
                     <Side d={t.direction} />
                     <SymbolIcon symbol={t.symbol} size={16} />
@@ -613,9 +619,9 @@ export default function TodayPage() {
                     {t.crossed && <span className="text-[11px] font-semibold uppercase text-amber-500" title={`through its ${t.crossed}`}>!</span>}
                   </span>
                   <StandingBar t={t} />
-                  <span className="whitespace-nowrap text-right font-mono" title={t.toStopR == null ? undefined : `${fmtR(t.toStopR, 1).replace("+", "")} to stop`}>
+                  <span className="flex flex-wrap items-baseline justify-end gap-x-1.5 text-right font-mono" title={t.toStopR == null ? undefined : `${fmtR(t.toStopR, 1).replace("+", "")} to stop`}>
                     <span className={`text-sm font-semibold ${tone(t.openR)}`}>{t.openR == null ? "—" : fmtR(t.openR, 1)}</span>
-                    {t.openUsd != null && <span className={`ml-1.5 text-[11px] ${tone(t.openUsd)}`}>{fmtMoney(t.openUsd)}</span>}
+                    {t.openUsd != null && <span className={`text-xs ${tone(t.openUsd)}`}>{fmtMoney(t.openUsd)}</span>}
                   </span>
                   <span className="hidden whitespace-nowrap text-right font-mono text-[11px] sm:block" title={t.bookedR == null ? "booked, risk unknown" : t.bookedR ? `booked ${fmtR(t.bookedR, 1)}` : "nothing booked"}>
                     <span className="text-muted-foreground">{Math.round(t.leftPct)}%</span>
@@ -633,7 +639,7 @@ export default function TodayPage() {
         {b && b.waiting.trades > 0 && (
           <div className="space-y-1 pt-1" data-testid="today-waiting">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Waiting to fill · {b.waiting.trades}</span>
+              <span className="font-display text-base font-semibold">Waiting to fill <span className="ml-1 font-mono text-xs font-normal text-muted-foreground">{b.waiting.trades}</span></span>
               <span className="font-mono text-xs">
                 +<span className="text-amber-500">{risk(b.waiting.r)}</span> {b.waiting.dollars > 0 && <span className="text-muted-foreground">({usd(b.waiting.dollars)})</span>} if all fill
                 {b.waiting.unpriced > 0 && <span className="text-amber-500"> · {b.waiting.unpriced} with no stop</span>}
@@ -644,7 +650,7 @@ export default function TodayPage() {
               .map(({ t, n, paused, w, r }) => (
                 <div key={t.id}>
                 <button type="button" onClick={() => toggle(t.id)} onDoubleClick={() => !editing && navigate(`/trade/${t.id}`)} aria-pressed={t.id === selected} aria-expanded={t.id === shown} className={`block ${rowCls(t.id)}`} data-testid={`today-waiting-${t.id}`}>
-                  <span className="grid grid-cols-[minmax(0,7.25rem)_minmax(0,1fr)_auto] items-center gap-3 px-3 py-1.5 sm:grid-cols-[minmax(0,11rem)_minmax(0,1fr)_7.5rem_5.5rem]">
+                  <span className={tradeColumns}>
                     <span className="flex min-w-0 items-center gap-1.5 text-sm" title={`at ${t.entryPrice.toLocaleString("en-US", { maximumFractionDigits: 6 })}`}>
                       <Side d={t.direction} />
                       <SymbolIcon symbol={t.symbol} size={16} />
@@ -667,7 +673,7 @@ export default function TodayPage() {
               ))}
           </div>
         )}
-      </Card>
+      </section>
 
       {/* The Call Sheet's new lines, right under the open trades: the two things looked at first. */}
       {admin && (
@@ -678,13 +684,13 @@ export default function TodayPage() {
 
       {/* ------------------------------ needs you ----------------------------- */}
       {b && (
-        <Card className="space-y-2 border-card-border bg-card p-4" data-testid="today-needs">
+        <section className={section} data-testid="today-needs">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <H2>Needs you</H2>
-            {needs.length === 0 && <span className="text-[11px] text-gain">Nothing waiting</span>}
+            <H2>Needs attention</H2>
+            {needs.length === 0 && <span className="text-xs text-muted-foreground">Nothing waiting</span>}
           </div>
           {needs.length > 0 && (
-            <ul className="space-y-1.5">
+            <ul className="divide-y divide-border/60">
               {needs.map((n) => (
                 <li key={n.id} className="flex items-stretch gap-1.5">
                   <Link
@@ -697,15 +703,15 @@ export default function TodayPage() {
                       e.preventDefault();
                       document.querySelector<HTMLTextAreaElement>('[data-testid="today-plan"]')?.focus();
                     }}
-                    className="flex min-w-0 flex-1 items-center gap-3 rounded-md border border-border/60 px-3 py-2 transition-colors hover:border-primary/40"
+                    className="flex min-w-0 flex-1 items-center gap-3 py-2.5 transition-colors hover:bg-secondary/40"
                     data-testid={`today-need-${n.id}`}
                   >
-                    <span className="w-7 shrink-0 font-mono text-base font-semibold text-amber-500">{n.n}</span>
+                    <span className="w-8 shrink-0 font-mono text-base font-medium tabular-nums">{n.n}</span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-semibold">{n.what}</span>
-                      <span className="block truncate text-[11px] text-muted-foreground">{n.why}</span>
+                      <span className="block break-words text-sm font-semibold">{n.what}</span>
+                      <span className="block text-xs text-muted-foreground">{n.why}</span>
                     </span>
-                    <span className="shrink-0 text-xs text-sky-400">{n.act}</span>
+                    <span className="shrink-0 text-[13px] text-primary">{n.act}</span>
                     <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                   </Link>
                   {n.id === "moves" && (
@@ -717,48 +723,50 @@ export default function TodayPage() {
               ))}
             </ul>
           )}
-        </Card>
+        </section>
       )}
 
       {/* --------------------------- plan and events -------------------------- */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <Card className="space-y-2.5 border-card-border bg-card p-4">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 lg:gap-7">
+        <section className={section}>
           <H2>Plan</H2>
           <Plan key={day} day={day} />
           {score?.weakest && score.weakest.score != null && score.weakest.score < 90 && (
-            <p className="rounded-md bg-secondary/40 px-2.5 py-2 text-xs" data-testid="today-fix">
-              <span className="font-semibold">The one thing to fix:</span> {score.weakest.label.toLowerCase()} ({score.weakest.score}/100). <span className="text-muted-foreground">{score.weakest.tip}</span>
+            <p className="border-l-2 border-border px-3 text-xs" data-testid="today-fix">
+              <span className="font-semibold">{score.weakest.label} ({score.weakest.score}/100)</span> <span className="text-muted-foreground">{score.weakest.tip}</span>
             </p>
           )}
-        </Card>
-        <Card className="space-y-2 border-card-border bg-card p-4" data-testid="today-events">
-          <H2>Events</H2>
+        </section>
+        <section className={section} data-testid="today-events">
+          <div className="flex items-baseline justify-between gap-2">
+            <H2>Events</H2>
+            <Link href="/calendar" className="inline-flex items-center gap-1 text-[13px] font-medium text-primary underline-offset-4 hover:underline">
+              Calendar <ArrowUpRight size={14} />
+            </Link>
+          </div>
           {cal.isLoading && <p className="text-xs text-muted-foreground">Reading the calendar…</p>}
           {warning && <p role="status" className="text-xs text-amber-500">{warning} {cal.isError &&
             <button type="button" className="text-primary hover:underline" onClick={() => void cal.refetch()}>Retry</button>}</p>}
           {cal.data && !warning && events.length === 0 && <p className="text-sm text-muted-foreground">No upcoming events today.</p>}
-          <ul className="space-y-1.5">
+          <ul className="divide-y divide-border/60">
             {events.map((e) => {
               const past = new Date(e.at).getTime() < now;
               const mine = e.kind === "earnings" && held.has(e.tag.toUpperCase());
               return (
-                <li key={e.id} className={`flex items-baseline gap-2.5 text-sm ${past ? "opacity-50" : ""}`}>
+                <li key={e.id} className={`flex items-baseline gap-2.5 py-2 text-sm ${past ? "text-muted-foreground" : ""}`}>
                   <span className="w-11 shrink-0 font-mono text-xs text-muted-foreground">{hhmm(e.at)}</span>
-                  <span className="min-w-0 flex-1 truncate">{e.title}</span>
+                  <span className="min-w-0 flex-1 break-words">{e.title}</span>
                   <span className={`shrink-0 font-mono text-[12px] ${mine ? "text-amber-500" : e.impact === "high" ? "text-loss" : "text-muted-foreground"}`}>{mine ? "you hold it" : e.impact}</span>
                 </li>
               );
             })}
           </ul>
-          <Link href="/calendar" className="inline-block text-[12px] text-sky-400 underline-offset-2 hover:underline">
-            The whole calendar
-          </Link>
-        </Card>
+        </section>
       </div>
 
       {version === "v5" && scoreTiles ? (
-        <details className="group rounded-xl border border-card-border bg-card">
-          <summary className="cursor-pointer px-4 py-3 text-sm font-semibold">Performance</summary>
+        <details className="border-t border-foreground/30">
+          <summary className="cursor-pointer py-3 font-display text-lg font-semibold hover:text-primary">Performance</summary>
           {scoreTiles}
         </details>
       ) : !scoreFirst && scoreTiles}
@@ -767,14 +775,14 @@ export default function TodayPage() {
 
       {/* ----------------------------- last closed ---------------------------- */}
       {b && b.lastClosed.length > 0 && (
-        <Card className="border-card-border bg-card p-4" data-testid="today-closed">
+        <section className={section} data-testid="today-closed">
           <div className="flex items-baseline justify-between">
             <H2>Last closed</H2>
-            <Link href="/journal" className="text-[12px] text-sky-400 underline-offset-2 hover:underline">
-              Whole journal
+            <Link href="/journal" className="inline-flex items-center gap-1 text-[13px] font-medium text-primary underline-offset-4 hover:underline">
+              Journal <ArrowUpRight size={14} />
             </Link>
           </div>
-          <ul className="mt-1.5">
+          <ul className="divide-y divide-border/60">
             {b.lastClosed.map((c) => (
               <li key={c.id} className="py-0.5">
                 <button type="button" onClick={() => toggle(c.id)} onDoubleClick={() => navigate(`/trade/${c.id}`)} aria-pressed={c.id === selected} aria-expanded={c.id === shown} className={`${rowCls(c.id)} flex items-baseline gap-3 px-3 py-2 text-sm`} data-testid={`today-closed-${c.id}`}>
@@ -788,7 +796,7 @@ export default function TodayPage() {
               </li>
             ))}
           </ul>
-        </Card>
+        </section>
       )}
 
     </div>

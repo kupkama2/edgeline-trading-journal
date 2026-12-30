@@ -4,6 +4,7 @@
  * day starts are in shared/sessions. Switched on and off in the price-scale corner (ScaleModes).
  */
 import { useEffect, useRef, type MutableRefObject } from "react";
+import { PRICE_FONT } from "@/lib/chart-theme";
 import { oncePerFrame } from "@/lib/after-move";
 import type { IChartApi } from "lightweight-charts";
 import { dayBreaks, marketOf, nyOpens, sessionSpans, type SessionKind } from "@shared/sessions";
@@ -82,7 +83,7 @@ export function Sessions({ api, host, candles, interval, symbol, epoch }: { api:
         fgAt = performance.now();
       }
       const grey = (a: number) => `hsl(${fg} / ${a})`;
-      ctx.font = "9px ui-monospace, monospace";
+      ctx.font = `10px ${PRICE_FONT}`;
       // Names at the top: the bottom edge, above the dates, is the coaches' day strip.
       ctx.textBaseline = "top";
       if (!kept || from < kept.from || to > kept.to) {

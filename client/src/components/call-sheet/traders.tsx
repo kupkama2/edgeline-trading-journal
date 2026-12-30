@@ -577,7 +577,7 @@ function LegacyTradeSheet({ onClose, children }: { onClose: () => void; children
       onClick={(e) => e.target === e.currentTarget && downOutside.current && onClose()}
       data-testid="trade-sheet"
     >
-      <div role="dialog" aria-label="Trade details" className="relative mx-auto max-w-6xl rounded-xl border border-border bg-background p-2 shadow-2xl sm:p-5">
+      <div role="dialog" aria-label="Trade details" className="relative mx-auto max-w-6xl rounded-lg border border-border bg-background p-2 shadow-xl sm:p-5">
         <div className="sticky top-2 z-20 flex h-0 justify-end">
           <button ref={closeButton} type="button" onClick={onClose} aria-label="Close trade details" className="grid h-9 w-9 place-items-center rounded-md border border-border bg-background text-xl leading-none text-muted-foreground shadow-sm hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" data-testid="button-trade-close">
             ×
@@ -989,15 +989,15 @@ function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?:
   return (
     <div className="min-w-0 space-y-3 break-words" data-testid={`view-coach-trade-${t.id}`}>
       {!focus && navigation}
-      <Card className={bare || (focus && inline) ? "space-y-3 border-0 bg-transparent p-0 shadow-none" : "space-y-3 p-2.5 sm:p-4"}>
+      <Card className={bare || (focus && inline) ? "space-y-3 border-0 bg-transparent p-0 shadow-none" : "space-y-3 border-x-0 border-b-0 rounded-none bg-transparent pt-2 sm:pt-3"}>
         {!bare && !(focus && inline) && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <h2 className="text-lg font-semibold">{k || "Trade"}</h2>
+            <h2 className="font-display text-2xl font-semibold leading-tight">{k || "Trade"}</h2>
             <SideWord side={t.side} />
             <ResBadge status={t.status} />
             <ConfMark c={callConfidence(t)} />
             <CoachTag ctx={ctx} id={t.source} className="text-sm" />
-            <span className="text-xs text-muted-foreground">{fmtCallDate(t.date)}</span>
+            <span className="font-mono text-xs text-muted-foreground">{fmtCallDate(t.date)}</span>
           </div>
         )}
         {records}

@@ -512,7 +512,7 @@ export default function PortfolioPage() {
         <div>
           <h1 className="text-xl font-bold tracking-tight">Portfolio</h1>
           {/* Two questions, two tabs: what is mine worth, and what are the portfolios I follow doing. */}
-          <div className="mt-1.5 flex gap-1" role="tablist" aria-label="Portfolio">
+          <div className="section-tabs mt-1.5" role="tablist" aria-label="Portfolio">
             {(
               [
                 ["money", "Holdings", "/portfolio"],
@@ -524,7 +524,6 @@ export default function PortfolioPage() {
                 href={href}
                 role="tab"
                 aria-selected={tab === id}
-                className={`rounded-md border px-3 py-1 text-xs font-medium transition-colors ${tab === id ? "border-primary/60 bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:text-foreground"}`}
                 data-testid={`portfolio-tab-${id}`}
               >
                 {label}

@@ -5,7 +5,7 @@ import { forgetKeptQueries } from "@/lib/kept-queries";
 import { GuestBanner } from "@/components/trial";
 import { Walkthrough, startTour } from "@/components/walkthrough";
 import { BIAS_PRESETS, PALETTES, THEMES, useTheme, type BiasChoice, type PaletteId, type ThemeId } from "@/lib/theme";
-import { Logo } from "@/components/logo";
+import { Logo, Wordmark } from "@/components/logo";
 import { EdgeScoreChip } from "@/components/edge-score";
 import { useEffect, useState } from "react";
 import { NyOpenChip } from "@/components/ny-open";
@@ -368,7 +368,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      <header className="pt-safe px-safe sticky top-0 z-40 border-b border-border/70 bg-background/85 backdrop-blur supports-[backdrop-filter]:bg-background/70">
+      <header className="masthead pt-safe px-safe sticky top-0 z-40 border-b border-border bg-background">
         {/* On a phone or a tablet the tabs take a row of their own under the logo and the clocks: beside them there is not the room. */}
         {/* The header is as wide as the page under it, and the clocks only spell themselves out on a screen wide enough to widen it:
             written long at the page's own width, they pushed the last tabs out of sight. */}
@@ -376,12 +376,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
           {/* wouter 3 renders its own <a>; wrapping another one nested two
               anchors and React warned on every page. Attributes go on the
               Link and it passes them through. */}
-          <Link href="/" className="flex items-center gap-2 shrink-0" data-testid="link-home">
+          <Link href="/" aria-label="Edgeline home" className="flex items-center gap-2 shrink-0" data-testid="link-home">
             <Logo className="h-6 w-6 text-primary" />
-            <span className="hidden text-sm font-bold tracking-tight lg:inline">Edgeline</span>
+            <Wordmark className="hidden w-[82px] xl:block" />
           </Link>
 
-          <nav className="order-last flex w-full min-w-0 items-center justify-between gap-0.5 overflow-x-auto sm:justify-start sm:gap-1 lg:order-none lg:ml-1 lg:w-auto lg:shrink-0 lg:overflow-visible">
+          <nav aria-label="Main" className="page-links order-last flex w-full min-w-0 items-center justify-between gap-0.5 overflow-x-auto sm:justify-start sm:gap-1 lg:order-none lg:ml-1 lg:w-auto lg:shrink-0 lg:overflow-visible">
             {nav.map(({ href, label, icon: Icon }) => {
               // /daily still resolves to the same page, so it must still
               // light the tab that replaced it.
@@ -418,7 +418,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </nav>
 
           {/* Never cut off: when the tabs and the clocks do not fit on one line, the clocks take a second one. */}
-          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5 sm:gap-2">
+          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1 max-sm:flex-1 sm:gap-2">
             <EventsChip />
             <FollowedChip />
             <NyOpenChip />

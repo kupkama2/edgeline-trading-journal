@@ -13,7 +13,7 @@ import { positionOf } from "@shared/setup-facts";
 import { attachGlide, GLIDE_SCALE } from "@/lib/chart-glide";
 import { insidePane, priceLetGo, stillWhileHeld } from "@/lib/chart-hold";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { CANDLE_DOWN, CANDLE_UP, downColor, upColor } from "@/lib/chart-theme";
+import { PRICE_FONT, CANDLE_DOWN, CANDLE_UP, downColor, upColor } from "@/lib/chart-theme";
 import { useToast } from "@/hooks/use-toast";
 import {
   BaselineSeries,
@@ -1235,7 +1235,8 @@ export function Candles({
       layout: {
         background: { type: ColorType.Solid, color: colors.bg },
         textColor: colors.text,
-        fontSize: 10,
+        fontFamily: PRICE_FONT,
+        fontSize: 11,
         panes: { separatorColor: colors.grid, separatorHoverColor: colors.grid },
       },
       // A plain background: the levels are the lines that matter.

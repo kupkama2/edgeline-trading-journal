@@ -28,7 +28,8 @@ export function MarketStrip({ tabs, active, save, open, warm, cancel, narrow }: 
     if (!el || !strip) return;
     const reveal = () => {
       const box = el.getBoundingClientRect(), parent = strip.getBoundingClientRect();
-      if (box.left < parent.left || box.right > parent.right) strip.scrollLeft += box.left - parent.left - 10;
+      if (box.left < parent.left) strip.scrollLeft += box.left - parent.left - 4;
+      else if (box.right > parent.right) strip.scrollLeft += box.right - parent.right + 4;
     };
     reveal();
     const observer = new ResizeObserver(reveal);

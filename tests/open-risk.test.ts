@@ -1,10 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { moneyOf, closedNow, listed, openPnl, openRisk, stillOn, type Venue } from "@/lib/open-risk";
+import { moneyOf, closedNow, listed, openCoverage, openPnl, openRisk, stillOn, type Venue } from "@/lib/open-risk";
 import { oneTrade, type Place } from "@/lib/one-trade";
 
 type R = Place & { market: string; venue?: Venue; unit?: number; fee?: number };
 const row = (key: string, venue: Venue | undefined, x: Partial<R> = {}): R => ({ key, refs: [key], market: key, venue, source: venue ?? "own", side: "long", price: 100, size: 10, stop: 90, unit: 100, ...x });
 const board = (...refs: string[]) => ({ rows: [{ id: "c1", cells: { propr: { state: "open", refs: refs.map((id) => ({ id })) } } }] }) as never;
+
+describe("open totals on Home", () => {
+  it("distinguishes a flat book from a missing account, even when other money has a position", () => {
+    expect(openCoverage([], "prop", false)).toEqual({ pnl: true, pnlR: true, risk: true });
+    expect(openCoverage([row("a", "hl", { pnl: 1 }), row("b", "test")], "prop", true))
+      .toEqual({ pnl: false, pnlR: false, risk: false });
+  });
+
+  it("keeps a measured zero, but never substitutes it for a missing price, stop or risk unit", () => {
+    expect(openCoverage([row("a", "hl", { pnl: 0, stop: 110 })], "real", true))
+      .toEqual({ pnl: true, pnlR: true, risk: true });
+    expect(openCoverage([row("b", "hl", { pnl: 1, unit: undefined, stop: null })], "real", false))
+      .toEqual({ pnl: true, pnlR: false, risk: false });
+    expect(openCoverage([{ ...row("c", "hl", { pnl: 1 }), old: true }], "real", false))
+      .toEqual({ pnl: false, pnlR: false, risk: true });
+  });
+});
 
 describe("the open risk in total", () => {
   it("keeps his own money and the prop firms' apart, also in one trade that is on both", () => {

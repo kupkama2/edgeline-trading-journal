@@ -1,3 +1,4 @@
+import { Search } from "lucide-react";
 import { SymbolIcon } from "@/components/symbol-icon";
 /**
  * The quick switch: one key (Tab) lists the charts looked at last, the markets with a trade on and the ones opened
@@ -58,11 +59,12 @@ export function QuickSwitch({ current, open, all, onPick, onClose }: { current: 
             opener.focus({ preventScroll: true });
           }
         }}
-        className="top-[min(14dvh,5rem)] z-[70] flex max-h-[78dvh] w-[min(92vw,24rem)] translate-y-0 flex-col gap-0 overflow-hidden rounded-lg bg-card p-0 text-xs"
+        className="top-[min(14dvh,5rem)] z-[70] flex max-h-[78dvh] w-[min(92vw,26rem)] translate-y-0 flex-col gap-0 overflow-hidden rounded bg-card p-0 text-xs"
         data-testid="quick-switch"
       >
         <DialogTitle className="sr-only">Switch chart</DialogTitle>
         <DialogDescription className="sr-only">Arrow keys or Tab to browse, Enter to open, Escape to close.</DialogDescription>
+        <Search aria-hidden className="pointer-events-none absolute left-3 top-4 size-4 text-muted-foreground" />
         <input
           role="combobox"
           aria-label="Market search"
@@ -88,10 +90,10 @@ export function QuickSwitch({ current, open, all, onPick, onClose }: { current: 
           }}
           placeholder="Switch chart"
           spellCheck={false}
-          className="h-12 w-full shrink-0 border-b border-border/60 bg-transparent pl-3 pr-12 font-mono text-base sm:text-sm uppercase outline-none placeholder:normal-case placeholder:text-muted-foreground"
+          className="h-12 w-full shrink-0 border-b border-border bg-background pl-10 pr-12 font-display text-base font-semibold uppercase outline-none placeholder:font-sans placeholder:text-sm placeholder:font-normal placeholder:normal-case placeholder:text-muted-foreground focus:border-ring"
           data-testid="quick-switch-input"
         />
-        <div id={listId} role="listbox" aria-label="Markets" className="max-h-[48dvh] overflow-y-auto overscroll-contain py-1">
+        <div id={listId} role="listbox" aria-label="Markets" className="max-h-[48dvh] overflow-y-auto overscroll-contain">
           {rows.map((r, i) => (
             <div
               key={`${r.symbol}-${r.why}`}
@@ -102,17 +104,17 @@ export function QuickSwitch({ current, open, all, onPick, onClose }: { current: 
               onMouseDown={(e) => e.preventDefault()}
               onMouseMove={() => setAt(i)}
               onClick={() => onPick(r)}
-              className={`grid w-full grid-cols-[6px_minmax(0,1fr)_36px_48px] min-h-9 cursor-pointer items-center gap-2 px-3 text-left font-mono max-sm:min-h-11 ${i === index ? "bg-secondary text-foreground" : ""}`}
+              className={`grid min-h-9 w-full cursor-pointer grid-cols-[3px_minmax(0,1fr)_36px_48px] items-center gap-2 border-l-2 px-2.5 text-left max-sm:min-h-11 ${i === index ? "border-primary bg-secondary" : "border-transparent"}`}
               data-testid={`quick-switch-row-${r.symbol}`}
             >
-              <span className={`h-3.5 w-1.5 rounded-sm ${r.held === "long" ? "bg-gain" : r.held === "short" ? "bg-loss" : r.held === "both" ? "bg-purple-500" : ""}`} />
-              <span className="flex min-w-0 items-center gap-2"><SymbolIcon symbol={r.symbol} size={14} /><span className="truncate">{r.symbol}</span>{r.held && <span className="sr-only">{r.held}</span>}</span>
-              <span className="text-muted-foreground">{r.interval ?? ""}</span>
+              <span className={`h-4 ${r.held === "long" ? "bg-gain" : r.held === "short" ? "bg-loss" : r.held === "both" ? "bg-purple-500" : ""}`} />
+              <span className="flex min-w-0 items-center gap-2 font-display text-sm font-semibold"><SymbolIcon symbol={r.symbol} size={14} /><span className="truncate">{r.symbol}</span>{r.held && <span className="sr-only">{r.held}</span>}</span>
+              <span className="text-right font-mono text-muted-foreground">{r.interval ?? ""}</span>
               <span className="text-right text-muted-foreground">{WHY[r.why]}</span>
             </div>
           ))}
         </div>
-        {!rows.length && <p role="status" className="px-3 pb-3 text-muted-foreground">{query.trim() ? "Press Enter to open this symbol" : "Type a symbol to switch charts"}</p>}
+        {!rows.length && <p role="status" className="px-3 py-3 text-muted-foreground">{query.trim() ? "Press Enter to open this symbol" : "Type a symbol to switch charts"}</p>}
         {row && <Spark row={row} />}
       </DialogContent>
     </Dialog>

@@ -1,3 +1,29 @@
+/* Shared by the journal and public charts. Only the glyph sets in use download. */
+@import '@fontsource-variable/ibm-plex-sans/standard.css';
+
+/* Plex Mono for the figures alone: digits and the signs around them. A word in a figures column stays in Plex Sans. */
+@font-face {
+  font-family: 'Edgeline Figures';
+  font-weight: 400;
+  font-display: swap;
+  src: url('@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2') format('woff2');
+  unicode-range: U+0024-0025, U+002B-002E, U+0030-003A, U+20AC, U+2212;
+}
+@font-face {
+  font-family: 'Edgeline Figures';
+  font-weight: 500;
+  font-display: swap;
+  src: url('@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2') format('woff2');
+  unicode-range: U+0024-0025, U+002B-002E, U+0030-003A, U+20AC, U+2212;
+}
+@font-face {
+  font-family: 'Edgeline Figures';
+  font-weight: 600;
+  font-display: swap;
+  src: url('@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-600-normal.woff2') format('woff2');
+  unicode-range: U+0024-0025, U+002B-002E, U+0030-003A, U+20AC, U+2212;
+}
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -42,8 +68,8 @@
   --chart-3: 36 100% 45%;
   --chart-4: 0 76% 50%;
   --chart-5: 291 47% 45%;
-  --font-sans: 'Satoshi', 'Inter', ui-sans-serif, system-ui, sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, Menlo, monospace;
+  --font-sans: 'IBM Plex Sans Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'Edgeline Figures', var(--font-sans);
 
   /* Fallback for older browsers */
   --primary-border: hsl(var(--primary));
@@ -215,16 +241,14 @@
   --accent-foreground: 210 16% 92%;
   --input: 220 12% 22%;
   --ring: 6 85% 57%;
-  --ambient: radial-gradient(1100px 460px at 70% -12%, hsl(6 85% 57% / 0.06), transparent 65%);
 }
 
-/* V4 — graphite with a tangerine accent, softer mint and coral for money, Inter throughout, and each market's own
-   mark beside its ticker. */
+/* Graphite */
 .dark[data-theme='v4'] {
   --background: 216 15% 6.5%;
   --foreground: 220 14% 96%;
-  --border: 220 10% 18%;
-  --card: 223 13% 10.5%;
+  --border: 218 10% 21%;
+  --card: 218 12% 9.5%;
   --card-foreground: 220 14% 96%;
   --card-border: 220 10% 18%;
   --popover: 223 13% 12%;
@@ -235,19 +259,13 @@
   --secondary: 220 10% 16%;
   --secondary-foreground: 220 14% 96%;
   --muted: 220 10% 15%;
-  --muted-foreground: 221 9% 66%;
+  --muted-foreground: 218 10% 70%;
   --accent: 220 10% 15%;
   --accent-foreground: 220 14% 96%;
   --input: 220 10% 22%;
   --ring: 23 100% 67%;
   --gain: 161 64% 60%;
   --loss: 356 100% 75%;
-  --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
-  --font-mono: 'Inter', ui-sans-serif, system-ui, sans-serif;
-  --ambient: none;
-}
-.dark[data-theme='v4'] .font-mono {
-  font-variant-numeric: tabular-nums;
 }
 /* A market's mark (symbol-icon.tsx), beside its symbol in every look. */
 .sym-icon {
@@ -258,7 +276,7 @@
   margin-right: 0.375rem;
   border-radius: 9999px;
   color: #fff;
-  font-family: 'Inter', sans-serif;
+  font-family: var(--font-sans);
   font-weight: 700;
   line-height: 1;
   /* Centred on the ticker beside it, whatever its size: against the baseline a 16px mark hung below the word. */
@@ -282,6 +300,14 @@
   --chart-4: 224 100% 62%;
 }
 
+/* Darken small type on Paper, keeping chart strokes, fills and custom palettes intact. */
+[data-theme='paper'] {
+  & :is(.text-gain, [class~="text-gain/70"], [class~="text-gain/80"], [class~="text-gain/90"]) { color: color-mix(in srgb, hsl(var(--gain)) 78%, black); }
+  & :is(.text-loss, [class~="text-loss/70"], [class~="text-loss/80"], [class~="text-loss/90"]) { color: color-mix(in srgb, hsl(var(--loss)) 83%, black); }
+  & :is(.text-amber-400, .text-amber-500, [class~="text-amber-500/70"], [class~="text-amber-500/90"], [class~="text-amber-400/80"]) { color: #924a09; }
+  & :is(a, button).text-sky-400 { color: hsl(var(--primary)); }
+}
+
 /* Terminal — phosphor green on near-black. The pit-desk aesthetic. */
 .dark[data-theme='terminal'] {
   --background: 160 12% 4%;
@@ -303,9 +329,6 @@
   --input: 155 10% 18%;
   --ring: 145 75% 44%;
   --chart-2: 168 70% 48%;
-  --ambient:
-    radial-gradient(1100px 460px at 50% -12%, hsl(145 75% 44% / 0.055), transparent 65%),
-    repeating-linear-gradient(0deg, hsl(140 20% 80% / 0.012) 0 1px, transparent 1px 3px);
 }
 
 /* Midnight — deep indigo with an electric-blue accent. */
@@ -329,23 +352,25 @@
   --input: 227 20% 21%;
   --ring: 213 95% 60%;
   --chart-4: 213 95% 62%;
-  --ambient:
-    radial-gradient(1100px 460px at 72% -12%, hsl(213 95% 60% / 0.075), transparent 65%),
-    radial-gradient(700px 340px at 8% 108%, hsl(258 80% 60% / 0.05), transparent 60%);
 }
 
-/* Keep the blue glow exclusive to Chart. */
-.dark[data-theme='chart'] {
-  --ambient: radial-gradient(1100px 460px at 70% -12%, hsl(224 100% 58% / 0.05), transparent 65%);
+
+/* Slightly narrow the Plex width axis where the measure is short. The mono face
+   is reserved for quantities, price axes, times and keyboard shortcuts. */
+@layer utilities {
+  .font-display { font-family: var(--font-sans); font-stretch: 84%; }
+}
+main h1:not(.sr-only) {
+  font-family: var(--font-sans);
+  font-stretch: 82%;
+  font-size: clamp(1.5rem, 1.3rem + .65vw, 1.875rem);
+  line-height: 1.14;
+  letter-spacing: -.028em;
+  font-weight: 650;
 }
 
-/* ============================ finish & feel ============================ */
 
 body {
-  background-image: var(--ambient, none);
-  background-attachment: fixed;
-  background-repeat: no-repeat;
-  background-size: cover;
   /* Columns of digits are this app's main content; keep them aligned. */
   font-variant-numeric: tabular-nums;
 }
@@ -538,11 +563,9 @@ html[data-scoped] body::after {
 
 .dark[data-theme="v4"] {
   & [data-testid="v3-sidebar"] > a:first-child { padding-block: .875rem; }
-  & [data-testid="v3-sidebar"] nav a { min-height: 2.45rem; border-radius: .5rem; }
-  & nav a[aria-current="page"] { color: hsl(var(--primary)); background: hsl(var(--primary) / .1); }
+  & [data-testid="v3-sidebar"] nav a { min-height: 2.45rem; }
+  & aside nav a[aria-current="page"] { color: hsl(var(--primary)); background: hsl(var(--primary) / .1); }
   & [data-testid="desk"], & [data-testid="overlay-trade"] { border-color: hsl(var(--border)); }
-  & [data-testid="desk"] { border-radius: .8rem; }
-  & [data-testid="text-terminal-last"] { padding-inline: .75rem; border-inline: 1px solid hsl(var(--border)); }
 }
 
 /* V5 keeps the user's palette, including custom gain and loss colours. */
@@ -552,7 +575,7 @@ html[data-scoped] body::after {
   & > aside { background: hsl(var(--card)); }
   & > aside nav a {
     min-height: 2.25rem;
-    border-radius: .5rem;
+    border-radius: .1875rem;
   }
   & > aside nav a[aria-current="page"] {
     background: hsl(var(--primary) / .11);
@@ -574,7 +597,7 @@ html[data-scoped] body::after {
       transition: background-color 120ms, color 120ms, box-shadow 120ms;
     }
   }
-  & main h1 { font-size: 1.5rem; line-height: 2rem; letter-spacing: -.035em; }
+
   & main a.text-sky-400, & main button.text-sky-400 { color: hsl(var(--primary)); }
   & :is(button, a, summary):focus-visible {
     outline: 2px solid hsl(var(--ring));
@@ -590,7 +613,7 @@ html[data-scoped] body::after {
     min-width: 0;
     border: 1px solid hsl(var(--card-border));
     background: hsl(var(--card));
-    border-radius: .75rem;
+    border-radius: .375rem;
     padding: .75rem;
   }
   & [data-testid="journal-list"] > div:first-child {
@@ -617,7 +640,6 @@ html[data-scoped] body::after {
   --primary: 175 63% 56%;
   --primary-foreground: var(--background);
   --ring: var(--primary);
-  --ambient: none;
 }
 .dark[data-theme='iris'] {
   --base-hue: 252;
@@ -634,7 +656,6 @@ html[data-scoped] body::after {
   --secondary: 225 25% 16%;
   --primary: 224 100% 58%;
   --ring: 224 100% 58%;
-  & > header [aria-current="page"] { box-shadow: inset 0 -2px hsl(var(--primary)); }
 }
 
 [data-layout="focus"] {
@@ -643,7 +664,7 @@ html[data-scoped] body::after {
     padding-inline: .5rem;
     border-radius: .375rem;
   }
-  & :is([data-testid="screener-legend"], [data-testid="terminal-sheet-tickers"]) button[aria-pressed=true],
+  & :is([data-testid="screener-legend"], [data-testid="terminal-sheet-tickers"], [data-terminal-shortcuts]) button[aria-pressed=true],
   & button[aria-expanded=true]:is([data-testid^="pilot-row-"], [data-testid^="propr-row-"], .trade-line),
   & [data-testid="trading-home"] button[aria-expanded=true]:not([data-fold]) {
     background: hsl(var(--primary) / .09);
@@ -685,7 +706,7 @@ html[data-scoped] body::after {
   [data-layout="focus"] {
     & [data-read-open=false] [data-testid="market-read"],
     & [data-testid="text-terminal-balance"] { display: none; }
-    & [data-testid="input-terminal-symbol"] { width: 5.75rem; }
+    & [data-testid="input-terminal-symbol"] { width: 6.5rem; }
     & [data-testid="text-terminal-last"] { padding-inline: .375rem; }
     & :is([data-testid="terminal-coach-picker"], [data-testid="text-terminal-managing"]) { margin-left: 0; }
     & [data-testid="text-terminal-managing"] { font-size: .75rem; }
@@ -709,21 +730,49 @@ html[data-scoped] body::after {
   & [aria-expanded=true]:is([data-testid^="section-toggle-"], [data-testid^="fold-toggle-"]) {
     color: hsl(var(--foreground));
   }
-  & [data-testid="page-portfolio"] [role=tablist] {
-    display: inline-flex;
-    border-radius: .5rem;
-    padding: .1875rem;
-    background: hsl(var(--secondary) / .55);
-  }
-  & [data-testid="page-portfolio"] [role=tab] {
-    min-height: 2rem;
-    display: inline-flex;
-    align-items: center;
-    border-color: transparent;
-  }
-  & [data-testid="page-portfolio"] [role=tab][aria-selected=true] {
-    background: hsl(var(--card));
-    border-color: hsl(var(--border));
-  }
   & [data-testid="networth-parts"] li:hover { background: hsl(var(--secondary) / .4); }
+}
+
+/* Reserve the baseline for navigation. Filled controls perform actions. */
+.masthead .page-links > a {
+  position: relative;
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+  font-size: .8125rem;
+  font-weight: 500;
+  min-height: 2.375rem;
+}
+.masthead .page-links > a[aria-current="page"] {
+  color: hsl(var(--foreground));
+  box-shadow: inset 0 -2px hsl(var(--primary));
+}
+.page-links > a:focus-visible, .section-tabs > [role="tab"]:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: -2px;
+}
+.section-tabs {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  column-gap: clamp(.875rem, 2vw, 1.625rem);
+  border-bottom: 1px solid hsl(var(--border));
+}
+.section-tabs > [role="tab"] {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  font-size: .875rem;
+  font-weight: 500;
+  min-height: 2.625rem;
+  color: hsl(var(--muted-foreground));
+}
+.section-tabs > [role="tab"]:hover, .section-tabs > [role="tab"][aria-selected="true"] {
+  color: hsl(var(--foreground));
+}
+.section-tabs > [role="tab"][aria-selected="true"] {
+  box-shadow: inset 0 -2px hsl(var(--primary));
+}
+@media (max-width: 700px) {
+  .section-tabs > [role="tab"] { min-height: 2.25rem; font-size: .8125rem; }
 }

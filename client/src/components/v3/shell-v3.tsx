@@ -1,7 +1,7 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, GripVertical, Menu, Pencil, Pin, PinOff, Search, X } from "lucide-react";
-import { Logo } from "@/components/logo";
+import { Logo, Wordmark } from "@/components/logo";
 import type { SessionResponse } from "@/components/login-gate";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useMarks, useTrades } from "@/lib/data";
@@ -287,7 +287,7 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
 
   return (
     <div className={`min-h-screen bg-background text-foreground ${dock ? "pl-[218px]" : ""}`} data-layout={focus ? "focus" : undefined} data-testid="shell-v3" data-docked={dock ? "1" : undefined}>
-      <header ref={header} className="pt-safe px-safe sticky top-0 z-30 border-b border-border/70 bg-background/95 backdrop-blur">
+      <header ref={header} className="masthead pt-safe px-safe sticky top-0 z-30 border-b border-border bg-background">
         <div className={`flex items-center gap-1 px-2 py-1.5 md:px-4 ${focus ? "max-sm:flex-wrap" : "max-lg:flex-wrap"}`}>
           {focus ? (
             <>
@@ -297,12 +297,13 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
                 </button>
               )}
               {!dock && (
-                <Link href="/" aria-label="Edgeline home" className="mr-1 shrink-0 text-primary">
-                  <Logo className="h-6 w-6" />
+                <Link href="/" aria-label="Edgeline home" className="mr-2 flex shrink-0 items-center gap-2">
+                  <Logo className="size-[22px] text-primary" />
+                  <Wordmark className="hidden w-[82px] min-[1160px]:block" />
                 </Link>
               )}
               {trading && (
-                <nav aria-label="Trading" className="hidden min-w-0 items-center gap-1 overflow-x-auto lg:flex [&>a]:shrink-0 max-2xl:[&_svg]:hidden">
+                <nav aria-label="Trading" className="page-links hidden min-w-0 items-center gap-1 overflow-x-auto lg:flex [&>a]:shrink-0 max-2xl:[&_svg]:hidden">
                   {main.map((p) => <PlaceLink key={p.href} p={p} wide active={currentPin === p.href} />)}
                 </nav>
               )}
@@ -332,9 +333,10 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
             <Menu className="h-4 w-4" />
           </button>
           <Link href="/" className="mr-1 flex shrink-0 items-center px-1" data-testid="link-home" aria-label="Edgeline">
-            <Logo className="h-6 w-6 text-primary" />
+            <Logo className="size-[22px] text-primary" />
+            <Wordmark className="ml-2 mr-2 hidden w-[82px] lg:block" />
           </Link>
-          <nav aria-label="Main" className={`flex min-w-0 items-center gap-0.5 empty:hidden max-lg:order-last max-lg:w-full max-lg:border-t max-lg:border-border/60 max-lg:pt-1 ${editing ? "flex-wrap rounded-md outline-dashed outline-1 outline-border" : "overflow-x-auto"}`} onDragOver={editing ? (e) => e.preventDefault() : undefined} onDrop={editing ? () => dropOnTop(topHrefs.length) : undefined} data-testid="v3-main">
+          <nav aria-label="Main" className={`page-links flex min-w-0 items-center gap-0.5 empty:hidden max-lg:order-last max-lg:w-full max-lg:border-t max-lg:border-border/60 max-lg:pt-1 ${editing ? "flex-wrap rounded-md outline-dashed outline-1 outline-border" : "overflow-x-auto"}`} onDragOver={editing ? (e) => e.preventDefault() : undefined} onDrop={editing ? () => dropOnTop(topHrefs.length) : undefined} data-testid="v3-main">
             {editing &&
               main.map((p, i) => (
                 <span
@@ -407,7 +409,7 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
           </span>
         </div>
         {trading && main.length > 0 && (
-          <nav aria-label="Trading" ref={strips} className="flex gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>a]:grow [&>a]:text-center [&>a]:shrink-0 whitespace-nowrap border-t border-border py-1 lg:hidden">
+          <nav aria-label="Trading" ref={strips} className="page-links flex gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>a]:grow [&>a]:text-center [&>a]:shrink-0 whitespace-nowrap border-t border-border py-1 lg:hidden">
             {main.map((p) => (
               <Link key={p.href} href={p.href} aria-label={p.label} aria-current={currentPin === p.href ? "page" : undefined} className={`rounded-md px-1.5 py-2 text-xs font-medium ${currentPin === p.href ? "bg-secondary text-foreground" : "text-muted-foreground"}`}>
                 {p.href === "/terminal" ? p.label : p.short ?? p.label}
@@ -441,9 +443,9 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
         data-open={shown ? "1" : "0"}
       >
         <div className="flex shrink-0 items-center justify-between">
-        <Link href="/" className="flex items-center gap-2 px-2.5 pt-1.5" tabIndex={shown ? 0 : -1}>
+        <Link href="/" aria-label="Edgeline home" className="flex items-center gap-2 px-2.5 pt-1.5" tabIndex={shown ? 0 : -1}>
           <Logo className="h-7 w-7 text-primary" />
-          <span className="text-xl font-bold tracking-tight">Edgeline</span>
+          <Wordmark className="w-[94px]" />
         </Link>
         {!dock && <button type="button" aria-label="Close sidebar" tabIndex={shown ? 0 : -1}
           className="grid size-9 place-items-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground"

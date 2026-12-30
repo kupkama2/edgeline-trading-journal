@@ -1,3 +1,4 @@
+import { PRICE_FONT } from "@/lib/chart-theme";
 import { Link } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import type { SessionResponse } from "@/components/login-gate";
@@ -118,7 +119,7 @@ export function SpaghettiChart({
     const colors = palette(host);
     const chart = createChart(host, {
       autoSize: true,
-      layout: { background: { type: ColorType.Solid, color: colors.bg }, textColor: colors.text, fontSize: 10 },
+      layout: { background: { type: ColorType.Solid, color: colors.bg }, textColor: colors.text, fontFamily: PRICE_FONT, fontSize: 11 },
       grid: { vertLines: { color: colors.grid }, horzLines: { color: colors.grid } },
       rightPriceScale: { borderColor: colors.grid, scaleMargins: { top: 0.08, bottom: 0.08 } },
       timeScale: { borderColor: colors.grid, timeVisible: true, secondsVisible: false },

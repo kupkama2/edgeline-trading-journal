@@ -2,6 +2,14 @@ import { youtubeSource } from "@shared/video-evidence";
 import type { CallDoc } from "@shared/call-sheet-view";
 import type { VideoDoc } from "@shared/call-sheet-stats";
 
+/** Keep the stored call with its chart link. A different direction or different wording is independent evidence. */
+export function extraSignals(signals: VideoDoc["signals"], shown: { instrument?: string; bias?: string; context: string }[]) {
+  if (!Array.isArray(signals)) return [];
+  return signals.filter(s => !s.instrument || !s.text || !shown.some(i =>
+    i.instrument === s.instrument && i.context === s.text && (!s.bias || i.bias === s.bias)
+  ));
+}
+
 function sourceKey(url: string) {
   const id = youtubeSource(url);
   return id ? "yt:" + id : "url:" + url;

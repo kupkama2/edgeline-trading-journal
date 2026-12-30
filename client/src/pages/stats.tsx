@@ -93,7 +93,7 @@ export default function Stats() {
 
   const tabs = (
       <div
-        className="inline-flex max-w-full flex-wrap rounded-lg border border-border bg-secondary/30 p-0.5"
+        className="section-tabs max-w-full"
         role="tablist"
         aria-label="Statistics section"
       >
@@ -118,11 +118,7 @@ export default function Stats() {
             // A pointer on its way to Habits starts the fetch before the click.
             onPointerEnter={id === "habits" ? () => void loadDashboard().catch(() => {}) : undefined}
             data-testid={`tab-stats-${id}`}
-            className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-              current === id
-                ? "bg-background text-foreground shadow-sm"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
+            className="gap-1.5"
           >
             <Icon className="h-3.5 w-3.5" />
             {label}

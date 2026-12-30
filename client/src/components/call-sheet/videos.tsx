@@ -4,7 +4,7 @@ import { useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, ArrowUpRight, Search, X, Film, FileText, Youtube } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { saveCallDoc, type CallSheet } from "@/lib/call-sheet";
-import { callsByVideo, videoSearch } from "./video-library";
+import { callsByVideo, extraSignals, videoSearch } from "./video-library";
 import { youtubeSource } from "@shared/video-evidence";
 import { toast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
@@ -22,7 +22,7 @@ export interface SectionProps {
 }
 
 const Ext = ({ href, children }: { href: string; children: React.ReactNode }) => (
-  <a href={href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-[11px] font-medium text-primary hover:underline">
+  <a href={href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-xs font-medium text-primary hover:underline">
     {children}
     <ArrowUpRight className="h-3 w-3" />
   </a>
@@ -121,8 +121,13 @@ function VideoRules({ ctx, rules }: { ctx: CallCtx; rules: VideoRule[] }) {
 /** What was read out of a video: the summary, the signals, and the stored call it became. */
 function VideoDetail({ v, call, go }: { v: VideoDoc; call: CallDoc | null; go: SectionProps["go"] }) {
   const [full, setFull] = useState(false);
-  const signals = Array.isArray(v.signals) ? v.signals : [];
-  const items = call ? (call.items ?? []).filter((i) => (i.bias && i.bias !== "none") || (i.levels ?? []).some((l) => typeof l.price === "number")) : [];
+  const items = (call?.items ?? [])
+    .filter((i) => (i.bias && i.bias !== "none") || (i.levels ?? []).some((l) => typeof l.price === "number"))
+    .map(i => {
+      const r = readCall(i.plan, i.context, i.lead);
+      return { ...i, context: r.watch.length ? r.watch.join(" · ") : r.bias || String(i.context ?? "") };
+    });
+  const signals = extraSignals(v.signals, items);
   const tldr = v.tldr || call?.headline || "";
   // The channel's own write-up of the stream, saved on the video by the hourly reading.
   const posted = String(v.tzSummary ?? "").trim();
@@ -134,10 +139,10 @@ function VideoDetail({ v, call, go }: { v: VideoDoc; call: CallDoc | null; go: S
     </button>
   );
   return (
-    <div className="mt-2 space-y-3 border-t border-border pt-3">
+    <div className="mt-3 grid gap-3 border-t border-border pt-3 md:grid-cols-2 md:gap-x-6">
       {tldr && (
         <div>
-          <Label>TLDR</Label>
+          <Label>Summary</Label>
           <p className="text-sm leading-relaxed">{tldr}</p>
         </div>
       )}
@@ -163,16 +168,13 @@ function VideoDetail({ v, call, go }: { v: VideoDoc; call: CallDoc | null; go: S
         <div>
           <Label>{signals.length ? "Stored call" : "What was called"}</Label>
           {items.map((i, n) => {
-            // The thing to watch first; the coach's read only when there is no condition to show.
-            const r = readCall(i.plan, i.context, i.lead);
-            const context = r.watch.length ? r.watch.join(" · ") : r.bias || String(i.context ?? "");
             const priced = (i.levels ?? []).filter((l) => typeof l.price === "number").length;
             return (
               <div key={n} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 py-0.5 text-xs">
                 <Sym k={i.instrument} />
                 <BiasBadge bias={i.bias} />
                 <span className="min-w-0 flex-1 leading-relaxed">
-                  {context}
+                  {i.context}
                   {/* The levels themselves are on the symbol's chart, never written out here. */}
                   {priced > 0 && (
                     <button type="button" onClick={() => go("symbols", i.instrument)} className="ml-1 text-[11px] text-primary hover:underline">
@@ -186,7 +188,7 @@ function VideoDetail({ v, call, go }: { v: VideoDoc; call: CallDoc | null; go: S
         </div>
       )}
       {posted && (
-        <div>
+        <div className="col-span-full max-w-[85ch]">
           <Label>
             The channel's summary
             {postedLink && (
@@ -268,19 +270,19 @@ function VideoRow({ v, ctx, call, open, onToggle, go }: { v: VideoDoc; ctx: Call
   const edit = safeLink(v.editUrl);
   const discord = safeLink(v.discordUrl);
   return (
-    <div className="border-t border-border/70 first:border-t-0" data-testid={`row-video-${v.id}`}>
+    <div className="border-b border-border/70" data-testid={`row-video-${v.id}`}>
       <button type="button" onClick={onToggle} aria-expanded={open} title={v.title}
-        className="flex min-h-11 w-full items-center gap-2 rounded-md px-1 py-2 text-left text-xs hover:bg-secondary/60 focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-secondary/60 sm:gap-3 sm:px-2">
+        className="flex min-h-11 w-full items-center gap-2 px-1.5 py-2 text-left text-[13px] hover:bg-secondary/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-expanded:bg-secondary/60 aria-expanded:shadow-[inset_2px_0_hsl(var(--primary))] sm:gap-3 sm:px-3">
         <Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-label={source} />
-        <span className="w-[25%] max-w-36 truncate font-medium">{v.source ? coachName(ctx, v.source) : v.who || "Unknown"}</span>
-        <span className={`min-w-0 flex-1 text-[13px] font-medium ${open ? "[overflow-wrap:anywhere]" : "truncate"}`}>{v.title || "Untitled video"}</span>
+        <span className="w-[25%] max-w-32 truncate font-semibold">{v.source ? coachName(ctx, v.source) : v.who || "Unknown"}</span>
+        <span className={`min-w-0 flex-1 sm:text-sm font-medium ${open ? "[overflow-wrap:anywhere]" : "truncate"}`}>{v.title || "Untitled video"}</span>
         <span className="hidden text-[11px] text-muted-foreground md:block">
           {signalCount && read !== "failed" && read !== "asked" ? `${signalCount} signal${signalCount === 1 ? "" : "s"}` : readLabel}
         </span>
         <span className="hidden w-36 text-right text-[11px] tabular-nums text-muted-foreground sm:block">{date || "—"}</span>
         {open ? <ChevronUp className="h-4 w-4 shrink-0" /> : <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" />}
       </button>
-      {open && <div className="min-w-0 px-1 pb-4 pt-3 [overflow-wrap:anywhere] sm:px-2">
+      {open && <div className="min-w-0 bg-card/60 px-3 py-4 [overflow-wrap:anywhere] md:pl-[11.25rem] md:pr-5">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted-foreground">
             {v.source && <button type="button" className="hover:underline" onClick={() => go("coaches", v.source)}>
               <CoachTag ctx={ctx} id={v.source} className="text-foreground" />
@@ -373,18 +375,18 @@ export default function VideosSection({ sheet, go }: SectionProps) {
   const by = (s: string) => matches.filter((v) => videoStatus(v) === s);
   const rows = (list: VideoDoc[]) => list.map((v) => <VideoRow key={v.id} v={v} ctx={ctx} call={byVideo.get(v.id) ?? null} open={openId === v.id} onToggle={() => setOpenId((x) => (x === v.id ? null : v.id))} go={go} />);
   const section = (id: string, title: string, sub: string, list: VideoDoc[], empty: string) => (
-    <Card className="min-w-0 p-2 sm:p-3" data-testid={`card-videos-${id}`}>
-      <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2 px-1 py-1 sm:px-2">
-        <h2 className="text-sm font-semibold">{title}</h2>
-        <p className="text-xs text-muted-foreground">{sub}</p>
+    <Card className="min-w-0 rounded-none border-x-0 border-b-0 border-t-2 border-border bg-transparent" data-testid={`card-videos-${id}`}>
+      <div className="flex items-baseline gap-2 border-b border-border py-2">
+        <h2 className="font-display text-lg font-semibold">{title}</h2>
+        <span className="font-mono text-xs text-muted-foreground">{sub}</span>
       </div>
       {list.length ? <div>{rows(list)}</div> : <p className="py-2 text-xs text-muted-foreground">{empty}</p>}
     </Card>
   );
   const fold = (id: "watched" | "skip", title: string, list: VideoDoc[]) =>
     list.length ? (
-      <Card className="p-4" data-testid={`card-videos-${id}`}>
-        <button type="button" aria-expanded={folds[id]} onClick={() => setFolds((f) => ({ ...f, [id]: !f[id] }))} className="flex w-full items-center gap-1.5 text-left text-sm font-semibold">
+      <Card className="rounded-none border-x-0 border-b-0 bg-transparent pt-1" data-testid={`card-videos-${id}`}>
+        <button type="button" aria-expanded={folds[id]} onClick={() => setFolds((f) => ({ ...f, [id]: !f[id] }))} className="flex min-h-10 w-full items-center gap-1.5 text-left font-display text-base font-semibold">
           {folds[id] ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
           {title} <span className="font-normal text-muted-foreground">({list.length})</span>
         </button>
@@ -395,13 +397,13 @@ export default function VideosSection({ sheet, go }: SectionProps) {
   const fresh = by("new");
   return (
     <div className="space-y-4">
-      <div role="search" className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 focus-within:ring-2 focus-within:ring-ring">
+      <div role="search" className="flex items-center gap-2 border-b border-input px-1 focus-within:border-ring focus-within:shadow-[inset_0_-1px_hsl(var(--ring))]">
         <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
         <input ref={input} id="calls-search" className="h-10 min-w-0 flex-1 bg-transparent text-sm outline-none"
           value={query} aria-label="Search videos by title, coach, symbol or link" placeholder="Title, coach, symbol or link"
           onChange={e => setQuery(e.target.value)}
           onKeyDown={e => { if (e.key === "Escape") setQuery(""); }} />
-        <span role="status" className="shrink-0 text-xs tabular-nums text-muted-foreground">
+        <span role="status" className="shrink-0 font-mono text-xs text-muted-foreground">
           {searching ? `${matches.length} / ${all.length}` : `${all.length} video${all.length === 1 ? "" : "s"}`}
         </span>
         {query && <button type="button" className="grid h-9 w-8 place-items-center rounded hover:bg-secondary" aria-label="Clear video search"
@@ -409,8 +411,8 @@ export default function VideosSection({ sheet, go }: SectionProps) {
       </div>
       {!searching && <VideoReviews/>}
       {searching && !matches.length && <p className="py-10 text-center text-sm text-muted-foreground">No matching videos. Try a coach, symbol or YouTube link.</p>}
-      {(!searching || !!fresh.length) && section("new", "New", String(fresh.length), fresh, "Nothing new. You're caught up.")}
-      {(!searching || !!queue.length) && section("queue", "My watch list", String(queue.length), queue, "Nothing on your list.")}
+      {(!searching || !!fresh.length) && section("new", "New", String(fresh.length), fresh, "No new videos.")}
+      {(!searching || !!queue.length) && section("queue", "My watch list", String(queue.length), queue, "Your watch list is empty.")}
       {searching ? (["watched", "skip"] as const).map(s => {
         const list = by(s);
         return list.length ? <div key={s}>{section(s, s === "watched" ? "Watched" : "Skipped", String(list.length), list, "")}</div> : null;

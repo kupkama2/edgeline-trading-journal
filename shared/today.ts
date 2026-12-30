@@ -250,13 +250,13 @@ export function needsYou(v: {
   if (v.unreviewed > 0)
     out.push({ id: "review", n: v.unreviewed, what: s(v.unreviewed, "Closed trade not reviewed", "Closed trades not reviewed"), why: v.oldestUnreviewed ? `Oldest from ${v.oldestUnreviewed}` : "Each one waits for its review", act: "Review", href: v.reviewHref });
   if (v.noOutcome > 0)
-    out.push({ id: "outcome", n: v.noOutcome, what: s(v.noOutcome, "Trade with no word on how it ended", "Trades with no word on how they ended"), why: "Target or stop: which came first?", act: "Answer", href: "/journal" });
+    out.push({ id: "outcome", n: v.noOutcome, what: s(v.noOutcome, "Outcome to check", "Outcomes to check"), why: "Which came first, target or stop?", act: "Answer", href: "/journal" });
   if (v.missing > 0) out.push({ id: "missing", n: v.missing, what: s(v.missing, "Trade with a field left empty", "Trades with a field left empty"), why: "The statistics leave these out", act: "Fill in", href: "/journal" });
   if (v.freshMoves != null && v.freshMoves > 0)
     out.push({ id: "moves", n: v.freshMoves, what: s(v.freshMoves, "New move in the portfolios you follow", "New moves in the portfolios you follow"), why: "Opened, added, cut or closed in the last 3 days", act: "Look", href: "/portfolio/following" });
   if (v.exportAgeDays != null && v.exportAgeDays >= 2)
     out.push({ id: "export", n: v.exportAgeDays, what: `The Sigil export is ${v.exportAgeDays} days old`, why: "Its moves are only as fresh as the last file", act: "Upload", href: "/portfolio/following" });
-  if (!v.planWritten) out.push({ id: "plan", n: 1, what: "No plan written for today", why: "Bias, what would change it, and your limits", act: "Write", href: "/" });
+  if (!v.planWritten) out.push({ id: "plan", n: 1, what: "No plan for today", why: "Set your bias, invalidation and risk limits", act: "Write", href: "/" });
   return out;
 }
 
