@@ -230,7 +230,7 @@ function callChapter(){
   const buttons=[...$("source").children];
   function message(){
     buttons.forEach((b,i)=>b.setAttribute("aria-pressed",state.source===!i));
-    $("message").innerHTML=state.source?`<div class="flex"><span class="avatar">A</span><strong>Alex</strong><small>#btc · 15m</small></div>
+    $("message").innerHTML=state.source?`<div class="flex"><span class="avatar">C</span><strong>Coach</strong><small>#btc · 15m</small></div>
       <blockquote>“BTC long on the first pullback. Limit 67,485 at the .786, stop 66,985, take profit 68,985. Cancel if we lose the swing low first.”</blockquote>`:
       `<strong>BTC · Long limit</strong>${row("Entry, stop and target","Explicit","warm")}${row("Timeframe","15m")}<p class="meta">“Swing low” needs interpretation. The chart suggests 66,800. Check that condition before acting.</p>`;
   }

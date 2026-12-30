@@ -31,6 +31,7 @@ header .wrap { height:68px }
 .tag { border-left:1px solid #ffffff24; padding-left:16px; margin-left:6px; color:var(--dim); font-size:.875rem }
 .sim { display:flex; align-items:center; gap:7px; color:var(--dim); font-size:.8125rem }
 .sim:before { content:""; width:6px; height:6px; background:var(--blue); box-shadow:0 0 0 4px #7298ff1a; border-radius:50% }
+.go { white-space:nowrap }
 .outlined { color:var(--text); border-color:#30394a; background:#ffffff04 }
 #share { min-width:90px }
 .intro { margin:clamp(24px,4.2vh,56px) 0 clamp(16px,3.8vh,44px) }
@@ -129,6 +130,8 @@ kbd { border:1px solid #323949; border-radius:4px; padding:1px 4px }
   #share { min-width:0; padding:6px }
   #share svg { display:none }
   .sim { font-size:.75rem }
+  .sim:before,#restart { display:none }
+  .go { padding:6px 4px; font-size:.8125rem }
   h1 { font-size:clamp(1.6rem,6.8vw,2rem) }
   h1 span { display:block }
   .intro { margin:20px 0 12px }

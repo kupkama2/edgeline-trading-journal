@@ -153,8 +153,7 @@
     examples=rows;
     $("modes").hidden=false;
     document.querySelector(".tag").hidden=true;
-    const net=Math.round(rows.reduce((sum,p)=>sum+p.net,0)*100)/100,wins=rows.filter(p=>p.net>0).length;
-    $("sample").innerHTML=`<strong>Recent paper trades</strong><small>${wins} of ${rows.length} profitable</small><span class="grow"></span><strong class="${color(net)}">${rText(net)} total</strong>`;
+    $("sample").innerHTML=`<strong>Selected paper trades</strong><small>Examples, not a track record</small>`;
     rows.forEach((p,i)=>{
       const b=document.createElement("button");
       const title=document.createElement("span");

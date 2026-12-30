@@ -130,15 +130,16 @@ describe("anonymous tour read", () => {
     let enabled = true;
     const load = vi.fn(async () => [publicReplay(pos, source, null, now)!]);
     vi.stubEnv("TOUR_REPLAYS", undefined);
-    vi.stubEnv("RENDER_EXTERNAL_HOSTNAME", "some-other-installation.invalid");
     const app = express();
     registerTourReplays(app, () => enabled, load);
     const server = app.listen(0, "127.0.0.1");
     try {
       await once(server, "listening");
       const url = "http://127.0.0.1:" + (server.address() as AddressInfo).port + "/tour/replays.json";
-      expect((await fetch(url, { headers: { Host: "edgeline-sizb.onrender.com" } })).status).toBe(404);
+      // Off by itself, on the live server too: only the owner turns it on.
       vi.stubEnv("RENDER_EXTERNAL_HOSTNAME", "edgeline-sizb.onrender.com");
+      expect((await fetch(url, { headers: { Host: "edgeline-sizb.onrender.com" } })).status).toBe(404);
+      vi.stubEnv("TOUR_REPLAYS", "on");
       expect((await fetch(url + "?id=other")).status).toBe(404);
       expect((await fetch(url, { method: "POST" })).status).toBe(404);
       expect(load).not.toHaveBeenCalled();

@@ -133,8 +133,8 @@ export async function tourReplays(now = Date.now()) {
 export function registerTourReplays(app: Express, demoEnabled: ()=>boolean, load=tourReplays) {
   let cached: {until:number; result:ReturnType<typeof tourReplays>} | undefined;
   app.get("/tour/replays.json",async (req,res)=>{
-    const flag = process.env.TOUR_REPLAYS;
-    const enabled = flag === "on" || (flag == null && process.env.RENDER_EXTERNAL_HOSTNAME === "edgeline-sizb.onrender.com");
+    // Off until the owner says so: the shape of the candles is enough to find the market, the hour and the prices of a coach's call.
+    const enabled = process.env.TOUR_REPLAYS === "on";
     res.setHeader("Cache-Control","no-store");
     if (!demoEnabled() || !enabled || Object.keys(req.query).length) return res.sendStatus(404);
     const now = Date.now();
