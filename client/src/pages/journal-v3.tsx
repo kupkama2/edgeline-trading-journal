@@ -181,7 +181,9 @@ export default function JournalV3() {
   const moveTo = (id: number) => {
     if (!focus && pane.current?.contains(document.activeElement)) return revealPane(id);
     setPicked(id);
-    focusRow(id);
+    // In V3 and V4 the row only comes into view: with the focus on it, Enter would open the pane instead of the trade.
+    if (focus) focusRow(id);
+    else document.querySelector(`[data-row="${id}"]`)?.scrollIntoView({ block: "nearest" });
   };
   const goNext = () => {
     if (next == null) return;

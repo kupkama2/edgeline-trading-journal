@@ -993,7 +993,7 @@ export function TradeBody({
   );
 
   return (
-    <div className="min-w-0 space-y-4 [overflow-wrap:anywhere]" data-testid={`page-trade-${trade.id}`}>
+    <div className="min-w-0 space-y-4" data-testid={`page-trade-${trade.id}`}>
       {/* ------------------------------ header ------------------------------ */}
       {/*
         One header, and where there is no window around it, the one that

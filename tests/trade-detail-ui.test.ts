@@ -41,21 +41,22 @@ it("distinguishes an open trade without a quote from a closed result", () => {
 
 it("only the top trade gets a pasted screenshot, even when both are mounted", () => {
   class Target {
-    constructor(private kind: "trade" | "other" | null, public hidden = false) {}
+    constructor(private kind: "trade" | "other" | "chat" | null, public hidden = false) {}
     closest(selector: string) { return selector.includes("aria-hidden") ? (this.hidden ? this : null) : this.kind ? this : null; }
-    matches(selector: string) { return selector === "[data-trade-sheet]" && this.kind === "trade"; }
+    matches(selector: string) { return this.kind === "trade" ? selector === "[data-trade-sheet]" : this.kind === "chat" && selector.includes("chat-dock"); }
     getClientRects() { return [{}]; }
   }
-  const chat = new Target("other", true);
+  const other = new Target("other", true);
   vi.stubGlobal("Element", Target);
   vi.stubGlobal("getComputedStyle", () => ({ visibility: "visible" }));
-  vi.stubGlobal("document", { querySelectorAll: () => [chat] });
+  vi.stubGlobal("document", { querySelectorAll: () => [other, new Target("chat")] });
   const targets = (target: Target) =>
     (["panel", "dialog"] as const).filter((surface) => ownsTradePaste(surface, target as unknown as Element));
   expect(targets(new Target(null))).toEqual(["panel"]);
   expect(targets(new Target("trade"))).toEqual(["dialog"]);
   expect(targets(new Target("trade", true))).toEqual([]);
   expect(targets(new Target("other"))).toEqual([]);
-  chat.hidden = false;
+  expect(targets(new Target("chat"))).toEqual([]);
+  other.hidden = false;
   expect(targets(new Target(null))).toEqual([]);
 });

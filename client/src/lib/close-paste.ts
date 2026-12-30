@@ -8,6 +8,8 @@ import type { TradeWithTags } from "@shared/schema";
 export type PasteSurface = "panel" | "dialog";
 
 const dialogSelector = '[role="dialog"],[role="alertdialog"]';
+// The chat sits beside the page rather than over it: the trade behind it still takes a paste made outside the chat.
+const docked = '[data-testid="chat-dock"]';
 function visibleDialog(el: Element) {
   // The chat and some popovers stay mounted after dismissal. A nested
   // dialog can also hide the previous sheet through an ancestor.
@@ -18,7 +20,7 @@ function visibleDialog(el: Element) {
 export function ownsTradePaste(surface: PasteSurface, target: EventTarget | null) {
   const dialog = (target instanceof Element ? target : document.activeElement)?.closest(dialogSelector);
   if (dialog) return surface === "dialog" && dialog.matches("[data-trade-sheet]") && visibleDialog(dialog);
-  return surface === "panel" && !Array.from(document.querySelectorAll(dialogSelector)).some(visibleDialog);
+  return surface === "panel" && !Array.from(document.querySelectorAll(dialogSelector)).some((el) => !el.matches(docked) && visibleDialog(el));
 }
 
 export function useCloseCardPaste({

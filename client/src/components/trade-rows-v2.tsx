@@ -175,7 +175,7 @@ export function ClosedTradeRowV2({
       )}
 
       {focus && (verdict === "win" || verdict === "loss") && m.actualR != null
-        ? <span className="shrink-0 text-xs text-muted-foreground">{isReviewed(t) ? "Reviewed" : "To review"}</span>
+        ? <span className="shrink-0 text-xs text-muted-foreground max-sm:hidden">{isReviewed(t) ? "Reviewed" : "To review"}</span>
         : <VerdictBadge verdict={verdict} />}
 
       <span className="min-w-0 flex-1" />
