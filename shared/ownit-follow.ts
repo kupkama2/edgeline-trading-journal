@@ -338,7 +338,9 @@ function look(doc: OwnitLive, snap: OwnitSnap, now: number): void {
       if (order.filled === 0 && !positionsOf(snap, t.coin).some((x) => x.long === t.long)) t.seen = true;
     } else if ((t.state === "open" && grown) || unclear) {
       // He added to it, or has the same order: not over, and not to be told from his any more.
-      Object.assign(t, { gone: 0, bare: 0, naked: 0 });
+      Object.assign(t, { gone: 0, naked: 0 });
+      if (t.state === "open" && !unclear && !isEntered(t)) t.entered = order ? 0 : (t.entered ?? 0) + 1;
+      if (isEntered(t)) t.pendingQty = 0;
       if ((t.odd ?? 0) >= FOLLOW.gone) tell(doc, t, "yours is on that market too, so this one is left to you");
     } else {
       t.gone = (t.gone ?? 0) + 1;
@@ -411,7 +413,7 @@ function wants(t: FollowTrade, doc: OwnitLive, live: ProprLive, snap: OwnitSnap,
   // Without a stop it does not stay on, as on Propr.
   if ((t.naked ?? 0) >= FOLLOW.gone) return close("it had no stop");
   // Stopped, or short of room: what still waits of it goes first, and what the coach does with the rest is not held up by it.
-  const first = tight || !doc.on ? cancel : [];
+  const first = tight || !doc.on || left < 0.999 || tooLate ? cancel : [];
   if (p?.how && PROPR_ONLY.test(p.how)) t.alone = true;
   // Missing, its order was taken back there before it filled, and that is no word of the coach's.
   const alone = () => {
@@ -422,11 +424,9 @@ function wants(t: FollowTrade, doc: OwnitLive, live: ProprLive, snap: OwnitSnap,
   if (p.state === "done") return p.filledAt || p.how === "the coach is out" ? close(p.how ?? "closed on Propr") : alone();
   if (p.state === "resting") return [...first, ...exits()];
   if (p.how) return close(p.how);
-  if (left < 0.999 && cancel.length) return cancel;
   const has = pos.size / (t.held || pos.size);
   // Half off there is half off here, whatever already came off.
   if (left > 0 && has - left > 0.03) return [...first, ...exits(), { ...at, do: "reduce" as const, pct: Math.round((1 - left / has) * 1000) / 10, dec: decimalsOf(p) }];
-  if (tooLate && cancel.length) return cancel;
   return [...first, ...exits()];
 
   /** Its stop and target moved to where Propr has them. */
@@ -452,7 +452,7 @@ const unitRisk = (t: FollowTrade, stop = t.stop) => Math.max(0, (t.entry - stop)
 export const pendingRisk = (t: FollowTrade) => t.state === "done" ? 0 : t.state === "open"
   ? (t.pendingQty ?? 0) * (t.pendingStop ? unitRisk(t, t.pendingStop) : Math.max(unitRisk(t), t.risk / t.size))
   : t.size * unitRisk(t);
-export const heldRisk = (t: FollowTrade) => t.state === "open" ? (t.left ?? t.size) * unitRisk(t, t.observedStop) : 0;
+export const heldRisk = (t: FollowTrade) => t.state === "open" ? (t.left ?? t.size) * (t.bare ? Math.max(unitRisk(t), t.risk / t.size) : unitRisk(t, t.observedStop)) : 0;
 export const riskNow = (t: FollowTrade) => heldRisk(t) + pendingRisk(t);
 /** Orders waiting that the room to the loss limit no longer carries beside what is on, the newest first to go. */
 function overRoom(doc: OwnitLive, snap: OwnitSnap): Set<FollowTrade> {
@@ -479,7 +479,7 @@ function take(doc: OwnitLive, live: ProprLive, snap: OwnitSnap, now: number): vo
     const no = (why: string) => doc.skipped!.push({ id: p.id, at: p.at, source: p.source, coin: p.ticket.coin, long: p.ticket.side === "long", why });
     if (!doc.on) continue;
     // One left to the owner is not waited for.
-    if (running(doc).some((x) => x.state === "open" && x.bare && (x.odd ?? 0) < FOLLOW.gone)) {
+    if (running(doc).some((x) => x.state === "open" && x.bare && (x.odd ?? 0) < FOLLOW.gone && (x.gone ?? 0) < FOLLOW.gone)) {
       no("stop coverage unconfirmed");
       continue;
     }

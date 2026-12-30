@@ -155,6 +155,74 @@ describe("a part fill when stopped", () => {
   });
 });
 
+describe("a rest that can't be taken back", () => {
+  /** The steps given while every cancel gets no clear answer. */
+  const steps = (looks = 40) => {
+    const seen: string[] = [];
+    for (let i = 0; i < looks; i++) {
+      const x = look();
+      if (x) { seen.push(x.do); did(x, x.do === "cancel" ? { ok: false, text: "not confirmed" } : {}); }
+    }
+    return seen;
+  };
+  const partly = () => {
+    placed();
+    snap.orders = [order({ filled: 0.4 })];
+    snap.positions = [position({ size: 4 })];
+    live.trades = [filled({ filledAt: now })];
+    look();
+  };
+  it("does not hold up what the coach takes off", () => {
+    partly();
+    doc.on = false;
+    live.trades = [filled({ filledAt: now }, 10, 5)];
+    expect(steps()).toEqual(expect.arrayContaining(["cancel", "reduce"]));
+  });
+  it("does not hold up a stop moved long after it filled", () => {
+    partly();
+    const at = now;
+    now += FOLLOW.late + 60_000;
+    live.trades = [filled({ filledAt: at, stop: 95 })];
+    expect(steps()).toEqual(expect.arrayContaining(["cancel", "exits"]));
+  });
+  it("does not keep new trades out once its position is gone", () => {
+    partly();
+    snap.positions = [position({ size: 4, stop: null })];
+    look();
+    expect(doc.trades[0].bare).toBe(1);
+    snap.positions = [];
+    live.trades.push(propr({ id: "another", at: T0 }, { coin: "XYZ" }));
+    steps(12);
+    expect(doc.trades.map((t) => t.id)).toContain("another");
+  });
+});
+
+describe("the owner adding to a trade", () => {
+  it("leaves a stop never seen unconfirmed, at what it was sent to risk", () => {
+    on();
+    snap.positions = [position({ stop: null })];
+    snap.orders = [order({ kind: "stop", size: 4, price: "90" })];
+    look();
+    doc.trades[0].stop = 100;
+    expect(riskNow(doc.trades[0])).toBe(100);
+    snap.positions = [position({ size: 25, stop: null })];
+    look();
+    expect(doc.trades[0].bare).toBeGreaterThan(0);
+  });
+  it("lets go of what was still to fill once that order is gone", () => {
+    placed();
+    snap.orders = [order({ filled: 0.4 })];
+    snap.positions = [position({ size: 4 })];
+    live.trades = [filled({ filledAt: now })];
+    look();
+    expect(doc.trades[0].pendingQty).toBe(6);
+    snap.orders = [];
+    snap.positions = [position({ size: 25 })];
+    for (let i = 0; i < 5; i++) look();
+    expect(doc.trades[0].pendingQty).toBe(0);
+  });
+});
+
 describe("taking a trade", () => {
   it("places Propr's waiting order with its own numbers, only once two readings agree, and never twice", () => {
     live.trades = [propr()];

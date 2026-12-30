@@ -201,11 +201,11 @@ export function ownitView(doc: OwnitLive, now: number, propr?: Pick<ProprLive, "
   return { id: "ownit", on: doc.on, ...(doc.halted ? { halted: doc.halted } : {}), at: Math.max(doc.readAt ?? 0, doc.own?.at ?? 0) || null, ...(ownitBeside(doc, now) ? { extra: ownitBeside(doc, now) } : {}), rows, cells };
 }
 function followed(t: FollowTrade, entry: number): AccountCell {
-  if (t.state !== "open") return { state: "order", ...(t.state === "sent" ? { why: "Waiting for Ownit confirmation" } : t.why ? { why: t.why } : {}) };
+  if (t.state !== "open") return { state: "order", ...(t.why ? { why: t.why } : t.state === "sent" ? { why: "Waiting for Ownit confirmation" } : {}) };
   const dir = t.long ? 1 : -1;
   const qty = t.left ?? t.size;
   const bare = (t.bare ?? 0) > 0;
-  return { state: "open", open: bare ? null : dir * (entry - (t.observedStop ?? t.stop)) * qty, at: { entry, qty: dir * qty }, ...(bare ? { why: t.bare! >= FOLLOW.gone ? "no stop" : "Stop unconfirmed" } : t.why ? { why: t.why } : {}) };
+  return { state: "open", open: bare ? null : dir * (entry - (t.observedStop ?? t.stop)) * qty, at: { entry, qty: dir * qty }, ...(bare ? { why: (t.naked ?? 0) >= FOLLOW.gone ? "no stop" : "Stop unconfirmed" } : t.why ? { why: t.why } : {}) };
 }
 
 /** Dollars, and the same as a count of whole trades: a trade sized at $500 and one at $100 are 1R each. */

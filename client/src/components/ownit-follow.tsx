@@ -69,7 +69,7 @@ export function OwnitPanel({ ctx }: { ctx: Parameters<typeof coachName>[0] }) {
           <span className="w-16 shrink-0 truncate font-medium">{t.coin.replace(/^.*:/, "")}</span>
           <span className="w-12 shrink-0"><SideWord side={t.long ? "long" : "short"} /></span>
           <span className="w-16 shrink-0 text-right">{t.bare ? "Check SL" : fmtFees(riskNow(t))}</span>
-          <span className={`ml-auto truncate text-right ${t.why ? "text-amber-500" : "text-muted-foreground"}`} title={t.why}>{t.bare ? "Stop unconfirmed" : t.why ?? STATE[t.state]}</span>
+          <span className={`ml-auto truncate text-right ${t.why || t.bare ? "text-amber-500" : "text-muted-foreground"}`} title={t.why}>{t.why ?? (t.bare ? "Stop unconfirmed" : STATE[t.state])}</span>
         </div>
       ))}
     </section>
