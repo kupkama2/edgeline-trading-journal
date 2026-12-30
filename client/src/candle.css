@@ -102,6 +102,8 @@
     --bull: var(--gain);
     --bear: var(--loss);
   }
+  /* Home's accounts are tabs: the underline says which one is on. */
+  & [data-testid="trading-home"] button.border-b-2[aria-pressed="true"] { background: none; color: hsl(var(--foreground)); }
   /* A tool that is on, an icon alone, stays quiet and keeps its own colour: it sits over the chart or in a row. */
   & button[aria-pressed="true"]:has(> svg:only-child) {
     background: hsl(var(--foreground) / .16);
@@ -115,7 +117,7 @@
 
   & [data-layout="focus"] [data-testid="journal-list"] { border-radius: 3px; border-color: transparent; }
   & [data-layout="focus"] [data-testid="journal-list"] .bg-card { border-radius: 0; border-bottom-color: hsl(var(--border)); }
-  & [data-testid="page-today"] :is(button[data-testid^="today-open-"], button[data-testid^="today-waiting-"], button[data-testid^="today-pair-"]):not(.border-sky-500) {
+  & [data-testid="page-today"] :is(button[data-testid^="today-open-"], button[data-testid^="today-waiting-"], button[data-testid^="today-pair-"]):not(.bg-primary\/10) {
     background: none;
     border-color: transparent transparent hsl(var(--border));
     border-radius: 0;
