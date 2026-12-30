@@ -127,14 +127,16 @@ export async function tourReplays(now = Date.now()) {
   const symbols = [...new Set(recent.map(p=>p.instrument))];
   const bodies = await callSheetStore.candleBodies(symbols.map(s=>s+"@5m"));
   const prices = new Map(symbols.map(s=>[s,parse<CandleDoc>(bodies.get(s+"@5m"))]));
-  return recent.flatMap(p=>publicReplay(p,sources.get(p.id),prices.get(p.instrument)??null,now) ?? []);
+  // By market: their order doesn't say when each was.
+  return recent.flatMap(p=>publicReplay(p,sources.get(p.id),prices.get(p.instrument)??null,now) ?? [])
+    .sort((a,b)=>a.symbol.localeCompare(b.symbol));
 }
 
 export function registerTourReplays(app: Express, demoEnabled: ()=>boolean, load=tourReplays) {
   let cached: {until:number; result:ReturnType<typeof tourReplays>} | undefined;
   app.get("/tour/replays.json",async (req,res)=>{
-    // Off until the owner says so: the shape of the candles is enough to find the market, the hour and the prices of a coach's call.
-    const enabled = process.env.TOUR_REPLAYS === "on";
+    // On since the owner said so (30 Dec 2026), without anything of whose call it was.
+    const enabled = process.env.TOUR_REPLAYS !== "off";
     res.setHeader("Cache-Control","no-store");
     if (!demoEnabled() || !enabled || Object.keys(req.query).length) return res.sendStatus(404);
     const now = Date.now();
