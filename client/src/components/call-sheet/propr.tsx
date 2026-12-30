@@ -27,7 +27,7 @@ import { SymbolIcon } from "@/components/symbol-icon";
 import { coachColor } from "@/lib/call-sheet";
 import { usePublicMode } from "@/lib/public-mode";
 import { apiRequest } from "@/lib/queryClient";
-import { ConfMark, SideWord, fmtCallTime, rText, tone } from "./record-bits";
+import { ConfMark, SideWord, fmtCallTime, grouped, rText, tone } from "./record-bits";
 import { TradeUnfold, type SectionProps } from "./traders";
 
 const TradeTerminalChart = lazy(() => import("@/components/coach-chart").then((m) => ({ default: m.TradeTerminalChart })));
@@ -124,7 +124,7 @@ export function WaitRow({ w, sheet, go, start = false }: { /** Opened from the s
           {mark != null && <EntryGap entry={w.entry} mark={mark} />}
         </> : <span className="w-24 text-right">{w.entry}</span>}
         {(!focus || w.cond || mark == null) && <span className="ml-auto text-[11px] text-muted-foreground" title={w.cond ? "What it waits for" : w.off != null ? "How far price is from the entry. The order goes out within 10%." : "Its market is closed or not switched on"}>
-          {w.cond ?? (w.off != null ? `${(w.off * 100).toFixed(1)}% away` : "market closed")}
+          {(w.cond && grouped(w.cond)) ?? (w.off != null ? `${(w.off * 100).toFixed(1)}% away` : "market closed")}
         </span>}
       </button>
       {shown && call && <TradeExpansion symbol={w.instrument} onClose={() => setShown(false)}>
@@ -507,7 +507,7 @@ function Live({ d, unread, sheet, go, only }: { /** One trade alone, opened, as 
   const open = d.trades.filter((t) => t.state === "open");
   const resting = d.trades.filter((t) => t.state === "resting");
   const mids = useOrderMids(focus ? resting.map(t => t.ticket.coin) : []);
-  const done = d.trades.filter((t) => t.state === "done" && t.filledAt);
+  const done = d.trades.filter((t) => t.state === "done" && t.filledAt).sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0));
   const mine = new Set(open.map((t) => posOf(t)?.id));
   // The whole account, as Propr has it: what no trade here follows is shown beside those that are.
   const { data: desk, error: deskErr, dataUpdatedAt: deskAt, isPaused: deskPaused } = useQuery<Desk>({ queryKey: PROPR_DESK, refetchInterval: 30_000 });
@@ -566,7 +566,7 @@ function Live({ d, unread, sheet, go, only }: { /** One trade alone, opened, as 
         {list.length > 0 && (focus ? (
           <div className={tradeGrid + " border-b border-border py-2 text-xs text-muted-foreground"}>
             <span className="text-left">Market</span>
-            <span className="text-center max-sm:hidden">{list[0].state === "done" ? "Closed" : "Range"}</span>
+            <span className="text-center max-sm:hidden">{list[0].state === "done" ? "" : "Range"}</span>
             <span>{list[0].state === "resting" ? "To entry" : "P&L"}</span>
             <span>{list[0].state === "resting" ? "Risk" : "R / risk"}</span>
           </div>

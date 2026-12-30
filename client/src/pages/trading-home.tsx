@@ -29,7 +29,7 @@ import { statTrades } from "@/lib/stat-trades";
 import { aggregate, positionQty, fmtAmount, fmtMoney, fmtR } from "@shared/metrics";
 import { EntryGap, TradeRange } from "@/components/trade-range";
 import { distance } from "@/lib/price-range";
-import { SymbolIcon } from "@/components/symbol-icon";
+import { SymbolIcon, shownMarket } from "@/components/symbol-icon";
 import { downColor, upColor } from "@/lib/chart-theme";
 import { parseTerminalRef, rAt } from "@shared/terminal";
 import { isReviewed } from "@shared/review";
@@ -172,7 +172,7 @@ function BookRows({ rows: given, over, fold: [unfolded, toggle], alone, venueOf,
                       <SymbolIcon symbol={r.market} size={25}/>
                       <span className="min-w-0">
                         <span className="flex flex-wrap items-center gap-x-2">
-                          <b className="truncate">{r.market}</b>
+                          <b className="truncate" title={r.market}>{shownMarket(r.market)}</b>
                           <span className={`text-xs capitalize ${r.side === "long" || r.side === "buy" ? "text-gain" : "text-loss"}`}>{r.side}</span>
                           <ChartCandlestick size={14} className="hidden text-muted-foreground sm:max-lg:block xl:block"/>
                         </span>

@@ -26,7 +26,7 @@ export function LuloSection() {
     <div className="space-y-3" data-testid="lulo-root">
       <div className="flex flex-wrap items-center gap-2">
         <p className="min-w-0 flex-1 text-[12px] text-muted-foreground">
-          Read {new Date(d.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} from Lulo, for the Solana addresses followed on this page.
+          Read {new Date(d.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })} from Lulo, for the Solana addresses followed on this page.
         </p>
         <Button size="sm" variant="outline" className="h-8" onClick={() => refresh.mutate()} disabled={refresh.isPending} data-testid="lulo-refresh">
           {refresh.isPending ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-1 h-3.5 w-3.5" />}

@@ -16,7 +16,7 @@ import { SymbolIcon } from "@/components/symbol-icon";
 import { TradeExpansion } from "@/components/trade-expansion";
 import { EntryGap, TradeRange } from "@/components/trade-range";
 import { LINK_WORD, Mark } from "./call-links";
-import { SideWord, fmtCallTime, tone } from "./record-bits";
+import { SideWord, fmtCallTime, grouped, tone } from "./record-bits";
 import { TradeUnfold, type SectionProps } from "./traders";
 
 const TradeTerminalChart = lazy(() => import("@/components/coach-chart").then((m) => ({ default: m.TradeTerminalChart })));
@@ -163,7 +163,7 @@ function Row({ row, ids, mark, sheet, go, others }: { others: { ref: string; say
           <TradeRange {...(ahead ? { order: row.entry } : { entry: row.entry })} mark={mark} stop={stop} target={target} short={row.side === "short"} />
         </span>
         {row.state === "waiting" ? (
-          <span className="col-[3/-1] truncate text-xs text-muted-foreground max-sm:col-[2/-1]" title={row.cond ?? why}>{row.cond ?? (mark != null ? <EntryGap entry={row.entry} mark={mark} /> : why)}</span>
+          <span className="col-[3/-1] truncate text-xs text-muted-foreground max-sm:col-[2/-1]" title={row.cond ?? why}>{(row.cond && grouped(row.cond)) ?? (mark != null ? <EntryGap entry={row.entry} mark={mark} /> : why)}</span>
         ) : <>
           <span className="font-medium">
             {row.state === "open" ? (ids.some((id) => row.cells[id]?.open === null) ? (row.open.usd > 0 ? `${fmtAmount(row.open.usd)} +?` : "?") : fmtAmount(row.open.usd)) : fmtAmount(row.waiting.usd)}

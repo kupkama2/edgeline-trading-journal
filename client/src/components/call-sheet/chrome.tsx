@@ -11,7 +11,7 @@ import { newsByThing, type CoachNews } from "@shared/call-sheet-coach";
 import { FEED_KIND, feedContext, feedKey, feedMs, isTradeLine, knownSymbols, nearLevels, newTradeIds, newsItems, isDismissed, resolveSearch, runningTrades, shortLabel, todayLog, type Feed, type FeedItem } from "@shared/call-sheet-desk";
 import { MARKET_WORD, marketOf } from "@shared/call-sheet-live";
 import { readCall } from "@shared/call-sheet-read";
-import { HORIZONS, livePnl, postedMark, rAt, tradeHorizon, tradeLead, tradeStart, tradeTime } from "@shared/call-sheet-trades";
+import { HORIZONS, countedPrice, livePnl, postedMark, rAt, tradeDir, tradeHorizon, tradeLead, tradeStart, tradeTime } from "@shared/call-sheet-trades";
 import { fmtR } from "@shared/metrics";
 import { coachRoleIds, saveCallDoc, setCoachHidden, setCoachRole, setCoachTier, type CallSheet } from "@/lib/call-sheet";
 import { TradeUnfold } from "./traders";
@@ -569,25 +569,33 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
   const aging = live.filter(older);
   const charts = focus ? preview : shown.length <= CHART_MAX;
   const planOf = (t: CoachTrade) => (focus ? listedSetup(t) : t);
+  /** An open trade against the price it is counted at: in V5, past its stop, that is the stop. */
+  const liveOf = (t: CoachTrade) => {
+    const plan = planOf(t);
+    const p = livePnl(plan, ctx.candles);
+    if (!p || !focus) return p && { ...p, stopped: false };
+    const at = countedPrice(t, p.px, plan.stop);
+    return at.stopped ? { ...p, px: at.px, d: (at.px - (plan.entry as number)) * tradeDir(plan), R: rAt(plan, at.px), stopped: true } : { ...p, stopped: false };
+  };
   /** What a trade stands at, in R: with what he took off counted in where V5 can estimate it. */
   const rOf = (t: CoachTrade) => {
     if (tradeHorizon(t) === "hold") return null;
-    const plan = planOf(t);
-    const p = livePnl(plan, ctx.candles);
-    return (focus && plan !== t && p ? coachReturn(t, p.px).estimate?.total : null) ?? p?.R ?? null;
+    const p = liveOf(t);
+    return (focus && p && planOf(t) !== t ? coachReturn(t, p.px).estimate?.total : null) ?? p?.R ?? null;
   };
-  const figure = (t: CoachTrade) => {
+  const figure = (t: CoachTrade): { txt: string; cls: string; why?: string } => {
     const plan = planOf(t);
-    const p = livePnl(plan, ctx.candles);
+    const p = liveOf(t);
     if (!p) return { txt: "–", cls: "text-muted-foreground" };
+    const why = p.stopped ? "Price is past the stop: counted at the stop" : undefined;
     const flat = tradeHorizon(t) === "hold" || p.R == null ? Math.abs(p.d) / (plan.entry as number) < 0.0005 : Math.abs(p.R) < 0.005;
     const cls = flat ? "text-muted-foreground" : p.d > 0 ? "text-gain" : "text-loss";
     // A holding has no stop to measure R from: how far it has moved since the entry, in percent.
     const pct = () => (flat ? "0.0%" : `${p.d >= 0 ? "+" : "−"}${((Math.abs(p.d) / (plan.entry as number)) * 100).toFixed(1)}%`);
-    if (tradeHorizon(t) === "hold" || p.R == null) return { txt: pct(), cls };
+    if (tradeHorizon(t) === "hold" || p.R == null) return { txt: pct(), cls, why };
     const estimate = focus && plan !== t ? coachReturn(t,p.px).estimate : null;
-    if (estimate) return {txt: "≈" + fmtR(estimate.total), cls: estimate.total >= 0 ? "text-gain" : "text-loss"};
-    return { txt: fmtR(p.R), cls };
+    if (estimate) return {txt: "≈" + fmtR(estimate.total), cls: estimate.total >= 0 ? "text-gain" : "text-loss", why};
+    return { txt: fmtR(p.R), cls, why };
   };
   /** Where the trade stands between its stop (−1R) and its target (or +3R), as a bar: entry tick, a fill to now, a dot. */
   const bar = (t: CoachTrade) => {
@@ -605,7 +613,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
         <span className={`absolute inset-y-0 rounded-full ${up ? "bg-gain/70" : "bg-loss/70"}`} style={{ left: up ? x(0) : x(p.R), width: `calc(${up ? x(p.R) : x(0)} - ${up ? x(0) : x(p.R)})` }} />
         <span className="absolute -top-0.5 h-2.5 w-px bg-muted-foreground/70" style={{ left: x(0) }} />
         {tgt != null && tgt > 0 && <span className="absolute -top-0.5 h-2.5 w-px bg-gain" style={{ left: x(tgt) }} />}
-        <span className={`absolute -top-[3px] h-3 w-3 -translate-x-1/2 rounded-full border-2 border-[#131722] ${up ? "bg-gain" : "bg-loss"}`} style={{ left: x(p.R) }} />
+        <span className={`absolute -top-[3px] h-3 w-3 -translate-x-1/2 rounded-full border-2 border-card ${up ? "bg-gain" : "bg-loss"}`} style={{ left: x(p.R) }} />
       </span>
     );
   };
@@ -630,7 +638,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
           <span className="truncate text-[11px] text-muted-foreground">{coachName(ctx, t.source)}</span>
           {focus && <CallLinks id={t.id} t={t} />}
         </span>
-        <span className={`ml-auto shrink-0 text-base font-semibold tabular-nums ${f.cls}`}>{f.txt}</span>
+        <span className={`ml-auto shrink-0 text-base font-semibold tabular-nums ${f.cls}`} title={f.why}>{f.txt}</span>
       </span>
     );
   };
@@ -674,7 +682,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
             {flag && <span className="text-amber-500" title={String(t.review)}>Review</span>}<CallLinks id={t.id} t={t} /></>}
           range={bar(plan)}
           amount={<span className="text-xs text-muted-foreground" title={h}>{status || h}</span>}
-          result={<b className={f.cls}>{f.txt}</b>}
+          result={<b className={f.cls} title={f.why}>{f.txt}</b>}
         /> : <>
           <span className={`text-[11px] leading-none ${t.side === "short" ? "text-loss" : t.side === "long" ? "text-gain" : "text-muted-foreground"}`} aria-label={t.side ?? "side unknown"}>
             {t.side === "short" ? "▼" : t.side === "long" ? "▲" : "·"}

@@ -26,7 +26,7 @@ function Round({ trade,close }: {trade:TradeWithTags;close:()=>void}) {
   const end = cursor === bars.length-1;
   const done = exit || !!touch || end;
   return <>
-    <div className="flex flex-wrap gap-2 text-sm"><b>{trade.symbol}</b>{trade.direction} · {q.data?.interval} · {new Date(last.t).toLocaleString(undefined,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"})}</div>
+    <div className="flex flex-wrap gap-2 text-sm"><b>{trade.symbol}</b>{trade.direction} · {q.data?.interval} · {new Date(last.t).toLocaleString(undefined,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit", hourCycle: "h23"})}</div>
     <Suspense fallback={<div className="h-72 animate-pulse bg-secondary"/>}>
       <Chart seriesKey={"practice-"+trade.id} interval={q.data?.interval ?? "1h"}
         loadPage={async () => ({candles:[]})} candles={seen} visibleUntil={last.t} height={Math.min(410,Math.round(window.innerHeight*.46))}

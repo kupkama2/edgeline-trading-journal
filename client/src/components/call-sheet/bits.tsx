@@ -31,7 +31,7 @@ export const ago = (ms: number, now = Date.now()): string => {
 };
 
 // Dark navy tiles, as the owner's TradingView background.
-export const CARD = "rounded-lg border border-[#2a2e39] bg-[#131722] p-3 sm:p-4";
+export const CARD = "rounded-lg border border-card-border bg-card p-3 sm:p-4";
 export const MINI = "rounded border border-border px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-secondary hover:text-foreground";
 export const CHIP = "rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-secondary aria-pressed:border-primary aria-pressed:bg-secondary aria-pressed:text-foreground";
 export const LABEL = "text-[11px] font-medium uppercase tracking-wide text-muted-foreground";
