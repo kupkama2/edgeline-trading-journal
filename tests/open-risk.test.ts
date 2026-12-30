@@ -63,4 +63,6 @@ describe("a trade of his own accounts", () => {
 it("lists by whose money it is, or by the account", () => {
   const on = (v?: Venue) => (["All", "Personal", "Prop", "Hyperliquid", "Ownit"] as const).filter((f) => listed(f, v)).join(" ");
   expect([on(), on("hl"), on("propr"), on("ownit"), on("firm"), on("test")]).toEqual(["All Personal", "All Personal Hyperliquid", "All Prop", "All Prop Ownit", "All Prop", "All Personal"]);
+  // His own money is a coach's trade on Hyperliquid or his own, never both.
+  expect([listed("Personal", "hl", true), listed("Hyperliquid", "hl", true), listed("Personal", "hl", false), listed("Hyperliquid", "hl", false)]).toEqual([false, true, true, false]);
 });

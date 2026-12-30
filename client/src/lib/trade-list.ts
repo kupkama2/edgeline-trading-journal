@@ -4,6 +4,7 @@ import { openedParts, openedText, opener, type Opener } from "@shared/opened-by"
 import type { Feed } from "./terminal";
 import type { DeskPick } from "./terminal-trade";
 import { placeName } from "./one-trade";
+import { isProp } from "./open-risk";
 import { positionFeed } from "./position-bars";
 import type { Row } from "./home-trade";
 
@@ -29,11 +30,20 @@ function openersOf(p: Row, board?: Pick<Board, "rows">): Opener[] {
     return row ? opener(row.source, true) : own[i] ?? own[0];
   });
 }
-/** The accounts that have a trade on or waiting, in the order they come. */
-export const accountsIn = (rows: Row[]): string[] => Array.from(new Set(rows.flatMap(accountsOf)));
-
-/** Those of one account, or of all. A trade on several accounts is on each of them. */
-export const onAccount = (rows: Row[], account: string | null): Row[] => (account == null ? rows : rows.filter((r) => accountsOf(r).includes(account)));
+export const PERSONAL = "Personal";
+export const COPIED = "Hyperliquid";
+/** A coach's trade on Hyperliquid with the owner's own money, whoever sent it. */
+export const isCopied = (p: Row, board?: Pick<Board, "rows">): boolean => p.venue === "hl" && openersOf(p, board).some((o) => o.coach);
+/** Whose trade it is: a coach's on Hyperliquid, the owner's own, or one on an account that is not his money, by that account's name. A trade on several accounts can be in more than one. */
+export const groupsOf = (r: Row, board?: Pick<Board, "rows">): string[] =>
+  Array.from(new Set(placesOf(r).map((p) => (isProp(p.venue) || p.venue === "test" ? accountOf(p.source) : isCopied(p, board) ? COPIED : PERSONAL))));
+/** The groups that have a trade on or waiting: his own money's first. */
+export function groupsIn(rows: Row[], board?: Pick<Board, "rows">): string[] {
+  const all = new Set(rows.flatMap((r) => groupsOf(r, board)));
+  return [...[PERSONAL, COPIED].filter((g) => all.delete(g)), ...Array.from(all)];
+}
+/** Those of one group, or of all. */
+export const inGroup = (rows: Row[], group: string | null, board?: Pick<Board, "rows">): Row[] => (group == null ? rows : rows.filter((r) => groupsOf(r, board).includes(group)));
 
 /**
  * Without what the card already shows: this market's trades in the journal of the account it trades (`owner`), and

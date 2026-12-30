@@ -1,5 +1,5 @@
 /**
- * Every account's trades in the Terminal's trades card, open ones first, all of them or one account's. A line puts
+ * Every account's trades in the Terminal's trades card, open ones first, all of them, his own, the coaches' on Hyperliquid, or a prop account's. A line puts
  * its trade on the chart; the same line again takes it off.
  */
 import { useMemo, useState } from "react";
@@ -11,12 +11,12 @@ import { tradeView, type Row } from "@/lib/home-trade";
 import { scopedKey } from "@/lib/scoped-storage";
 import type { TradeView } from "@/lib/terminal-trade";
 import { useHlStatus } from "@/lib/terminal-hl";
-import { accountsIn, notShown, onAccount, openedOf } from "@/lib/trade-list";
+import { PERSONAL, groupsIn, groupsOf, inGroup, notShown, openedOf } from "@/lib/trade-list";
 import { bookOf, useHomeRows } from "@/pages/trading-home";
 import { fmtMoney, fmtR } from "@shared/metrics";
 
-const KEY = "edgeline.terminal.trades-account.v1";
-const readAccount = () => {
+const KEY = "edgeline.terminal.trades-group.v1";
+const readGroup = () => {
   try {
     return localStorage.getItem(scopedKey(KEY)) || null;
   } catch {
@@ -37,7 +37,7 @@ export default function AllTrades({ here, shown, onPick, onOpen }: {
   const journal = useAllTrades().data;
   // The card above trades the first Hyperliquid account.
   const owner = useHlStatus().data?.accounts[0]?.name ?? null;
-  const [picked, setPicked] = useState(readAccount);
+  const [picked, setPicked] = useState(readGroup);
   const pick = (name: string | null) => {
     setPicked(name);
     try {
@@ -49,20 +49,21 @@ export default function AllTrades({ here, shown, onPick, onOpen }: {
   const pairs = useMemo(() => pairsElsewhere(journal ?? [], here), [journal, here]);
   if (isPublic) return <p className="px-3 py-2.5 text-[12px] text-muted-foreground">Account details are hidden in public mode.</p>;
   const book = bookOf(positions, orders, board);
-  const accounts = accountsIn([...book.open, ...book.waiting]);
+  const groups = groupsIn([...book.open, ...book.waiting], board);
   // The one remembered may have nothing on now.
-  const account = picked && accounts.includes(picked) ? picked : null;
+  const group = picked && groups.includes(picked) ? picked : null;
   const legs = new Set(pairs.flat().map((t) => `journal:${t.id}`));
-  const listed = (rows: Row[]) => notShown(onAccount(rows, account), here, owner, legs);
-  const groups = [{ name: "Open", rows: listed(book.open), waits: false }, { name: "Waiting", rows: listed(book.waiting), waits: true }];
-  const shownPairs = pairs.filter((x) => account == null || x.some((t) => (t.account || "Journal") === account));
-  const none = !shownPairs.length && groups.every((g) => !g.rows.length);
+  const listed = (rows: Row[]) => notShown(inGroup(rows, group, board), here, owner, legs);
+  const lists = [{ name: "Open", rows: listed(book.open), waits: false }, { name: "Waiting", rows: listed(book.waiting), waits: true }];
+  const legsIn = new Set(inGroup(positions, group, board).flatMap((r) => r.refs ?? []));
+  const shownPairs = pairs.filter((x) => group == null || x.some((t) => legsIn.has(`journal:${t.id}`)));
+  const none = !shownPairs.length && lists.every((g) => !g.rows.length);
   return (
     <div className="border-t border-border/60 pb-1 text-[12px]" data-testid="all-trades">
-      {accounts.length > 1 && (
-        <div role="group" aria-label="Account" className="flex flex-wrap gap-1 px-2 pt-2">
-          {[null, ...accounts].map((name) => (
-            <button key={name ?? "all"} type="button" aria-pressed={account === name} onClick={() => pick(name)} className={`rounded-md px-2 py-1 font-medium ${account === name ? "bg-secondary" : "text-muted-foreground hover:text-foreground"}`}>
+      {groups.length > 1 && (
+        <div role="group" aria-label="Whose trades" className="flex flex-wrap gap-1 px-2 pt-2">
+          {[null, ...groups].map((name) => (
+            <button key={name ?? "all"} type="button" aria-pressed={group === name} onClick={() => pick(name)} className={`rounded-md px-2 py-1 font-medium ${group === name ? "bg-secondary" : "text-muted-foreground hover:text-foreground"}`}>
               {name ?? "All"}
             </button>
           ))}
@@ -70,7 +71,7 @@ export default function AllTrades({ here, shown, onPick, onOpen }: {
       )}
       {issues.length > 0 && <p role="status" className="px-3 pt-2 text-amber-500">No fresh answer: {issues.join(", ")}</p>}
       {none && <p className="px-3 py-2.5 text-muted-foreground">{loading ? "Checking accounts…" : "No other trades"}</p>}
-      {groups.map(({ name, rows, waits }) => (
+      {lists.map(({ name, rows, waits }) => (
         <section key={name} aria-label={name}>
           {(rows.length > 0 || (!waits && shownPairs.length > 0)) && <h3 className="px-3 pb-1 pt-2.5 font-medium">{name} <span className="font-normal text-muted-foreground">{rows.length + (waits ? 0 : shownPairs.length)}</span></h3>}
           {rows.map((r) => {
