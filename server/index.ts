@@ -113,6 +113,12 @@ app.use(requestLog(log));
   (await import("./telegram")).startAlertWatch();
   // The pilot on a Propr account: does nothing until it is switched on.
   (await import("./propr-live")).startProprLive();
+  // The calls of the coaches the owner chose, on a Hyperliquid sub-account of their own: the same.
+  (await import("./coach-hl")).startCoachHl();
+  // The same trades on Ownit run in the owner's browser: this only says so when that has gone quiet.
+  (await import("./ownit-follow")).startOwnitWatch();
+  // The hourly Discord run on the owner's PC: says on Telegram when it stops, and when it is back.
+  (await import("./run-watch")).startRunWatch();
   // Terminal rules beside them (server/terminal-rules.ts): conditional cancels, Fibs that follow, Fib alerts, pegged orders;
   // the setup watchlist (server/setup-watch.ts) on the same clock.
   (await import("./terminal-rules")).startRuleWatch();

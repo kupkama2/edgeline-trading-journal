@@ -18,7 +18,7 @@ vi.mock("undici", async (real) => ({
 
 /*
  * A minute here holds 1,000: 450 for charts nobody has opened, 650 for what is read beside the chart, 900 for the chart,
- * all of it for the rest.
+ * all of it for the rest. What has waited its time (30 s beside a chart, two minutes for the rest) may have 800.
  * A chart's 600 bars weigh 30, a wallet's state 2.
  */
 const SPAN = 600 * 900e3;
@@ -106,6 +106,16 @@ describe("whose read the venue's minute goes to", () => {
     expect(asked.slice(15)).toEqual(["5m", "1h", "4h", "1d"]);
   });
 
+  it("keeps room for a chart opened now, however much has grown old waiting", async () => {
+    for (let i = 0; i < 200; i++) void chart(`A${i}`, new Turn("ahead"));
+    // Three minutes on they all may go as far as a waiting read can, and still take every bit of it.
+    await vi.advanceTimersByTimeAsync(3 * 60_000 + 30_000);
+    expect(asked.length).toBeLessThan(100);
+    void chart("C", new Turn("chart"));
+    await settle();
+    expect(asked.at(-1)).toBe("C");
+  });
+
   it("moves a read up at once when someone more urgent comes to wait for it", async () => {
     for (let i = 0; i < 25; i++) void chart(`B${i}`, new Turn("beside"));
     const ahead = series("SOL", new Turn("beside"));
@@ -158,8 +168,8 @@ describe("whose read the venue's minute goes to", () => {
   it("reads what waits beside a chart in the end, though charts keep the minute full", async () => {
     // Several people stepping through markets: the charts on screen alone take more than what is read beside them may fill.
     let on = true;
-    const at: number[] = [];
-    trouble = () => void at.push(Date.now()) as undefined;
+    const at: { t: number; coin: string }[] = [];
+    trouble = (coin) => void at.push({ t: Date.now(), coin }) as undefined;
     void (async () => {
       for (let i = 0; on; i++) {
         void chart(`C${i}`, new Turn("chart"));
@@ -172,13 +182,24 @@ describe("whose read the venue's minute goes to", () => {
     await vi.advanceTimersByTimeAsync(4 * 60_000);
     expect(asked).toContain("HISTORY");
     expect(asked).toContain("LATER");
-    // However long they waited, the last tenth stays with the orders: no minute held more than 30 of these, 900 in all.
-    expect(Math.max(...at.map((t, i) => at.slice(i).filter((x) => x < t + 60_000).length))).toBe(30);
+    // However long they waited, room stays for a chart opened now and for the orders: none of them went with more than 26 read in its minute, 800 in all.
+    expect(Math.max(...at.map(({ t, coin }, i) => (/^C/.test(coin) ? 0 : at.slice(0, i + 1).filter((x) => x.t > t - 60_000).length)))).toBe(26);
     asked.length = 0;
     void hl.hlInfo({ type: "clearinghouseState", user: "0x" });
     await vi.advanceTimersByTimeAsync(0);
     expect(asked).toEqual(["clearinghouseState"]);
     on = false;
+  });
+
+  it("gives what is read beside a chart more of the minute after 30 seconds, though none of it has rolled off", async () => {
+    for (let i = 0; i < 35; i++) void hl.hlInfo({ type: "frontendOpenOrders", user: "0x" });
+    await settle();
+    void chart("B", new Turn("beside"));
+    void chart("A", new Turn("ahead"));
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(asked).toHaveLength(35);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(asked.slice(35)).toEqual(["B"]);
   });
 
   it("asks again when the venue refuses a chart, and holds no order-side read up meanwhile", async () => {

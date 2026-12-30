@@ -104,12 +104,13 @@ export async function hlInfo(body: Record<string, unknown>, timeoutMs = 12_000, 
  * together they went over — a screener run with the liquidation map behind
  * it left the portfolio reading HTTP 429 for every wallet.
  *
- * Five lanes, each allowed to fill only so much of the minute, so the more
+ * Six lanes, each allowed to fill only so much of the minute, so the more
  * urgent always finds room. "now" may use all of it: accounts, positions,
  * orders, rules, and whatever does not say otherwise. "chart" is the chart on
  * screen. "beside" is what a page reads beside it: the market's other
  * timeframes and its history, the day's bias. "ahead" is charts nobody has opened yet. These
- * two move up a lane for each minute they wait, as far as "chart".
+ * two move up a lane as they wait (30 s beside a chart, a minute ahead of one), as far as "late", which still
+ * leaves room for a chart opened now.
  * "background" is the screener, the liquidation map and snapshots. After a
  * 429 the background lane stands back for a while, and the others wait a beat
  * and try again twice before they give up.
@@ -118,7 +119,7 @@ export type { Lane };
 const LIMIT = Number(process.env.HL_WEIGHT_PER_MIN ?? "1100");
 // Half the minute at most: a chart someone has open never queues behind a scan.
 const BACKGROUND_SHARE = Number(process.env.HL_BACKGROUND_SHARE ?? "0.5");
-const SHARE: Record<Lane, number> = { now: 1, chart: 0.9, beside: 0.65, ahead: 0.45, background: BACKGROUND_SHARE };
+const SHARE: Record<Lane, number> = { now: 1, chart: 0.9, late: 0.8, beside: 0.65, ahead: 0.45, background: BACKGROUND_SHARE };
 const BACKOFF_MS = Number(process.env.HL_BACKOFF_MS ?? "30000");
 const RETRY_WAITS = (process.env.HL_RETRY_WAITS ?? "2000,6000").split(",").map(Number);
 const LIGHT = new Set(["clearinghouseState", "spotClearinghouseState", "allMids", "l2Book", "orderStatus", "exchangeStatus"]);
@@ -137,11 +138,15 @@ export function weightOf(body: Record<string, unknown>): number {
   return 20;
 }
 
-const spent: { at: number; w: number }[] = [];
+const spent: { at: number; w: number; lane: Lane; type: string }[] = [];
+// Who the last minute went to, for the [meter] line.
+for (const lane of Object.keys(SHARE) as Lane[]) registerCache(`hl-${lane}`, () => spent.reduce((sum, x) => sum + (x.lane === lane && Date.now() - x.at < 60_000 ? x.w : 0), 0));
+// Of the urgent ones, what candles took: they are what a chart waits behind.
+registerCache("hl-now-candles", () => spent.reduce((sum, x) => sum + (x.lane === "now" && x.type === "candleSnapshot" && Date.now() - x.at < 60_000 ? x.w : 0), 0));
 let standBackUntil = 0;
 const nap = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function take(w: number, turn: Turn): Promise<void> {
+async function take(w: number, turn: Turn, type: string): Promise<void> {
   const since = Date.now();
   for (;;) {
     if (turn.dropped) throw new ReadDropped("Nobody is waiting for this read any more.");
@@ -155,7 +160,7 @@ async function take(w: number, turn: Turn): Promise<void> {
     while (spent.length && now - spent[0].at >= 60_000) spent.shift();
     const used = spent.reduce((sum, x) => sum + x.w, 0);
     if (used + w <= cap || spent.length === 0) {
-      spent.push({ at: now, w });
+      spent.push({ at: now, w, lane: turn.lane, type });
       return;
     }
     // Wait for enough of the minute to roll off to fit this one.
@@ -166,7 +171,7 @@ async function take(w: number, turn: Turn): Promise<void> {
       freed -= x.w;
       if (freed <= 0) break;
     }
-    await turn.wait(Math.max(50, until + 60_000 - now + 10));
+    await turn.wait(Math.max(50, Math.min(until + 60_000 - now + 10, turn.nextStep(now - since))));
   }
 }
 
@@ -184,7 +189,7 @@ async function info(body: Record<string, unknown>, timeoutMs = 12_000, lane: Lan
   const turn = lane instanceof Turn ? lane : new Turn(lane);
   const w = weightOf(body);
   for (let attempt = 0; ; attempt++) {
-    await take(w, turn);
+    await take(w, turn, String(body.type));
     try {
       return await infoOnce(body, timeoutMs, meter);
     } catch (err) {
@@ -515,10 +520,37 @@ export async function fetchClearinghouseState(address: string, dex?: string | nu
   return dex ? rows.map((p) => ({ ...p, coin: onBook(p.coin, dex) })) : rows;
 }
 
+/** The last answer for each wallet and book, by when it came. */
+const lastOrders = new Map<string, { at: number; rows: HlOpenOrder[] }>();
+/** Counts what was sent to the exchange: an answer asked for before one was sent says nothing about after it. */
+let changes = 0;
+let changedAt = 0;
+/** What the venue says of its orders can be this far behind what it has just accepted: an answer from within it is not kept. */
+const SETTLES_MS = 2_000;
+/** Something is about to be sent to the exchange, or was just answered: what was read of the orders until now no longer counts. */
+export function ordersChanged(): void {
+  changes++;
+  changedAt = Date.now();
+  lastOrders.clear();
+}
+
 /** The wallet's resting orders now, trigger prices included. A builder book is asked for by name, as above. */
 export async function fetchFrontendOpenOrders(address: string, dex?: string | null): Promise<HlOpenOrder[]> {
-  const rows = parseFrontendOpenOrders(await info(dex ? { type: "frontendOpenOrders", user: address, dex } : { type: "frontendOpenOrders", user: address }));
-  return dex ? rows.map((o) => ({ ...o, coin: onBook(o.coin, dex) })) : rows;
+  const asked = changes;
+  const settled = Date.now() - changedAt >= SETTLES_MS;
+  const read = parseFrontendOpenOrders(await info(dex ? { type: "frontendOpenOrders", user: address, dex } : { type: "frontendOpenOrders", user: address }));
+  const rows = dex ? read.map((o) => ({ ...o, coin: onBook(o.coin, dex) })) : read;
+  if (settled && asked === changes) lastOrders.set(`${address.toLowerCase()} ${dex ?? ""}`, { at: Date.now(), rows });
+  return rows;
+}
+
+/**
+ * The same for what a page shows and asks for again and again: the tracker reads these orders every twenty seconds
+ * anyway, and each read is a fiftieth of the venue's minute. Never one from before something was sent from here.
+ */
+export async function shownOpenOrders(address: string, dex?: string | null, maxAgeMs = 20_000): Promise<HlOpenOrder[]> {
+  const had = lastOrders.get(`${address.toLowerCase()} ${dex ?? ""}`);
+  return had && Date.now() - had.at < maxAgeMs ? had.rows : fetchFrontendOpenOrders(address, dex);
 }
 
 /**

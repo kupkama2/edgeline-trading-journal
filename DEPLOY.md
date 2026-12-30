@@ -477,6 +477,10 @@ call, needs this message's own link and the usual fields. Once it has them,
 sending the same verdict again adds it. The post is kept either way. Never send these posts to
 `/api/call-sheet/intake`: that door reads them and can open trades.
 
+Each run says it began in `meta/pcRunner`. When it has not for 90 minutes the
+owner is told once on Telegram, and once when it is back; between midnight and
+08:30 in Prague that waits for the morning (`server/run-watch.ts`).
+
 #### The userscript: one pinned tab per channel
 
 It reads only what Discord has already drawn in the tab: no calls to
@@ -567,10 +571,16 @@ server, three buttons there do it for real:
   the last seven days that are still on, and new ones: a waiting call rests as an
   order once price is within 10% of its entry (and once its own condition price,
   if it has one, was reached); one the coach is in is taken at the price now,
-  only near his entry and if he has not moved his stop or taken profit since.
-  The cap on risk counts what is filled: orders still resting are pulled when
-  fills take it there, and everything resting and filled together may never
-  lose more than the day allows.
+  if price has not left towards the target and he has not moved his stop or taken
+  profit since. On its way to his stop, it goes in at full risk up to halfway,
+  at half of that with every further tenth of the way, and not at all from 90%
+  on: the call is put aside then. A call with a zone goes in whole anywhere
+  inside the zone, with no part past those 90%.
+  An order goes out while its own stop, on top of what the day has lost, stays
+  within 2.2% of the account, and while the stops of all that is filled, with
+  it, stay within 5.5% in all; resting orders that no longer fit are pulled.
+  Filled trades may together lose more than a day allows: closing everything in
+  time (below) is what keeps the day.
 - **Test other markets** does the same with about $50 of gold. Once passed,
   calls on stocks, metals, oil, forex and indices are sent too, at an eighth
   of a crypto trade's risk (0.05% of the account), and so are the levels of the
@@ -580,9 +590,13 @@ server, three buttons there do it for real:
 - **Stop** cancels what is waiting. Open positions keep their stops and are
   followed to their end.
 
-It switches itself off, closing everything, at 2.6% lost in a day or 5.5% in
-all (a Classic 1-Step ends at 3% and 6%; Turbo and Pro end sooner in all, so
-do not run it on those). Every limit is a share of the account's own size. What it does is told on Telegram, with each day's result after midnight UTC.
+It switches itself off, closing everything on the account (positions and
+orders the owner put there himself too), at 2.2% lost in a day or 5.5% in all.
+Prices are held against that every two seconds. **Start** works again once the
+loss is within the limits: after a day's loss, from midnight UTC.
+A Classic 1-Step ends at 3% and 6%; Turbo and Pro end sooner in all, so do not
+run it on those. Every limit is a share of the account's own size. What it does
+is told on Telegram, with each day's result after midnight UTC.
 
 | Variable | Default | |
 |---|---|---|

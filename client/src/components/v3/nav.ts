@@ -1,4 +1,4 @@
-import { BarChart3, CalendarDays, CandlestickChart, CalendarRange, Landmark, LayoutDashboard, NotebookPen, PhoneCall, Radar, Settings2, SquareTerminal, Users, Wallet, type LucideIcon } from "lucide-react";
+import { BarChart3, CalendarDays, CandlestickChart, CalendarRange, Droplets, Landmark, Layers, LayoutDashboard, NotebookPen, PhoneCall, Radar, Settings2, SquareTerminal, Users, Wallet, type LucideIcon } from "lucide-react";
 import type { SessionResponse } from "@/components/login-gate";
 
 /**
@@ -73,7 +73,7 @@ export function placesFor(session: SessionResponse | undefined): PlaceGroup[] {
 export function mainPlaces(session: SessionResponse | undefined, prefs: NavPrefs = {}): Place[] {
   const all = placesFor(session).flatMap((g) => g.places);
   const want = prefs.top ?? (session?.admin ? ["/", "/calls", "/portfolio", "/screener"] : ["/", "/journal", "/stats"]);
-  return want.map((href) => all.find((p) => p.href === href)).filter((p): p is Place => !!p);
+  return [...new Set(want)].map((href) => all.find((p) => p.href === href)).filter((p): p is Place => !!p);
 }
 
 /** How the reader arranged the bars: the places pinned across the top in their order, and the sidebar's order. */
@@ -130,6 +130,8 @@ export function writeNavPrefs(p: NavPrefs, key = NAV_KEY): void {
 
 /** Which place a location belongs to: the longest address that starts it. */
 export function activeHref(groups: PlaceGroup[], location: string): string | null {
+  if (location === "/continuations") location = "/terminal";
+  if (location === "/today" && !groups.some(g => g.places.some(p => p.href === "/today"))) location = "/";
   let best: string | null = null;
   for (const g of groups)
     for (const p of g.places) {
@@ -155,8 +157,10 @@ export function focusPlaces(session: SessionResponse | undefined): PlaceGroup[] 
       places: [
         { href: "/", label: "Home", icon: LayoutDashboard, key: "h" },
         ...primary.map((p) => p.href === "/calls" ? { ...p, href: "/calls/desk" } : p),
+        { href: "/calls/accounts", label: "Accounts", short: "Accts", icon: Layers, key: "o" },
         { href: "/calls/pilot", label: "Pilot", icon: CandlestickChart, key: "p" },
         { href: "/calls/propr", label: "Propr", icon: BarChart3, key: "r" },
+        { href: "/calls/hyperliquid", label: "Hyperliquid", icon: Droplets, key: "y" },
       ],
     },
     ...groups.map((g) => ({
@@ -171,4 +175,11 @@ export function focusPins(groups: PlaceGroup[], prefs: NavPrefs): Place[] {
   const available = groups.flatMap((g) => g.places);
   if (!prefs.top) return groups[0]?.places ?? [];
   return [...new Set(prefs.top)].flatMap((href) => available.filter((p) => p.href === href));
+}
+
+/** Only one pin is current, even when both a section and one of its pages are pinned. */
+export function activePin(pins: Place[], active: string | null): string | null {
+  if (!active) return null;
+  return pins.filter(p => p.href === active || (p.href !== "/" && active.startsWith(p.href + "/")))
+    .sort((a, b) => b.href.length - a.href.length)[0]?.href ?? null;
 }

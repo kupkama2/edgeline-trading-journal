@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hlCancelAction, hlOrderAction, hlPlanOrders, hlPrice, hlSize, hlStatusWord, hlWire, sizeHlPlan } from "../shared/hl-orders";
+import { hlCancelAction, hlExitOrder, hlOrderAction, hlPlanOrders, hlPrice, hlSize, hlStatusWord, hlWire, sizeHlPlan } from "../shared/hl-orders";
 import { hlAddressOf, signHlAction } from "../server/hl-sign";
 
 // The venue's own SDK tests (hyperliquid-python-sdk, tests/signing_test.py): this key is theirs and holds nothing.
@@ -38,6 +38,18 @@ describe("signing a Hyperliquid action", () => {
     const main = await signHlAction(KEY, { type: "dummy", num: 100000000000 }, 0, true, "0x1719884eb866cb12b2287399b15f7db5e7d775ea");
     expect(big(main.r)).toBe(big("0x3c548db75e479f8012acf3000ca3a6b05606bc2ec0c29c50c515066a326239"));
     expect(main.v).toBe(28);
+  });
+
+  // Made with the SDK's own sign_l1_action, vault and expires_after given.
+  it("matches the SDK for a sub-account's named order that is good until a time", async () => {
+    const action = hlOrderAction([{ a: 1, b: true, p: "100", s: "100", r: false, t: { limit: { tif: "Gtc" } }, c: "0x00000000000000000000000000000001" }], "na");
+    const sub = await signHlAction(KEY, action, 1700000000000, true, "0x1719884eb866cb12b2287399b15f7db5e7d775ea", 1700000030000);
+    expect(big(sub.r)).toBe(big("0x8ebf7f2309bed31872b3fc0145297c2a79ea968f6d37af4d42d3b44daa1be449"));
+    expect(big(sub.s)).toBe(big("0x8f30adeda74886378652abdef902a61e80030e94be82f54924dc65cb500e20a"));
+    expect(sub.v).toBe(27);
+    const own = await signHlAction(KEY, action, 1700000000000, true, null, 1700000030000);
+    expect(big(own.r)).toBe(big("0x8095aa9d3a1ba7db9f2ce651e3b5e86b2fa2fd53e7e866bb14400420706921fb"));
+    expect(big(own.s)).toBe(big("0x2fe9ad873d948e63aeca4337d4b7252cdcf40821143ccc3c5d1e2913169fd9ef"));
   });
 
   it("names the address a key signs as", () => {
@@ -84,14 +96,29 @@ describe("a plan as Hyperliquid orders", () => {
 
   it("writes entry, target and stop in the venue's order, exits reduce-only on the other side", () => {
     const s = sizeHlPlan(plan);
-    const wires = hlPlanOrders(plan.asset, true, s);
+    const wires = hlPlanOrders(plan.asset, true, s, plan.szDecimals);
     expect(wires.map((w) => [w.b, w.p, w.s, w.r, "trigger" in w.t ? w.t.trigger.tpsl : "limit"])).toEqual([
       [true, "46621", "1", false, "limit"],
-      [false, "47070", "1", true, "tp"],
-      [false, "46421", "1", true, "sl"],
+      [false, "42363", "1", true, "tp"],
+      [false, "41779", "1", true, "sl"],
     ]);
     expect(Object.keys(wires[0])).toEqual(["a", "b", "p", "s", "r", "t"]);
-    expect(hlPlanOrders(0, true, { ...s, target: null })).toHaveLength(2);
+    expect(hlPlanOrders(0, true, { ...s, target: null }, 5)).toHaveLength(2);
+  });
+
+  it("lets a stop or target fill up to 10% past its trigger, at a price the venue takes", () => {
+    const said = (long: boolean, px: number, tpsl: "tp" | "sl", dec: number) => {
+      const w = hlExitOrder(0, long, px, 2, tpsl, dec);
+      return ["trigger" in w.t && w.t.trigger.triggerPx, w.p];
+    };
+    // A short's exits buy, so the worst price is above; a long's sell, below.
+    expect(said(false, 798.32, "sl", 2)).toEqual(["798.32", "878.15"]);
+    expect(said(false, 716.12, "tp", 2)).toEqual(["716.12", "787.73"]);
+    expect(said(true, 48058, "sl", 5)).toEqual(["48058", "43252"]);
+    // No more decimals than the market allows, and never rounded back to the trigger.
+    expect(said(true, 1, "sl", 0)).toEqual(["1", "0.9"]);
+    expect(said(false, 0.000012, "sl", 0)).toEqual(["0.000012", "0.000013"]);
+    expect(said(false, 99999, "sl", 5)).toEqual(["99999", "109999"]);
   });
 
   it("says why a plan cannot be sent", () => {

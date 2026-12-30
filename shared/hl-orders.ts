@@ -87,12 +87,18 @@ export interface HlOrderWire {
   s: string;
   r: boolean;
   t: { limit: { tif: "Gtc" | "Alo" | "Ioc" } } | { trigger: { isMarket: boolean; triggerPx: string; tpsl: "tp" | "sl" } };
+  /** The sender's own name for it: 16 bytes in hex. */
+  c?: string;
 }
 
-const trigger = (asset: number, buy: boolean, px: number, size: number, tpsl: "tp" | "sl"): HlOrderWire => ({
+/** How far past its trigger a stop or target may still fill: what the venue's own app gives its market ones. */
+export const HL_EXIT_SLIPPAGE = 0.1;
+
+/** Its `p` is the worst price it takes once triggered, market or not. At the trigger itself, a jump past it would leave it unfilled. */
+const trigger = (asset: number, buy: boolean, px: number, size: number, tpsl: "tp" | "sl", szDecimals: number): HlOrderWire => ({
   a: asset,
   b: buy,
-  p: hlWire(px),
+  p: hlWire(hlPrice(px * (buy ? 1 + HL_EXIT_SLIPPAGE : 1 - HL_EXIT_SLIPPAGE), szDecimals)),
   s: hlWire(size),
   r: true,
   t: { trigger: { isMarket: true, triggerPx: hlWire(px), tpsl } },
@@ -102,15 +108,15 @@ const trigger = (asset: number, buy: boolean, px: number, size: number, tpsl: "t
  * A resting limit with its stop and, when there is one, its target: sent together ("normalTpsl"), the venue
  * holds the two exits until the entry fills and sizes them to what filled. The key order is the venue's.
  */
-export function hlPlanOrders(asset: number, long: boolean, s: Pick<HlSized, "entry" | "stop" | "target" | "size">): HlOrderWire[] {
+export function hlPlanOrders(asset: number, long: boolean, s: Pick<HlSized, "entry" | "stop" | "target" | "size">, szDecimals: number): HlOrderWire[] {
   const out: HlOrderWire[] = [{ a: asset, b: long, p: hlWire(s.entry), s: hlWire(s.size), r: false, t: { limit: { tif: "Gtc" } } }];
-  if (s.target != null) out.push(trigger(asset, !long, s.target, s.size, "tp"));
-  out.push(trigger(asset, !long, s.stop, s.size, "sl"));
+  if (s.target != null) out.push(trigger(asset, !long, s.target, s.size, "tp", szDecimals));
+  out.push(trigger(asset, !long, s.stop, s.size, "sl", szDecimals));
   return out;
 }
 
 /** A stop or a target for a position that is already on: the venue ties it to the position's size ("positionTpsl"). */
-export const hlExitOrder = (asset: number, long: boolean, px: number, size: number, tpsl: "tp" | "sl"): HlOrderWire => trigger(asset, !long, px, size, tpsl);
+export const hlExitOrder = (asset: number, long: boolean, px: number, size: number, tpsl: "tp" | "sl", szDecimals: number): HlOrderWire => trigger(asset, !long, px, size, tpsl, szDecimals);
 
 /**
  * Part (or all) of a position closed now: a reduce-only limit that takes the book at once or not at all ("Ioc"),

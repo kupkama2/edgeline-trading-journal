@@ -1,3 +1,5 @@
+import { isHidden } from "@shared/call-sheet-view";
+import { videoStatus } from "@shared/call-sheet-stats";
 import { useCallLinksClock } from "@/components/call-sheet/call-links";
 import { readingLate } from "@/lib/coach-reading";
 import { IntakeHealth } from "@/components/call-sheet/intake-health";
@@ -11,12 +13,16 @@ import DeskSection from "@/components/call-sheet/desk";
 import SymbolsSection from "@/components/call-sheet/symbols";
 import CoachesSection from "@/components/call-sheet/coaches";
 import VideosSection from "@/components/call-sheet/videos";
+import { VideoReviews } from "@/components/call-sheet/video-timeline";
 import TradersSection from "@/components/call-sheet/traders";
+import AccountsSection from "@/components/call-sheet/accounts";
 import PilotSection from "@/components/call-sheet/pilot";
 import ProprSection from "@/components/call-sheet/propr";
+import HlCoachSection from "@/components/call-sheet/hl-coach";
 import { silentChannels, type ChannelMap, type IntakeMeta } from "@shared/call-sheet-intake";
 import { CoachPicker, EventsStrip, JumpBar, WalkBar, useCallPage } from "@/components/call-sheet/chrome";
 import { fmtDay } from "@/components/call-sheet/bits";
+import { AddPost } from "@/components/call-sheet/add-post";
 
 const TABS = [
   { id: "pilot", label: "Pilot" },
@@ -26,8 +32,14 @@ const TABS = [
   { id: "videos", label: "Videos" },
   { id: "traders", label: "Traders" },
   { id: "propr", label: "Propr" },
+  { id: "hyperliquid", label: "Hyperliquid" },
+  { id: "accounts", label: "Accounts" },
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
+/** The trades themselves, on paper and for real: pages of their own in V5. */
+const tracked = (t: TabId): t is "pilot" | "propr" | "hyperliquid" | "accounts" => t === "pilot" || t === "propr" || t === "hyperliquid" || t === "accounts";
+
+const RESEARCH_TABS = TABS.filter(t => !tracked(t.id));
 
 const ago = (iso: string | number | null | undefined): string => {
   if (!iso) return "never";
@@ -48,18 +60,24 @@ function ImportHistory({ again = false }: { again?: boolean }) {
       const res = await apiRequest("POST", "/api/call-sheet/import", { collections: parsed.collections ?? parsed });
       const n = (await res.json()).imported as Record<string, number>;
       setState({ busy: false, message: `Brought over ${n.calls ?? 0} calls, ${n.trades ?? 0} trades and ${n.videos ?? 0} videos.` });
+      // Price queries and document queries invalidate separately.
       invalidateCallSheet();
+      invalidateCallSheet(false);
     } catch (err: any) {
       setState({ busy: false, message: String(err?.message ?? "That file could not be read.").slice(0, 200) });
     }
   };
   return (
     <span className="inline-flex items-center gap-2">
-      <input ref={input} type="file" accept="application/json,.json" className="hidden" onChange={(e) => e.target.files?.[0] && void take(e.target.files[0])} data-testid="input-call-import" />
+      <input ref={input} type="file" accept="application/json,.json" className="hidden" onChange={(e) => {
+        const file = e.currentTarget.files?.[0];
+        e.currentTarget.value = "";
+        if (file) void take(file);
+      }} data-testid="input-call-import" />
       <button type="button" disabled={state.busy} onClick={() => input.current?.click()} className="rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-secondary disabled:opacity-50" data-testid="button-call-import">
         {state.busy ? "Bringing it over…" : again ? "Import a newer export" : "Import history file"}
       </button>
-      {state.message && <span className="text-xs text-muted-foreground">{state.message}</span>}
+      {state.message && <span role="status" className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{state.message}</span>}
     </span>
   );
 }
@@ -183,7 +201,7 @@ export default function CallSheetPage() {
   // A trade that is no longer on the sheet falls through to the traders page, which says so.
   if (!tradeUrl || (!tradeOpen && !sheet.loading)) under.current = { tab: urlTab, arg: urlArg };
   const { tab, arg } = under.current;
-  const tracking = focus && (tab === "pilot" || tab === "propr");
+  const tracking = focus && tracked(tab);
   const tabs = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const bar = tabs.current;
@@ -195,11 +213,21 @@ export default function CallSheetPage() {
   const go = (t: TabId, a?: string | null) => navigate(`/calls/${t}${a ? `/${encodeURIComponent(a)}` : ""}`);
   const feed = sheet.data?.meta.feed as { lastRunAt?: string | number; lastChangeAt?: string | number } | undefined;
   const prices = sheet.prices;
-  const newVideos = (sheet.data?.videos ?? []).filter((v) => !v.status || v.status === "new").length;
-  /* 1 to 5 open the sections, / goes to the search. */
+  const newVideos = (sheet.data?.videos ?? []).filter(v => !isHidden(sheet.ctx, v.source ?? "") && videoStatus(v) === "new").length;
+  const visibleTabs = focus ? RESEARCH_TABS : TABS;
+  /* A number opens its section, / goes to the search. */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey || typing(e)) return;
+      if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || typing(e)) return;
+      if (tabs.current?.contains(e.target as Node) && ["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) {
+        const index = visibleTabs.findIndex(t => t.id === tab);
+        const count = visibleTabs.length;
+        const next = e.key === "Home" ? 0 : e.key === "End" ? count - 1 : (index + (e.key === "ArrowRight" ? 1 : -1) + count) % count;
+        e.preventDefault();
+        tabs.current.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
+        navigate(`/calls/${visibleTabs[next].id}`);
+        return;
+      }
       const n = Number(e.key);
       if (n >= 1 && n <= TABS.length) {
         e.preventDefault();
@@ -214,7 +242,7 @@ export default function CallSheetPage() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [navigate]);
+  }, [navigate, tab, visibleTabs]);
   // The hourly reading should never be more than a couple of hours old: past that, say so plainly.
   // Intake timestamps also advance on idle polls and reader heartbeats.
   const intake = sheet.data?.meta.intake as IntakeMeta | undefined;
@@ -226,13 +254,13 @@ export default function CallSheetPage() {
   // A followed channel with nothing for two hours on a weekday: the intake has likely stopped, not the coach.
   const quiet = intake ? silentChannels(intake, ((sheet.data?.meta.channels as { channels?: ChannelMap } | undefined)?.channels ?? {}), Date.now()) : [];
   const stale = readingLate(sheet.data?.meta, Date.now());
-  const Section = { desk: DeskSection, symbols: SymbolsSection, coaches: CoachesSection, videos: VideosSection, traders: TradersSection, pilot: PilotSection, propr: ProprSection }[tab];
+  const Section = { desk: DeskSection, symbols: SymbolsSection, coaches: CoachesSection, videos: VideosSection, traders: TradersSection, pilot: PilotSection, propr: ProprSection, hyperliquid: HlCoachSection, accounts: AccountsSection }[tab];
 
   return (
     <div className="mx-auto w-full max-w-[1500px] space-y-4" data-testid="page-call-sheet">
       <header className="flex flex-wrap items-end gap-x-4 gap-y-2">
         <div>
-          <h1 className="text-xl font-bold tracking-tight">{tracking ? (tab === "pilot" ? "Pilot" : "Propr") : "Call sheet"}</h1>
+          <h1 className="text-xl font-bold tracking-tight">{tracking ? TABS.find((t) => t.id === tab)!.label : "Call sheet"}</h1>
           {!focus && <p className="text-xs text-muted-foreground max-sm:hidden">Bias and levels from every coach, charted and tracked.</p>}
         </div>
         {/* When each half last ran, so a quiet page is told apart from a stopped one. */}
@@ -245,6 +273,7 @@ export default function CallSheetPage() {
           Prices {prices ? `${ago(prices.at)}${prices.failed.length ? ` (no feed: ${prices.failed.join(", ")})` : ""}` : prices === null ? "not read yet" : "…"}
         </p>
         {sheet.data?.copy && <RefreshNow copy={sheet.data.copy} />}
+        <AddPost sources={sheet.ctx.sources} />
         {!tracking && <CopyIndicator />}
         {intake?.counts && (intake.counts.new || intake.counts.failed || intake.counts.unassigned) ? (
           <p className="w-full text-[11px] text-muted-foreground sm:w-auto" data-testid="text-call-intake" title="Posts the intake holds: waiting to be read, failed after its tries, or from a channel with no coach mapped">
@@ -260,8 +289,8 @@ export default function CallSheetPage() {
         {!tracking && <IntakeHealth beat={Object.values(intake?.tabs ?? {}).map(t => t.seenAt).sort().at(-1)} />}
       </header>
       {!tracking && <div ref={tabs} className="relative flex gap-1 overflow-x-auto rounded-lg border border-border bg-muted/40 p-1 [scrollbar-width:none]" role="tablist" aria-label="Call sheet sections">
-        {TABS.filter((t) => !focus || (t.id !== "pilot" && t.id !== "propr")).map((t) => (
-          <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => go(t.id)} className={`flex shrink-0 grow items-center justify-center whitespace-nowrap rounded-md px-2 py-2 text-[13px] font-medium transition-colors ${tab === t.id ? "bg-card font-semibold text-foreground shadow-sm ring-1 ring-inset ring-border" : "text-muted-foreground hover:bg-secondary hover:text-foreground"}`} data-testid={`tab-calls-${t.id}`}>
+        {visibleTabs.map((t) => (
+          <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} tabIndex={tab === t.id ? 0 : -1} onClick={() => go(t.id)} className={`flex shrink-0 grow items-center justify-center whitespace-nowrap rounded-md px-2 py-2 text-[13px] font-medium transition-colors ${tab === t.id ? "bg-card font-semibold text-foreground shadow-sm ring-1 ring-inset ring-border" : "text-muted-foreground hover:bg-secondary hover:text-foreground"}`} data-testid={`tab-calls-${t.id}`}>
             {t.label}
             {!focus && <kbd className="ml-2 hidden font-mono text-[11px] font-normal text-muted-foreground xl:inline">{TABS.indexOf(t) + 1}</kbd>}
             {t.id === "videos" && newVideos > 0 && <span className="ml-1.5 text-[11px] tabular-nums text-primary">{newVideos}</span>}
@@ -271,24 +300,31 @@ export default function CallSheetPage() {
       {sheet.loading ? (
         <p className="py-16 text-center text-sm text-muted-foreground">Loading calls…</p>
       ) : sheet.error ? (
-        <p className="py-16 text-center text-sm text-loss">{sheet.error}</p>
-      ) : sheet.empty ? (
-        <div className="space-y-3 py-16 text-center">
-          <h2 className="text-base font-medium">Nothing here yet</h2>
-          <p className="mx-auto max-w-md text-sm text-muted-foreground">The hourly reading of the coaches' channels writes here. To start with what was already collected, bring the history over.</p>
-          <ImportHistory />
-          {!sheet.data?.tokenSet && <p className="mx-auto max-w-md text-xs text-muted-foreground">The hourly task cannot write yet: CALL_SHEET_TOKEN is not set on the server.</p>}
+        <div role="alert" className="space-y-3 py-16 text-center text-sm">
+          <p className="text-loss [overflow-wrap:anywhere]">{sheet.error}</p>
+          <button type="button" className="rounded-md border border-border px-3 py-2 hover:bg-secondary" onClick={() => invalidateCallSheet(false)}>Retry</button>
         </div>
+      ) : sheet.empty ? (
+        <>
+          {/* Video reviews are stored independently of the coach feed. */}
+          {tab === "videos" && <VideoReviews />}
+          <div className="space-y-3 rounded-xl border border-dashed border-border px-4 py-12 text-center">
+            <h2 className="text-base font-medium">No coach updates yet</h2>
+            <p className="mx-auto max-w-md text-sm text-muted-foreground">Import a previous Call Sheet export to see saved calls, trades and videos.</p>
+            <ImportHistory />
+            {!sheet.data?.tokenSet && <p className="mx-auto max-w-md text-xs text-muted-foreground">Set CALL_SHEET_TOKEN on the server to enable hourly updates.</p>}
+          </div>
+        </>
       ) : (
         <>
-          {tab !== "pilot" && tab !== "propr" && <JumpBar sheet={sheet} page={page} go={go} tab={tab} arg={arg} />}
+          {!tracked(tab) && tab !== "videos" && <JumpBar sheet={sheet} page={page} go={go} tab={tab} arg={arg} />}
           {/* As on the old page: the day's events on the desk and the symbols; what is new, prices near a level and the running trades on the desk alone. */}
           {(tab === "desk" || tab === "symbols") && <EventsStrip sheet={sheet} page={page} />}
           {/* Who counts and who gives the day's levels: set where the coaches are. */}
           {tab === "coaches" && !arg && <CoachPicker sheet={sheet} />}
           <Section sheet={sheet} arg={arg} go={go} page={page} day={page.day} />
           {tradeOpen && <TradersSection sheet={sheet} arg={urlArg} go={go} />}
-          {tab !== "pilot" && tab !== "propr" && <WalkBar sheet={sheet} page={page} go={go} />}
+          {!tracked(tab) && <WalkBar sheet={sheet} page={page} go={go} />}
           {/* Until every task writes here, a newer export of the old page can be laid over what is here. */}
           {tab === "coaches" && !arg && (
             <p className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">

@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
-import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { ownsTradePaste, type PasteSurface } from "@/lib/close-paste";
+import { ConfirmButton } from "@/components/confirm-button";
+import { failed } from "@/lib/report";
 import { useToast } from "@/hooks/use-toast";
-import { Camera, Loader2, Trash2, X } from "lucide-react";
+import { Camera, Loader2, Trash2 } from "lucide-react";
 import {
   archiveDataUrl,
   fileToDownscaledDataUrl,
@@ -25,7 +28,7 @@ const KIND_LABELS: Record<string, string> = {
   other: "",
 };
 
-export function TradeImageGallery({ tradeId }: { tradeId: number }) {
+export function TradeImageGallery({ tradeId, surface }: { tradeId: number; surface: PasteSurface }) {
   const { data: images = [], isLoading } = useTradeImages(tradeId);
   const add = useAddTradeImage();
   const del = useDeleteTradeImage();
@@ -50,6 +53,7 @@ export function TradeImageGallery({ tradeId }: { tradeId: number }) {
   // pasted text keeps going wherever the caret is.
   useEffect(() => {
     function onPaste(e: ClipboardEvent) {
+      if (!ownsTradePaste(surface, e.target)) return;
       const items = e.clipboardData?.items;
       if (!items) return;
       for (let i = 0; i < items.length; i++) {
@@ -66,7 +70,7 @@ export function TradeImageGallery({ tradeId }: { tradeId: number }) {
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tradeId]);
+  }, [tradeId, surface]);
 
   const shown = lightbox != null ? images.find((i) => i.id === lightbox) : null;
 
@@ -99,21 +103,22 @@ export function TradeImageGallery({ tradeId }: { tradeId: number }) {
                   {KIND_LABELS[img.kind]}
                 </span>
               )}
-              <button
-                type="button"
-                onClick={() => del.mutate({ id: img.id, tradeId })}
-                aria-label="Delete screenshot"
-                className="absolute right-1 top-1 hidden rounded bg-background/80 p-1 text-muted-foreground hover:text-destructive group-hover:block"
-                data-testid={`button-delete-image-${img.id}`}
+              <ConfirmButton
+                onConfirm={() => del.mutate({ id: img.id, tradeId }, { onError: failed("Delete screenshot") })}
+                disabled={del.isPending}
+                label="Delete screenshot"
+                ask="Delete?"
+                className="!absolute right-1 top-1 bg-background/90 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 sm:data-[armed=true]:opacity-100"
+                testId={`button-delete-image-${img.id}`}
               >
                 <Trash2 className="h-3 w-3" />
-              </button>
+              </ConfirmButton>
             </div>
           ))}
 
           {/* Attach tile: drop, click, or Ctrl+V anywhere in the dialog. */}
           <label
-            className="flex aspect-video cursor-pointer flex-col items-center justify-center gap-1 rounded-md border border-dashed border-border text-muted-foreground transition-colors hover:border-primary/50"
+            className="relative flex aspect-video cursor-pointer focus-within:ring-2 focus-within:ring-ring flex-col items-center justify-center gap-1 rounded-md border border-dashed border-border text-muted-foreground transition-colors hover:border-primary/50"
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault();
@@ -133,10 +138,12 @@ export function TradeImageGallery({ tradeId }: { tradeId: number }) {
             <input
               type="file"
               accept="image/*"
-              className="hidden"
+              aria-label="Attach screenshot"
+              className="sr-only"
               onChange={(e) => {
                 const f = e.target.files?.[0];
                 if (f) attach(f);
+                e.target.value = "";
               }}
             />
           </label>
@@ -144,27 +151,18 @@ export function TradeImageGallery({ tradeId }: { tradeId: number }) {
       )}
 
       {/* Lightbox: the reason to keep screenshots at all is looking at them. */}
-      {shown && (
-        <div
-          className="fixed inset-0 z-[90] flex items-center justify-center bg-background/90 p-6 backdrop-blur-sm"
-          onClick={() => setLightbox(null)}
-          data-testid="lightbox"
-        >
-          <img
-            src={shown.data}
-            alt="Trade screenshot"
-            className="max-h-full max-w-full rounded-lg border border-border shadow-2xl"
-          />
-          <Button
-            variant="ghost"
-            size="icon"
-            className="absolute right-4 top-4"
-            aria-label="Close"
-          >
-            <X className="h-4 w-4" />
-          </Button>
-        </div>
-      )}
+      <Dialog open={!!shown} onOpenChange={(open) => { if (!open) setLightbox(null); }}>
+        {shown && (
+          <DialogContent className="max-w-[96vw] grid-cols-1 p-2 pt-12" data-testid="lightbox" aria-describedby={undefined}>
+            <DialogTitle className="sr-only">{KIND_LABELS[shown.kind] || "Trade"} screenshot</DialogTitle>
+            <img
+              src={shown.data}
+              alt={KIND_LABELS[shown.kind] || "Trade screenshot"}
+              className="mx-auto max-h-[calc(96dvh-4rem)] rounded-md object-contain"
+            />
+          </DialogContent>
+        )}
+      </Dialog>
     </div>
   );
 }

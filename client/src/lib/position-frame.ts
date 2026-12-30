@@ -94,3 +94,22 @@ export function framedScale(lo:number, hi:number, plan:Plan, mode:PositionFrame,
   }
   return range;
 }
+
+type FramedLevel = { price: number; label: string; guest?: boolean; changed?: boolean };
+/** The lines a framed trade answers for: beside a chart's own orders, the trade's alone. */
+export const framedLevels = <L extends FramedLevel>(levels: readonly L[], guest?: boolean) => (guest ? levels.filter((l) => l.guest) : levels);
+
+/**
+ * A trade framed beside a chart's own orders: the chart's own come into view as they do without it, those near the
+ * candles, and one with a change waiting wherever it is.
+ */
+export function guestScale(lo: number, hi: number, plan: Plan, mode: PositionFrame, levels: readonly FramedLevel[]) {
+  const range = framedScale(lo, hi, plan, mode, framedLevels(levels, true));
+  const reach = Math.max(hi - lo, Math.abs(hi) * 0.002);
+  for (const l of levels) {
+    if (l.guest || !(l.changed || (l.price >= lo - reach && l.price <= hi + reach))) continue;
+    range.minValue = Math.min(range.minValue, l.price);
+    range.maxValue = Math.max(range.maxValue, l.price);
+  }
+  return range;
+}

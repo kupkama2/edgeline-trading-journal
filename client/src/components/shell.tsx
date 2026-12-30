@@ -1,3 +1,4 @@
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { MessagesSquare } from "lucide-react";
 import { CHAT_ASK } from "@/lib/chat-ask";
 import { forgetKeptQueries } from "@/lib/kept-queries";
@@ -152,7 +153,8 @@ function ThemePicker({ layouts }: { layouts?: React.ReactNode }) {
   );
 }
 
-function LayoutSwitch({ always = false }: { always?: boolean }) {
+function LayoutSwitch() {
+  const compact = useMediaQuery("(max-width: 639px)");
   const { version, setVersion } = useLayout();
   const { theme, setTheme } = useTheme();
   // V4 and V5 wear Graphite. The colours worn before come back with the older layouts.
@@ -194,7 +196,7 @@ function LayoutSwitch({ always = false }: { always?: boolean }) {
     { id: "v4", title: "The sidebar stays, in Graphite" },
     { id: "v5", title: "Graphite · trading workspace and inline trade charts" },
   ];
-  if (version === "v5") return <ThemePicker layouts={<>
+  if (compact || version === "v5") return <ThemePicker layouts={<>
     <DropdownMenuLabel>Layout</DropdownMenuLabel>
     {options.map(o => <DropdownMenuItem key={o.id} onSelect={() => pick(o.id)} title={o.title} data-testid={`button-layout-${o.id}`}>
       {o.id.toUpperCase()} {o.id === version && <Check className="ml-auto h-4 w-4" />}
@@ -203,8 +205,9 @@ function LayoutSwitch({ always = false }: { always?: boolean }) {
     <DropdownMenuLabel>Theme</DropdownMenuLabel>
   </>} />;
   return (
+    <>
     <div
-      className={`${always ? "flex" : "hidden sm:flex"} items-center rounded-lg border border-border bg-background p-0.5`}
+      className="flex items-center rounded-lg border border-border bg-background p-0.5"
       role="group"
       aria-label="Layout"
       data-testid="layout-switch"
@@ -227,6 +230,8 @@ function LayoutSwitch({ always = false }: { always?: boolean }) {
         </button>
       ))}
     </div>
+    <ThemePicker />
+    </>
   );
 }
 
@@ -328,11 +333,13 @@ export function Shell({ children }: { children: React.ReactNode }) {
           <>
             <NyOpenChip />
             <EventsChip />
-            {version === "v5" ? <><EdgeScoreChip /><XpChip /></> : <StripFigures />}
-            <span className="ml-auto flex items-center gap-1.5">
-              <FollowedChip />
-              {version !== "v5" && <><ChapterChip /><PublicChip /></>}
-            </span>
+            {version === "v5" ? <FollowedChip /> : <>
+              <StripFigures />
+              <span className="ml-auto flex items-center gap-1.5">
+                <FollowedChip />
+                <ChapterChip /><PublicChip />
+              </span>
+            </>}
           </>
         }
         foot={
@@ -344,9 +351,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
               </div>
             )}
             <div className="flex items-center gap-1.5">
-              {version === "v5" && (session.data?.chat ?? session.data?.admin) && <MobileChat />}
-              <LayoutSwitch always />
-              {version !== "v5" && <ThemePicker />}
+              {(session.data?.chat ?? session.data?.admin) && <MobileChat />}
+              <LayoutSwitch />
               <AccountMenu />
             </div>
           </>
@@ -381,6 +387,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
               // light the tab that replaced it.
               const active =
                 location === href ||
+                (href === "/" && (location === "/journal" || location.startsWith("/journal/"))) ||
+                (href === "/stats" && (location === "/dashboard" || location === "/analysis")) ||
                 (href === "/calendar" && location === "/daily") ||
                 // A day's or a week's review is still the Review tab.
                 (href === "/review" && location.startsWith("/review/")) ||
@@ -394,7 +402,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                   title={label}
                   aria-label={label}
                   aria-current={active ? "page" : undefined}
-                  className={`flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs xl:px-2.5 font-medium transition-colors whitespace-nowrap ${
+                  className={`flex min-h-9 shrink-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-xs xl:px-2.5 font-medium transition-colors whitespace-nowrap ${
                     active
                       ? "bg-secondary text-foreground ring-1 ring-inset ring-foreground/10"
                       : "text-muted-foreground hover:text-foreground"
@@ -418,8 +426,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <PublicChip />
             <EdgeScoreChip />
             <XpChip />
-            <LayoutSwitch always />
-            <ThemePicker />
+            {(session.data?.chat ?? session.data?.admin) && <MobileChat />}
+            <LayoutSwitch />
             <AccountMenu />
           </div>
         </div>

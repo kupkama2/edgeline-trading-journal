@@ -4,9 +4,11 @@
  * Several callers can share one read (server/bar-store.ts). It then waits where the most urgent of them would, and is
  * dropped only when every one of them has gone.
  */
-export type Lane = "now" | "chart" | "beside" | "ahead" | "background";
+export type Lane = "now" | "chart" | "late" | "beside" | "ahead" | "background";
 /** The least urgent first. */
-const ORDER: Lane[] = ["background", "ahead", "beside", "chart", "now"];
+const ORDER: Lane[] = ["background", "ahead", "beside", "late", "chart", "now"];
+/** How long a read waits in a lane before it may use the next one's share. Somebody looks at what is read beside a chart. */
+const STEP_MS: Partial<Record<Lane, number>> = { beside: 30_000, ahead: 60_000 };
 
 /** Everyone who asked for the read has gone. A status of its own, so it is not logged as the venue failing. */
 export class ReadDropped extends Error {
@@ -30,12 +32,20 @@ export class Turn {
   }
 
   /**
-   * The lane it may use after waiting this long: one up for each minute, or charts opened one after the other could keep
-   * a page's history waiting for good. Never past "chart": the last of the minute stays with the orders.
+   * The lane it may use after waiting this long: one up for each step, or charts opened one after the other could keep
+   * a page's history waiting for good. Never past "late": when much is waiting it all grows old together, and a chart
+   * opened then would queue behind it. The last of the minute stays with the orders.
    */
   laneAfter(waited: number): Lane {
-    if (this.lane !== "ahead" && this.lane !== "beside") return this.lane;
-    return ORDER[Math.min(ORDER.indexOf("chart"), ORDER.indexOf(this.lane) + Math.floor(waited / 60_000))];
+    const step = STEP_MS[this.lane];
+    if (!step) return this.lane;
+    return ORDER[Math.min(ORDER.indexOf("late"), ORDER.indexOf(this.lane) + Math.floor(waited / step))];
+  }
+
+  /** How long until that lane is the next one up: a wait that went past it would miss the room it may then use. */
+  nextStep(waited: number): number {
+    const step = STEP_MS[this.lane];
+    return !step || this.laneAfter(waited) === "late" ? Infinity : step - (waited % step);
   }
 
   /** Someone else wants the same read: moved up at once if they are more urgent. */

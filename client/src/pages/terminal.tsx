@@ -27,7 +27,10 @@ import { queryClient } from "@/lib/queryClient";
 import { useChartHabits } from "@/lib/chart-habits";
 import { useTakenIn } from "@/lib/kept";
 import { SCAN_KEY, marketKey, noteLook, readRecent, readScanAdded, scanNames, toggleScanAdded, type SwitchRow } from "@/lib/chart-recent";
+import { deskTrade, pickOf, type Held } from "@/lib/trade-list";
+import { beside, handTrade, handedTrade, type TerminalTrade, type TradeView } from "@/lib/terminal-trade";
 import { PICK_MARKET, groups, tabId, validPairs, lastTab, readMarketTabs, visitMarket } from "@/lib/market-tabs";
+import { ReadStatus } from "@/components/terminal/read-status";
 import { QuickSwitch } from "@/components/terminal/quick-switch";
 import { type ListMarket, changeRows, currentList, listed, marketsOf, resolveMarket, toggleMarket, useWatchlists } from "@/lib/watchlists";
 import { useAllTrades } from "@/lib/data";
@@ -71,7 +74,7 @@ import { TerminalRules } from "@/components/terminal-rules";
 import { SetupWatches, setUpWatch } from "@/components/setup-watches";
 import { useWatches, type WatchView } from "@/lib/setup-watch";
 import { levelId, useChartHidden } from "@/lib/chart-hidden";
-import { OtherMarkets } from "@/components/all-open";
+import type { Row as TradeRow } from "@/lib/home-trade";
 import { BottomDock, useDockOpen } from "@/components/bottom-dock";
 import { levelInstruments } from "@shared/terminal-levels";
 import { Segmented, num } from "@/components/trade-shared";
@@ -196,6 +199,8 @@ import type { TradeWithTags } from "@shared/schema";
 import { rewardToRisk } from "@shared/missed";
 import { useScreenerSettings } from "@/lib/screener";
 
+const AllTrades = lazy(() => import("@/components/terminal/all-trades"));
+const HomeTradeFeed = lazy(() => import("@/pages/trading-home").then((m) => ({ default: m.HomeTradeFeed })));
 const Candles = lazy(() => import("@/components/trade-chart").then((m) => ({ default: m.Candles })));
 
 
@@ -203,7 +208,7 @@ const Candles = lazy(() => import("@/components/trade-chart").then((m) => ({ def
 const numOrNull = (s: string): number | null => parseLooseNumber(s);
 
 /** The account and the chart on screen: outlives a redraw of the terminal. */
-type View = MutableRefObject<{ account: string; symbol: string; interval: string } | null>;
+type View = MutableRefObject<{ account: string; symbol: string; interval: string; held?: Held | null } | null>;
 
 /**
  * The terminal, drawn again from what is saved when its charts were set up differently on another device (indicators,
@@ -212,6 +217,10 @@ type View = MutableRefObject<{ account: string; symbol: string; interval: string
 export default function TerminalPage() {
   const [gen, setGen] = useState(0);
   const view: View = useRef(null);
+  // Opened from a trade's chart: that trade, until it is closed here or the page is left.
+  const [trade, setTrade] = useState(handedTrade);
+  useEffect(() => handTrade(null), []);
+  const onView = useCallback((v: TradeView | null) => setTrade((t) => t && (v ? { ...t, ...v, gone: false } : { ...t, gone: true })), []);
   useEffect(() => {
     // What is taken in as it stands (charts looked at, drawings, lists, stars) is not worth a redraw that empties the ticket.
     const on = (e: Event) => {
@@ -221,7 +230,12 @@ export default function TerminalPage() {
     window.addEventListener(CHART_STATE_EVENT, on);
     return () => window.removeEventListener(CHART_STATE_EVENT, on);
   }, []);
-  return <TerminalScreen key={gen} view={view} />;
+  return (
+    <>
+      {trade && <Suspense fallback={null}><HomeTradeFeed trade={trade} onView={onView} /></Suspense>}
+      <TerminalScreen key={gen} view={view} trade={trade} setTrade={setTrade} />
+    </>
+  );
 }
 
 /** One empty list each, not a new one per render: without a Binance key `rules` is never filled, and all that hangs on it was worked out again on every tick. */
@@ -247,7 +261,10 @@ function useSteady<A extends unknown[], R>(fn: (...a: A) => R): (...a: A) => R {
   return useCallback((...a: A) => now.current(...a), []);
 }
 
-function TerminalScreen({ view }: { view: View }) {
+/** `gone`: its row is not there now, so it is not drawn. */
+type Carried = { trade: (TerminalTrade & { gone?: boolean }) | null; setTrade: (t: TerminalTrade | null) => void };
+
+function TerminalScreen({ view, trade, setTrade }: { view: View } & Carried) {
   const session = useQuery<SessionResponse>({ queryKey: ["/api/session"] });
   const focus = useLayout().version === "v5";
   const allowed = session.data?.terminal === true;
@@ -256,12 +273,14 @@ function TerminalScreen({ view }: { view: View }) {
   const [, navigate] = useLocation();
   const [account, setAccount] = useState<string | null>(() => view.current?.account || bookRoute?.account || null);
   const accounts = status.data?.accounts ?? [];
+  // Answered or failed once. Asked again after a failure it reads as loading anew: the desk is not taken away for that.
+  const asked = status.isFetched;
   useEffect(() => {
     if (!account && accounts.length) setAccount(accounts[0].name);
   }, [accounts, account]);
   const acct = accounts.find((a) => a.name === account) ?? null;
 
-  if (session.isLoading) return null;
+  if (!session.data) return <ReadStatus label="Terminal access" query={session} />;
   if (!allowed) {
     return (
       <div className="space-y-2">
@@ -280,7 +299,7 @@ function TerminalScreen({ view }: { view: View }) {
           {!focus && <Crosshair className="h-5 w-5 text-primary" />}
           <h1 className={focus ? "sr-only" : "text-xl font-bold tracking-tight"}>Terminal</h1>
           {focus && acct && accounts.length === 1 && <span className="text-sm font-semibold">{acct.name}</span>}
-          {focus && !accounts.length && !status.isLoading && <span className="text-xs font-medium text-muted-foreground" title="No trading key connected. Manage keys in Settings.">Chart only</span>}
+          {focus && !accounts.length && status.isSuccess && <span className="text-xs font-medium text-muted-foreground" title="No trading key connected. Manage keys in Settings.">Chart only</span>}
           {acct && <EnvBadge env={acct.env} />}
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -307,7 +326,8 @@ function TerminalScreen({ view }: { view: View }) {
         </div>
       </div>
 
-      {!focus && accounts.length === 0 && !status.isLoading && (
+      <ReadStatus label="Account status" query={status} />
+      {!focus && accounts.length === 0 && status.isSuccess && (
         <p className="text-xs text-muted-foreground" data-testid="text-terminal-no-key">
           Chart only: no account holds a trading key. Save a Binance key in Settings to send orders from here.
         </p>
@@ -326,14 +346,14 @@ function TerminalScreen({ view }: { view: View }) {
           </span>
         </Card>
       )}
-      {account && !acct && !status.isLoading && (
+      {account && !acct && status.isSuccess && (
         <p role="alert" className="p-3 text-sm text-amber-500">This account is unavailable. <button type="button" className="underline" onClick={() => { setAccount(accounts[0]?.name ?? null); navigate("/terminal"); }}>Open Terminal</button></p>
       )}
       {acct && acct.hedgeMode === false && <HedgeModeBar account={acct.name} />}
 
-      {acct && <Desk key={acct.name} view={view} account={acct.name} env={acct.env} hedge={acct.hedgeMode !== false} free={acct.balance?.available ?? null} quote={acct.balance?.asset ?? "USDT"} />}
+      {acct && <Desk key={acct.name} view={view} trade={trade} setTrade={setTrade} setAccount={setAccount} account={acct.name} env={acct.env} hedge={acct.hedgeMode !== false} free={acct.balance?.available ?? null} quote={acct.balance?.asset ?? "USDT"} />}
       {/* Without a key the chart still stands, on Hyperliquid's markets: levels, drawings and indicators need no account. */}
-      {!acct && accounts.length === 0 && !status.isLoading && <Desk view={view} account="" env="live" hedge={false} free={null} quote="USDC" />}
+      {!acct && accounts.length === 0 && asked && <Desk view={view} trade={trade} setTrade={setTrade} setAccount={setAccount} account="" env="live" hedge={false} free={null} quote="USDC" />}
     </div>
   );
 }
@@ -382,9 +402,9 @@ function HedgeModeBar({ account }: { account: string }) {
 
 /* ------------------------------ the desk ------------------------------ */
 
-function Desk({ view, account, env, hedge, free, quote }: { view: View; account: string; env: "live" | "testnet"; hedge: boolean; free: number | null; quote: string }) {
+function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, quote }: { view: View; account: string; env: "live" | "testnet"; hedge: boolean; free: number | null; quote: string; setAccount: (name: string) => void } & Carried) {
   const { toast } = useToast();
-  const { data: rules = NO_RULES } = useTerminalSymbols(account);
+  const { data: rules = NO_RULES, isLoading: rulesPending } = useTerminalSymbols(account);
   /** No trading account: the chart alone, on Hyperliquid's markets. */
   const chartOnly = !account;
   // Drawn again: back on the chart that was up.
@@ -414,11 +434,13 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   const [markets, setMarkets] = useState(() => focusLayout ? readMarketTabs(tabKey) : []);
   const [, initialMarket] = useRoute("/terminal/:symbol");
   const [resume] = useState(() => !initialMarket && !fromBook && !was ? lastTab(tabKey, markets) : undefined);
-  const [symbol, setSymbol] = useState(was?.symbol ?? fromBook?.symbol ?? resume?.symbol ?? (chartOnly ? "BTC" : "BTCUSDT"));
-  const [interval, setInterval_] = useState<string>(() => was?.interval ?? resume?.interval ?? markets.find((m) => m.symbol === symbol && baseOf(m.interval))?.interval ?? "15m");
+  const [symbol, setSymbol] = useState(was?.symbol ?? trade?.symbol ?? fromBook?.symbol ?? resume?.symbol ?? (chartOnly ? "BTC" : "BTCUSDT"));
+  const [interval, setInterval_] = useState<string>(() => was?.interval ?? trade?.tf ?? resume?.interval ?? markets.find((m) => m.symbol === symbol && baseOf(m.interval))?.interval ?? "15m");
+  // The trade chosen by hand, kept when the desk is drawn again for the same account.
+  const [held, setHeld] = useState<Held | null>(() => (was?.account === account ? was.held ?? null : null));
   useEffect(() => {
-    view.current = { account, symbol, interval };
-  }, [view, account, symbol, interval]);
+    view.current = { account, symbol, interval, held };
+  }, [view, account, symbol, interval, held]);
   // The feed timeframe the chart's is built from: itself for the venues' own, a finer one for the owner's (3m from 1m).
   const baseTf = baseOf(interval) ?? "15m";
   const tfFold = baseTf === interval ? null : tfMs(interval);
@@ -515,7 +537,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   useEffect(() => setPicked(null), [symbol]);
   const rule = useMemo(() => rules.find((r) => r.symbol === symbol) ?? null, [rules, symbol]);
   // Not a Binance perpetual but one of Hyperliquid's markets, by the venue's own name whatever case was typed: charted, not traded from here.
-  const { data: hlNames = NO_NAMES, isPending: hlPending } = useHlSymbols(true);
+  const { data: hlNames = NO_NAMES, isFetched: hlFetched } = useHlSymbols(true);
   // "ANT", "Anthropic" or "xyz:ANT" all open xyz:ANT: a name stands for its ticker, a bare ticker finds its book.
   const hlSymbol = useMemo(() => (rule ? null : resolveHlName(symbol, hlNames)), [rule, hlNames, symbol]);
   // Neither: a market the Call Sheet reads from its delayed source, the index futures the coaches quote (ES, NQ).
@@ -569,8 +591,9 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
-      if (e.key !== "Tab" || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
-      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON|A)$/.test(t.tagName)) && t !== document.body) return;
+      if (e.key !== "Tab" || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+      // Preserve keyboard navigation within the book, popovers and other focusable controls.
+      if (t && t !== document.body && (t.isContentEditable || t.closest('[tabindex],input,textarea,select,button,a,summary,[role="dialog"]'))) return;
       e.preventDefault();
       setSwitching(true);
     };
@@ -627,7 +650,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
     if (r.interval && tfs.all.includes(r.interval)) setInterval_(r.interval);
   };
   const switchOpen = useMemo(() => (journalAll ?? []).filter((t) => (t.status === "open" || t.status === "pending") && !t.paper).map((t) => ({ symbol: t.symbol, direction: t.direction })), [journalAll]);
-  const switchAll = useMemo(() => [...FUTURES, ...hlNames.map((n) => n.toUpperCase()), ...rules.slice(0, 400).map((r) => r.symbol)], [hlNames, rules]);
+  const switchAll = useMemo(() => [...FUTURES, ...hlNames.map((n) => n.toUpperCase()), ...rules.map((r) => r.symbol)], [hlNames, rules]);
   // The Call Sheet's markets as this account can chart them, for the scan: a Binance perpetual, a Hyperliquid market, or a delayed future.
   // The scan reads the markets looked at last and the ones added to it; the Call Sheet's fill it out. Read afresh on opening.
   const [scanAt, setScanAt] = useState(0);
@@ -874,7 +897,8 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [account]);
 
-  const { data: trades = NO_TRADES } = useTerminalTrades();
+  const tradeQuery = useTerminalTrades();
+  const { data: trades = NO_TRADES } = tradeQuery;
   const mine = useMemo(
     () =>
       trades
@@ -889,12 +913,15 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
    * for the chart's symbol. A second ticket can be opened beside it (a hedge
    * on the same symbol, say) without leaving the trade.
    */
-  const [selectedId, setSelectedId] = useState<number | null>(null);
   const [ticketToo, setTicketToo] = useState(false);
-  const requestedSide = fromBook?.account === account && fromBook?.symbol === symbol ? fromBook.side : null;
-  const live = mine.find((x) => x.t.id === selectedId && x.ref.symbol === symbol)
-    ?? mine.find((x) => x.ref.symbol === symbol && (!requestedSide || requestedSide === "BOTH" || x.ref.positionSide === requestedSide))
-    ?? null;
+  /** Counts the trades he chose, picked or took off, so an answer that comes late knows. */
+  const choices = useRef(0);
+  const live = deskTrade(mine, symbol, {
+    held,
+    // Closed since, it still holds its place: the controls do not move to another trade by themselves.
+    picked: trade?.feed === "binance" && trade.symbol === symbol ? trade.on ?? {} : null,
+    side: fromBook?.account === account && fromBook?.symbol === symbol ? fromBook.side : null,
+  });
   const compact = focusLayout && !!live && !hlSymbol && !chartOnly;
   const panelOpen = showTicket || (compact && ticketToo);
   const hidePanel = () => {
@@ -907,11 +934,19 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
     setShowTicket(false);
   }, [live?.t.id, symbol, full]);
   const select = (x: { t: TradeWithTags; ref: { symbol: string } }) => {
-    setSelectedId(x.t.id);
+    choices.current++;
+    if (trade?.feed === "binance" && trade.on?.id !== x.t.id) setTrade(null);
+    setHeld({ symbol: x.ref.symbol, id: x.t.id });
     setSymbol(x.ref.symbol);
     setTicketToo(false);
   };
-  useEffect(() => setTicketToo(false), [symbol]);
+  useEffect(() => {
+    setTicketToo(false);
+    // Another market: what was held for the last one is let go.
+    setHeld((h) => (h?.symbol === symbol ? h : null));
+    if (trade?.gone && trade.symbol !== symbol) setTrade(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [symbol]);
   useEffect(() => {
     if (ticketToo && live) setSide(live.t.direction === "long" ? "short" : "long");
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1136,6 +1171,37 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
     inspectSwing(candles,coach.levels,inspectSide === "short" || inspectSide === "long" ? inspectSide : undefined,inspectEntry),
     [focusLayout,candlesQ.isPlaceholderData,candles,coach.levels,inspectSide,inspectEntry]);
   const chartLines = delayedChart ? NO_TICKET_LINES : hlSymbol ? hlLines : levels;
+  // The trade this was opened with, on its own market: its box and lines beside what the Terminal draws itself.
+  const carried = trade && !trade.gone && trade.symbol === charted && trade.feed === feed ? trade : null;
+  const drawnBoxes = hlSymbol ? (planBox ? [...keptBoxes, planBox] : keptBoxes) : [];
+  const added = carried && beside(carried, chartLines, drawnBoxes);
+  const addedKey = JSON.stringify(added?.lines ?? []);
+  const allLines = useMemo(() => (addedKey === "[]" ? chartLines : [...chartLines, ...(JSON.parse(addedKey) as Level[])]), [chartLines, addedKey]);
+  // Off the chart; the desk stays on the trade it is on.
+  const takeOff = () => {
+    choices.current++;
+    if (live || trade?.feed === "binance") setHeld({ symbol, id: live?.t.id ?? null });
+    setTrade(null);
+  };
+  // A trade picked in the list goes on the chart, on its own market; picked again, it comes off.
+  const pickTrade = (picked: TradeView, row: TradeRow) => {
+    if (carried?.key === picked.key) return takeOff();
+    const to = pickOf(row, hlNames, !hlFetched || rulesPending, (s) => rules.some((r) => r.symbol === s));
+    if (!to) return;
+    choices.current++;
+    setTrade(to.at && { ...picked, ...to.at, on: to.on, tf: interval, frame: "full" });
+    setHeld(null);
+    setTicketToo(false);
+    setSymbol(to.symbol);
+    if (to.account && to.account !== account) {
+      // The desk is drawn again for that account, on this market.
+      view.current = { account: to.account, symbol: to.symbol, interval };
+      setAccount(to.account);
+    }
+  };
+  const hereNames = useMemo(() => (hlSymbol ? levelInstruments("hyperliquid", hlSymbol) : NO_NAMES), [hlSymbol]);
+  // Read only while it is open: every account is asked for it.
+  const allTrades = tradesOpen && <Suspense fallback={null}><AllTrades here={hereNames} shown={carried?.key ?? null} onPick={pickTrade} onOpen={openMarket} /></Suspense>;
   // The chart draws its levels anew whenever they change, so they change only when what is shown does, not on every
   // tick (the swing) or every step of a line being dragged (what is near it).
   const lensLines = swing && (lens === "Fib" ? swing.lines : lens === "Overlap" ? swing.zones.filter(z => z.names.length).map(z => z.shade) : null);
@@ -1246,6 +1312,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   const send = useSendPlan();
   async function doSend() {
     if (!plan) return;
+    const before = choices.current;
     try {
       const now = chartNowRef.current();
       const context = buildEntryContext({ market: symbol, tf: now.tf, setup:now.setupAt?.(plan.entryPrice,plan.side), side: plan.side, entry: plan.entryPrice, stop: plan.stop, target: plan.targets[0] ?? null, levels: now.levels, fibs: now.fibs, tick: rule?.tickSize ?? null });
@@ -1263,13 +1330,16 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
       setStop("");
       setTargets([""]);
       setTicketToo(false);
-      setSelectedId(r.trade.id);
+      // The answer can come after he moved on: then what he chose since stands.
+      if (choices.current === before && view.current?.symbol === symbol) setHeld({ symbol, id: r.trade.id });
     } catch (err: any) {
       toast({ title: "Not sent", description: said(err).slice(0, 300), variant: "destructive" });
     }
   }
 
-  const problems = sized?.problems ?? (plan ? [] : ["Draw a stop to size the trade."]);
+  const sizingHint = !rule ? (rulesPending ? "Loading markets…" : "Select an available market.")
+    : numOrNull(entry) == null ? (entryType === "market" ? "Waiting for a market price…" : "Enter a limit price.")
+    : "Draw or enter a stop to size the trade.";
 
   const tk = ticker.data;
   const up = (tk?.changePct ?? 0) >= 0;
@@ -1347,7 +1417,8 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   const newsClose = useSteady(() => setPicked(null));
 
   const watchlist = (handle?: React.ReactNode) => <Watchlist handle={handle} charted={charted} resolve={listMarket}
-    ready={!hlPending && hlNames.length > 0} onBinance={onBinance} markets={listable} onOpen={listOpenRow} onFold={listFold} />;
+    ready={hlFetched && hlNames.length > 0} onBinance={onBinance} markets={listable} onOpen={listOpenRow} onFold={listFold} />;
+  const oldQuote = (candlesQ.isError || candlesQ.isPaused) && !tapeLive;
   const quoteBar = (
     <div className={focusLayout ? "flex shrink-0 items-center gap-2 border-r bg-card px-2 text-xs max-sm:flex-wrap max-sm:py-1" : "flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 bg-card px-3 py-1.5"} data-testid="bar-terminal-ticker">
       <div className="flex min-w-0 items-center gap-4">
@@ -1372,10 +1443,13 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
         )}
         {symbolOptions}
       </div>
-      {last != null && (
+      {/* The chart can hold the previous market while loading. Never quote that price beside the new symbol. */}
+      {candlesQ.isPlaceholderData ? (
+        <span role="status" className="text-xs text-muted-foreground">Updating…</span>
+      ) : last != null && (
         <span className={focusLayout ? "flex items-center gap-1.5 leading-tight" : "flex flex-col leading-tight"} data-testid="text-terminal-last">
-          <span className={focusLayout && sheetSymbol ? "text-amber-500" : "text-xs text-muted-foreground"}>
-            {!focusLayout && "Last · "}{candlesQ.isPlaceholderData ? "Updating" : sheetSymbol ? (focusLayout ? "15m delayed" : "Delayed") : tapeLive ? "Live" : "Polling"}
+          <span className={(focusLayout && sheetSymbol) || oldQuote ? "text-xs text-amber-500" : "text-xs text-muted-foreground"}>
+            {!focusLayout && !oldQuote && "Last · "}{oldQuote ? "Last known" : sheetSymbol ? (focusLayout ? "15m delayed" : "Delayed") : tapeLive ? "Live" : "Polling"}
           </span>
           <span className={focusLayout ? "order-first font-semibold tabular-nums" : "font-mono text-lg font-semibold tabular-nums"}>
             {num(last)}
@@ -1409,8 +1483,18 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
           )}
         </>
       )}
+      {carried && (
+        <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap tabular-nums" data-testid="terminal-carried-trade">
+          <span className={`capitalize ${carried.side === "long" ? "text-gain" : "text-loss"}`}>{carried.side}</span>
+          <span className={carried.stale ? "text-amber-500" : "text-muted-foreground"} title={carried.stale ? "No fresh answer from this account: as last read" : undefined}>{carried.source}</span>
+          {carried.r != null && <b className={carried.r > 0 ? "text-gain" : carried.r < 0 ? "text-loss" : ""}>{fmtR(carried.r)}</b>}
+          <button type="button" onClick={takeOff} className="rounded p-0.5 text-muted-foreground hover:text-foreground" title="Take the trade off the chart" aria-label="Take the trade off the chart">
+            <X className="h-3 w-3" />
+          </button>
+        </span>
+      )}
       {hlSymbol && <span className="text-[12px] text-muted-foreground" title="Hyperliquid" data-testid="text-terminal-chart-only">{focusLayout ? (chartOnly ? "HL" : "HL · chart only") : chartOnly ? "Hyperliquid" : "Hyperliquid · chart only"}</span>}
-      {sheetSymbol && (!focusLayout || last == null || candlesQ.isPlaceholderData) && <span className="text-[12px] text-amber-500" data-testid="text-terminal-delayed">Futures · 15 min late</span>}
+      {sheetSymbol && (!focusLayout || last == null || oldQuote || candlesQ.isPlaceholderData) && <span className="text-[12px] text-amber-500" data-testid="text-terminal-delayed">Futures · 15 min late</span>}
       {!rule && !charted && (rules.length > 0 || hlNames.length > 0) && <span className="text-[12px] text-amber-500">not a perpetual on this host</span>}
     </div>
   );
@@ -1431,7 +1515,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                 <button type="button" aria-pressed={toolsOpen} onClick={() => setToolsOpen(!toolsOpen)}>Tools</button>
                 {ind.read && candles.length > 0 && <button type="button" aria-pressed={readOpen} onClick={() => setReadOpen(!readOpen)}>Read</button>}
                 {coach.said.length > 0 && <button type="button" aria-expanded={newsOpen} onClick={() => setNewsOpen(!newsOpen)}>News</button>}
-                {hlSymbol && <button type="button" aria-expanded={tradesOpen} onClick={() => setTradesOpen(!tradesOpen)}>Trades</button>}
+                <button type="button" aria-expanded={tradesOpen} onClick={() => setTradesOpen(!tradesOpen)}>Trades</button>
               </div>}
               {focusLayout && (
                 <div role="group" aria-label="Market tabs" className="flex shrink-0 items-center gap-1">
@@ -1517,7 +1601,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
           {/* chart */}
           <div className="min-w-0 overflow-hidden bg-card" data-testid="card-terminal-chart">
             <div className="flex flex-wrap items-center gap-2 border-b border-border/40 px-2 py-1">
-              <div className="flex items-center gap-0.5">
+              <div className="flex max-w-full items-center gap-0.5 overflow-x-auto" role="group" aria-label="Timeframes">
                 {tfs.shown.map((f) => (
                   <button
                     key={f}
@@ -1532,11 +1616,11 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                 ))}
                 <Popover>
                   <PopoverTrigger asChild>
-                    <button type="button" className="rounded px-1 py-0.5 text-muted-foreground hover:text-foreground" title="Timeframes: which show here, and your own" data-testid="terminal-tf-menu">
+                    <button type="button" className="rounded px-1 py-0.5 text-muted-foreground hover:text-foreground" aria-label="Manage timeframes" title="Manage timeframes" data-testid="terminal-tf-menu">
                       <ChevronDown className="h-3 w-3" />
                     </button>
                   </PopoverTrigger>
-                  <PopoverContent align="start" className="w-56 p-2 text-[12px]" data-testid="terminal-tf-list">
+                  <PopoverContent align="start" className="max-h-[min(72dvh,var(--radix-popover-content-available-height))] w-56 overflow-y-auto overscroll-contain p-2 text-[12px]" data-testid="terminal-tf-list">
                     {tfs.all.map((f) => (
                       <label key={f} className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 hover:bg-secondary/60">
                         <input
@@ -1589,7 +1673,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                       <input
                         value={tfDraft}
                         onChange={(e) => setTfDraft(e.target.value)}
-                        placeholder="e.g. 3m, 2h, 1w"
+                        aria-label="Custom timeframe" aria-invalid={!!tfDraft && !baseOf(normTf(tfDraft))} placeholder="e.g. 3m, 2h, 1w"
                         className={`h-6 min-w-0 flex-1 rounded border bg-background px-1.5 font-mono text-[12px] outline-none ${tfDraft && !baseOf(normTf(tfDraft)) ? "border-loss" : "border-border"}`}
                         data-testid="terminal-tf-input"
                       />
@@ -1600,7 +1684,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                   </PopoverContent>
                 </Popover>
               </div>
-              <div className="ml-2 flex items-center gap-0.5" role="group" aria-label="Indicators" data-testid="terminal-indicators">
+              <div className="ml-2 flex min-w-0 flex-wrap items-center gap-0.5" role="group" aria-label="Indicators" data-testid="terminal-indicators">
                 {!focusLayout && defaultButton}
                 <Popover>
                   <PopoverTrigger asChild>
@@ -1830,8 +1914,11 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                 </p>
               )}
               {candlesQ.isError && (
-                <p className="ml-2 text-[12px] text-amber-500" data-testid="text-terminal-candles-error">
-                  The price feed did not answer for {interval}: {String((candlesQ.error as any)?.message ?? candlesQ.error).replace(/^\d+:\s*/, "").slice(0, 160)}
+                <p role="status" className="ml-2 break-words text-[12px] text-amber-500" data-testid="text-terminal-candles-error">
+                  {interval} feed unavailable · {said(candlesQ.error).slice(0, 160)}{" "}
+                  <button type="button" className="font-medium text-primary" onClick={() => void candlesQ.refetch()} disabled={candlesQ.isFetching || candlesQ.isPaused}>
+                    {candlesQ.isPaused ? "Offline" : candlesQ.isFetching ? "Retrying…" : "Retry"}
+                  </button>
                 </p>
               )}
             </div>
@@ -1899,7 +1986,10 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                     interval={interval}
                     held={candlesQ.isPlaceholderData}
                     candles={chartCandles}
-                    levels={chartLines}
+                    levels={allLines}
+                    position={added?.position ? { ...added.position, frame: carried!.frame } : null}
+                    onFitPosition={carried ? () => setTrade({ ...carried, frame: "full" }) : undefined}
+                    startAt={carried?.position?.from ? carried.position.from * 1000 : undefined}
                     onLevelClick={compact && !ticketToo && !candlesQ.isPlaceholderData ? (field) => {
                       if (field !== "initialStop" && field !== "initialTarget" && field !== "entryPrice") return;
                       setAction(field === "initialStop" ? "stop" : field === "initialTarget" ? "target" : "entry");
@@ -1979,7 +2069,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
               ? <WatchlistDock storageKey={tabKey+".watchlist"}>{watchlist}</WatchlistDock>
               : watchlist())}
             {!listOpen && !phone && (
-              <FoldedWatchlist charted={charted} resolve={listMarket} ready={!hlPending && hlNames.length > 0} onBinance={onBinance} markets={listable} onOpen={listOpenRow} onUnfold={listUnfold} />
+              <FoldedWatchlist charted={charted} resolve={listMarket} ready={hlFetched && hlNames.length > 0} onBinance={onBinance} markets={listable} onOpen={listOpenRow} onUnfold={listUnfold} />
             )}
             </div>
           </div>
@@ -1987,28 +2077,28 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
           {/* A Hyperliquid market: the chart stays the whole width; its trades (and the ticket, once a trade is set up) sit under it. Alerts live on the chart (right-click). */}
           {/* The trades (this market's, the ticket, the other markets') and the coaches' takes pop up from the bottom,
               in full screen too. Folded, they stay mounted: the ticket's lines and box on the chart, and a drag of them, live there. */}
-          {hlSymbol && (
-            <BottomDock id="terminal-trades" label="Trades" icon={<ArrowLeftRight className="h-4 w-4" />} open={tradesOpen} onOpen={setTradesOpen} at="left-3">
+          <BottomDock id="terminal-trades" label="Trades" icon={<ArrowLeftRight className="h-4 w-4" />} open={tradesOpen} onOpen={setTradesOpen} at="left-3">
+            {hlSymbol ? (
               <div className="grid min-w-0" data-testid="terminal-hl-below">
-                <HlDesk otherMarkets={<OtherMarkets names={levelInstruments("hyperliquid", hlSymbol)} />} ref={hlDesk} coin={hlSymbol} last={last} chartNow={chartNow} onLines={setHlLines} setup={handedHere} onBox={setPlanBox} onKept={setKeptBoxes} onPending={(n) => {
+                <HlDesk otherMarkets={allTrades} ref={hlDesk} coin={hlSymbol} last={last} chartNow={chartNow} onLines={setHlLines} setup={handedHere} onBox={setPlanBox} onKept={setKeptBoxes} onPending={(n) => {
                       if (n > 0) setTradesOpen(true);
                     }} />
                 <TerminalRules coin={hlSymbol} />
                 <SetupWatches coin={hlSymbol} bars={candles} />
               </div>
-            </BottomDock>
-          )}
+            ) : allTrades}
+          </BottomDock>
           {coach.said.length > 0 && (
-            <BottomDock id="terminal-news" label="News" icon={<Newspaper className="h-4 w-4" />} open={newsOpen} onOpen={setNewsOpen} at={!hlSymbol ? "left-3" : tradesOpen ? "left-[464px]" : "left-[132px]"} atPhone={hlSymbol ? "max-sm:left-[132px]" : ""}>
+            <BottomDock id="terminal-news" label="News" icon={<Newspaper className="h-4 w-4" />} open={newsOpen} onOpen={setNewsOpen} at={tradesOpen ? "left-[464px]" : "left-[132px]"} atPhone="max-sm:left-[132px]">
               <CoachPanel coach={coach} picked={picked} onClose={newsClose} solo={solo} onSolo={setSolo} floating onHoverText={setSaidText} />
             </BottomDock>
           )}
           {/* In full screen too: the chart fills the screen, the positions and orders are a scroll below it. */}
-          {!chartOnly && <BottomPanel account={account} mine={mine} book={book.data} selectedId={live?.t.id ?? null} onSelect={select} />}
+          {!chartOnly && <BottomPanel account={account} mine={mine} bookQuery={book} tradeQuery={tradeQuery} selectedId={live?.t.id ?? null} onSelect={select} />}
         </div>
 
         {/* ------------------------------ right: the order form ------------------------------ */}
-        <div className={`min-w-0 content-start gap-px ${
+        <div className={`min-w-0 grid-cols-1 content-start gap-px ${
           compact && !ticketToo
             ? "fixed left-1/2 top-1/2 z-50 max-h-[85dvh] w-[min(340px,94vw)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-border bg-card shadow-2xl lg:left-24 lg:translate-x-0"
             : focusLayout && full && panelOpen
@@ -2020,15 +2110,16 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
               <b>{account} · {env === "live" ? "Live" : "Testnet"}</b> Hide panel ×
             </button>
           )}
+          {live && <ReadStatus label="Venue book" query={book} />}
           {/* Hidden, not taken away. */}
-          {live && <ManagePanel action={action} setAction={setAction} key={live.t.id} live={live} book={book.data} rule={rule} last={last} account={account} onNewOrder={() => setTicketToo((v) => !v)} ticketOpen={ticketToo} />}
+          {live && <ManagePanel action={action} setAction={setAction} key={live.t.id} live={live} book={book.data} rule={rule} last={marketAt} account={account} onNewOrder={() => setTicketToo((v) => !v)} ticketOpen={ticketToo} />}
           {(!live || ticketToo) && (
-            <div className="bg-card" data-testid="card-terminal-ticket">
+            <div className="min-w-0 bg-card" data-testid="card-terminal-ticket">
               {/* margin mode · leverage · available */}
               <div className="flex flex-wrap items-center gap-2 border-b border-border/40 px-3 py-2">
                 <span className="rounded bg-secondary px-2 py-0.5 text-[12px] font-medium">Hedge</span>
                 <label className="flex items-center rounded bg-secondary px-2 py-0.5 text-[12px] font-medium">
-                  <input value={leverage} onChange={(e) => setLeverage(e.target.value.replace(/[^\d.]/g, ""))} inputMode="decimal" className="w-6 bg-transparent text-right font-mono outline-none" data-testid="input-terminal-leverage" />
+                  <input aria-label="Leverage multiplier" value={leverage} onChange={(e) => setLeverage(e.target.value.replace(/[^\d.]/g, ""))} inputMode="decimal" className="w-6 bg-transparent text-right font-mono outline-none" data-testid="input-terminal-leverage" />
                   <span>×</span>
                 </label>
                 <span className={`ml-auto font-mono text-xs tabular-nums text-muted-foreground ${focusLayout ? "xl:hidden" : ""}`}>
@@ -2080,7 +2171,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                   )}
                 </div>
 
-                <div className="grid grid-cols-[auto_1fr] items-stretch gap-2">
+                <div className="grid grid-cols-[auto_minmax(0,1fr)] items-stretch gap-2 max-[380px]:grid-cols-1">
                   <Segmented
                     size="xs"
                     value={sizeMode}
@@ -2107,7 +2198,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                   </div>
                 )}
 
-                {sized && problems.length === 0 ? (
+                {sized && sized.problems.length === 0 ? (
                   <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 rounded-lg border border-border bg-background/50 p-3 text-xs tabular-nums text-muted-foreground" data-testid="text-terminal-sized">
                     <span>Size</span><span className="text-right text-foreground">{sized.qty} {rule?.baseAsset}</span>
                     <span>Notional ({quote})</span><span className="text-right text-foreground">{fmtAmount(sized.notional, 2)}</span>
@@ -2120,7 +2211,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                   </div>
                 ) : (
                   <p className="text-[12px] text-amber-500" data-testid="text-terminal-problems">
-                    {problems[0]}
+                    {sized?.problems[0] ?? sizingHint}
                   </p>
                 )}
 
@@ -2134,7 +2225,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                     Sell / Short
                   </Button>
                 </div>
-                <div className="grid grid-cols-2 gap-2 font-mono text-[11px] text-muted-foreground">
+                <div className="grid grid-cols-2 gap-2 font-mono text-[11px] text-muted-foreground [&>div]:flex-wrap [&_span]:break-all">
                   <div className="flex justify-between"><span>Cost</span><span>{sizedLong && sizedLong.problems.length === 0 ? fmtAmount(sizedLong.margin, 2) : "—"}</span></div>
                   <div className="flex justify-between"><span>Cost</span><span>{sizedShort && sizedShort.problems.length === 0 ? fmtAmount(sizedShort.margin, 2) : "—"}</span></div>
                   <div className="flex justify-between"><span>Max</span><span>{maxQty("long") != null ? `${num(maxQty("long")!)} ${rule?.baseAsset ?? ""}` : "—"}</span></div>
@@ -2332,7 +2423,7 @@ function ManagePanel({
   const tone = (v: number | null | undefined) => (v == null ? "" : v >= 0 ? "text-gain" : "text-loss");
   const sideCls = long ? "bg-gain/15 text-gain" : "bg-loss/15 text-loss";
 
-  const actions: [ManageAction, string][] = [["stop", currentStop == null ? "Add stop" : "Stop"], ["target", currentTarget == null ? "Add target" : "Target"]];
+  const actions: [ManageAction, string][] = [["stop", book && currentStop == null ? "Add stop" : "Stop"], ["target", book && currentTarget == null ? "Add target" : "Target"]];
   if (resting) actions.unshift(["entry", "Entry"]);
   else actions.push(["take", "Take profit"], ["add", "Add size"], ["exit", "Close"]);
 
@@ -2389,7 +2480,7 @@ function ManagePanel({
             {actions.map(([key, label]) => (
               <button key={key} type="button" aria-expanded={action === key}
                 onClick={() => setAction(action === key ? null : key)}
-                className={`rounded-md border px-2.5 py-1.5 text-xs font-medium ${action === key ? "border-primary bg-secondary" : "border-border hover:bg-secondary"} ${key === "exit" || (key === "stop" && !currentStop) ? "text-loss" : ""}`}>
+                className={`rounded-md border px-2.5 py-1.5 text-xs font-medium ${action === key ? "border-primary bg-secondary" : "border-border hover:bg-secondary"} ${key === "exit" || (key === "stop" && book && !currentStop) ? "text-loss" : ""}`}>
                 {label}
               </button>
             ))}
@@ -2400,7 +2491,7 @@ function ManagePanel({
           <section className="space-y-1.5">
             <SectionLabel>Resting entry</SectionLabel>
             <div className="grid grid-cols-[1fr_auto_auto] items-center gap-1.5">
-              <Input value={entryIn} onChange={(e) => setEntryIn(e.target.value)} inputMode="decimal" className="h-8 font-mono text-sm" data-testid="input-manage-entry" />
+              <Input aria-label="Entry price" value={entryIn} onChange={(e) => setEntryIn(e.target.value)} inputMode="decimal" className="h-8 font-mono text-sm" data-testid="input-manage-entry" />
               <Button size="sm" variant="outline" className={CHIP} disabled={busy || numOrNull(entryIn) == null || numOrNull(entryIn) === t.entryPrice}
                 onClick={() => run("Entry moved", moveEntry.mutateAsync({ tradeId: t.id, price: numOrNull(entryIn)! }), `Resting at ${entryIn}.`)} data-testid="button-manage-move-entry">
                 Move
@@ -2416,13 +2507,13 @@ function ManagePanel({
         {/* ---- protection ---- */}
         {(!focus || action === "stop") && (<section className="space-y-1.5">
           <div className="flex items-center justify-between">
-            <SectionLabel tone={currentStop == null && !waiting ? "text-loss" : undefined}>
-              Stop{currentStop == null ? (waiting ? " · on fill" : " · none resting") : br.stop ? "" : " · on fill"}
+            <SectionLabel tone={book && currentStop == null && !waiting ? "text-loss" : undefined}>
+              Stop{currentStop == null ? (waiting ? " · on fill" : book ? " · none resting" : " · unknown") : br.stop ? "" : " · on fill"}
             </SectionLabel>
             {!resting && pos && rNow != null && <span className="font-mono text-[11px] text-muted-foreground">{rNow >= 0 ? "+" : ""}{rNow.toFixed(2)}R now</span>}
           </div>
           <div className="grid grid-cols-[1fr_auto] items-center gap-1.5">
-            <Input value={stopIn} onChange={(e) => setStopIn(e.target.value)} inputMode="decimal" placeholder="stop price" className={`h-8 font-mono text-sm ${currentStop == null && !waiting ? "border-loss/50" : ""}`} data-testid="input-manage-stop" />
+            <Input aria-label="Stop price" value={stopIn} onChange={(e) => setStopIn(e.target.value)} inputMode="decimal" placeholder="stop price" className={`h-8 font-mono text-sm ${currentStop == null && !waiting ? "border-loss/50" : ""}`} data-testid="input-manage-stop" />
             <Button size="sm" variant="outline" className={CHIP} disabled={busy || numOrNull(stopIn) == null || numOrNull(stopIn) === currentStop}
               onClick={() => run("Stop set", move.mutateAsync({ tradeId: t.id, kind: "stop", price: numOrNull(stopIn)! }), `${ref.symbol} stop ${stopIn}.`)} data-testid="button-manage-set-stop">
               {currentStop == null ? "Place" : "Set"}
@@ -2449,9 +2540,9 @@ function ManagePanel({
 
         {/* ---- target ---- */}
         {(!focus || action === "target") && (<section className="space-y-1.5">
-          <SectionLabel>Target{currentTarget == null ? " · none" : br.targets.length ? "" : " · on fill"}</SectionLabel>
+          <SectionLabel>Target{currentTarget == null ? (book ? " · none" : " · unknown") : br.targets.length ? "" : " · on fill"}</SectionLabel>
           <div className="grid grid-cols-[1fr_auto] items-center gap-1.5">
-            <Input value={targetIn} onChange={(e) => setTargetIn(e.target.value)} inputMode="decimal" placeholder="target price" className="h-8 font-mono text-sm" data-testid="input-manage-target" />
+            <Input aria-label="Target price" value={targetIn} onChange={(e) => setTargetIn(e.target.value)} inputMode="decimal" placeholder="target price" className="h-8 font-mono text-sm" data-testid="input-manage-target" />
             <Button size="sm" variant="outline" className={CHIP} disabled={busy || numOrNull(targetIn) == null || numOrNull(targetIn) === currentTarget}
               onClick={() => run("Target set", move.mutateAsync({ tradeId: t.id, kind: "target", price: numOrNull(targetIn)! }), `${ref.symbol} target ${targetIn}.`)} data-testid="button-manage-set-target">
               {currentTarget == null ? "Place" : "Set"}
@@ -2471,15 +2562,15 @@ function ManagePanel({
                     {arm.armed === `take-${f}` ? `Sell ${fmt(held * f)}?` : `${Math.round(f * 100)}%`}
                   </Button>
                 ))}
-                <Input value={takeQty} onChange={(e) => setTakeQty(e.target.value)} placeholder="qty" inputMode="decimal" className="h-7 w-20 font-mono text-[12px]" data-testid="input-manage-take-qty" />
+                <Input aria-label="Quantity to close" value={takeQty} onChange={(e) => setTakeQty(e.target.value)} placeholder="qty" inputMode="decimal" className="h-7 w-20 font-mono text-[12px]" data-testid="input-manage-take-qty" />
                 <Button size="sm" variant="outline" className={CHIP} disabled={busy || !pos || numOrNull(takeQty) == null}
                   onClick={() => run("Took profit", reduce.mutateAsync({ tradeId: t.id, qty: numOrNull(takeQty)! }), `${takeQty} off at market.`).then(() => setTakeQty(""))} data-testid="button-manage-take-qty">
                   at market
                 </Button>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
-                <Input value={takeAtQty} onChange={(e) => setTakeAtQty(e.target.value)} placeholder="qty" inputMode="decimal" className="h-7 w-20 font-mono text-[12px]" data-testid="input-manage-take-at-qty" />
-                <Input value={takeAtPrice} onChange={(e) => setTakeAtPrice(e.target.value)} placeholder="at price" inputMode="decimal" className="h-7 w-24 font-mono text-[12px]" data-testid="input-manage-take-at-price" />
+                <Input aria-label="Take profit quantity" value={takeAtQty} onChange={(e) => setTakeAtQty(e.target.value)} placeholder="qty" inputMode="decimal" className="h-7 w-20 font-mono text-[12px]" data-testid="input-manage-take-at-qty" />
+                <Input aria-label="Take profit price" value={takeAtPrice} onChange={(e) => setTakeAtPrice(e.target.value)} placeholder="at price" inputMode="decimal" className="h-7 w-24 font-mono text-[12px]" data-testid="input-manage-take-at-price" />
                 <Button size="sm" variant="outline" className={CHIP} disabled={busy || !pos || numOrNull(takeAtQty) == null || numOrNull(takeAtPrice) == null}
                   onClick={() => run("Take resting", takeAt.mutateAsync({ tradeId: t.id, qty: numOrNull(takeAtQty)!, price: numOrNull(takeAtPrice)! }), `${takeAtQty} off at ${takeAtPrice} when it gets there.`).then(() => { setTakeAtQty(""); setTakeAtPrice(""); })} data-testid="button-manage-take-at">
                   rest it
@@ -2505,10 +2596,10 @@ function ManagePanel({
             {(!focus || action === "add") && (<section className="space-y-1.5">
               <SectionLabel>Add size</SectionLabel>
               <div className="flex flex-wrap items-center gap-1.5">
-                <Input value={addQty} onChange={(e) => setAddQty(e.target.value)} placeholder="qty" inputMode="decimal" className="h-7 w-20 font-mono text-[12px]" data-testid="input-manage-add-qty" />
+                <Input aria-label="Quantity to add" value={addQty} onChange={(e) => setAddQty(e.target.value)} placeholder="qty" inputMode="decimal" className="h-7 w-20 font-mono text-[12px]" data-testid="input-manage-add-qty" />
                 <Segmented size="xs" value={addType} onChange={setAddType} ariaLabel="Add at" options={[{ id: "market", label: "market", testId: "button-manage-add-market" }, { id: "limit", label: "limit", testId: "button-manage-add-limit" }]} />
                 {addType === "limit" && (
-                  <Input value={addPrice} onChange={(e) => setAddPrice(e.target.value)} placeholder={last != null ? fmt(last) : "price"} inputMode="decimal" className="h-7 w-24 font-mono text-[12px]" data-testid="input-manage-add-price" />
+                  <Input aria-label="Add price" value={addPrice} onChange={(e) => setAddPrice(e.target.value)} placeholder={last != null ? fmt(last) : "price"} inputMode="decimal" className="h-7 w-24 font-mono text-[12px]" data-testid="input-manage-add-price" />
                 )}
                 <Button size="sm" variant="outline" className={CHIP} disabled={busy || numOrNull(addQty) == null || (addType === "limit" && numOrNull(addPrice) == null)}
                   onClick={() => run("Added", add.mutateAsync({ tradeId: t.id, qty: numOrNull(addQty)!, price: addType === "limit" ? numOrNull(addPrice) : null }), addType === "limit" ? `${addQty} resting at ${addPrice}.` : `${addQty} more at market.`).then(() => setAddQty(""))} data-testid="button-manage-add">
@@ -2635,12 +2726,12 @@ function Tick({ k, v, tone = "" }: { k: string; v: string; tone?: string }) {
   );
 }
 
-/** One input row as the venue draws it: label on the left, unit on the right, the number between. */
+/** Stop and target share a row. Give each value the full field width below its label and unit. */
 function Row({ label, unit, value, onChange, disabled, placeholder, tone = "", right, testId }: { label: string; unit?: string; value: string; onChange: (v: string) => void; disabled?: boolean; placeholder?: string; tone?: string; right?: React.ReactNode; testId: string }) {
   return (
-    <label className={`flex h-9 items-center gap-2 rounded-md border border-border/60 bg-secondary/20 px-2.5 focus-within:border-primary/60 ${disabled ? "opacity-70" : ""}`}>
+    <label className={`min-w-0 items-center rounded-md border border-border/60 bg-secondary/20 px-2.5 focus-within:border-primary/60 ${tone ? "grid grid-cols-[minmax(0,1fr)_auto] gap-x-1 py-1" : "flex h-9 gap-2"} ${disabled ? "opacity-70" : ""}`}>
       <span className={`shrink-0 text-[12px] ${tone || "text-muted-foreground"}`}>{label}</span>
-      <input value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} placeholder={placeholder} inputMode="decimal" className="min-w-0 flex-1 bg-transparent text-right font-mono text-sm tabular-nums outline-none placeholder:text-muted-foreground/60" data-testid={testId} />
+      <input value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} placeholder={placeholder} inputMode="decimal" className="col-span-2 row-start-2 w-full min-w-0 flex-1 bg-transparent text-right font-mono text-sm tabular-nums outline-none placeholder:text-muted-foreground/60 max-sm:text-base" data-testid={testId} />
       {right}
       {unit && <span className="shrink-0 text-[12px] text-muted-foreground">{unit}</span>}
     </label>
@@ -2654,14 +2745,23 @@ type Mine = { t: TradeWithTags; ref: NonNullable<ReturnType<typeof parseTerminal
  * own arrangement, which is where a trader's eyes already go. A position row
  * is the way to its trade; the quick actions sit at its end.
  */
-function BottomPanel({ account, mine, book, selectedId, onSelect }: { account: string; mine: Mine[]; book: ReturnType<typeof useTerminalBook>["data"]; selectedId: number | null; onSelect: (x: Mine) => void }) {
+function BottomPanel({ account, mine, bookQuery, tradeQuery, selectedId, onSelect }: {
+  account: string; mine: Mine[]; bookQuery: ReturnType<typeof useTerminalBook>; tradeQuery: ReturnType<typeof useTerminalTrades>;
+  selectedId: number | null; onSelect: (x: Mine) => void;
+}) {
+  const book = bookQuery.data;
   const [tab, setTab] = useState<"positions" | "orders" | "log">("positions");
   const positions = book?.positions ?? [];
   const orders = book?.orders ?? [];
   const unmanaged = positions.filter((p) => !mine.some((m) => m.ref.symbol === p.symbol && m.ref.positionSide === p.positionSide));
-  const { data: log = [] } = useTerminalLog(tab === "log");
+  const logQuery = useTerminalLog(tab === "log");
+  const log = logQuery.data ?? [];
+  const haveTrades = tradeQuery.data != null;
+  const bookCurrent = bookQuery.isSuccess && !bookQuery.isPaused;
+  const tradesCurrent = tradeQuery.isSuccess && !tradeQuery.isPaused;
+  const showPositions = mine.length > 0 || unmanaged.length > 0 || (bookCurrent && tradesCurrent);
   const tabs: { id: typeof tab; label: string; n: number }[] = [
-    { id: "positions", label: "Positions", n: mine.length + unmanaged.length },
+    { id: "positions", label: "Positions", n: haveTrades && book ? mine.length + unmanaged.length : 0 },
     { id: "orders", label: "Open Orders", n: orders.length },
     { id: "log", label: "Log", n: 0 },
   ];
@@ -2674,18 +2774,25 @@ function BottomPanel({ account, mine, book, selectedId, onSelect }: { account: s
             {x.n > 0 && <span className="ml-1 text-muted-foreground">({x.n})</span>}
           </button>
         ))}
-        <span className="ml-auto max-w-full break-all text-[11px] text-muted-foreground">{account}</span>
+        <span className="ml-auto max-w-full break-all text-[11px] text-muted-foreground">{tab === "log" ? "All accounts" : account}</span>
       </div>
-      <div className="terminal-book-scroll overflow-auto" role="region" aria-label={tabs.find((item) => item.id === tab)?.label} tabIndex={0}>
-        {tab === "positions" && <PositionsTable account={account} mine={mine} book={book} selectedId={selectedId} onSelect={onSelect} unmanaged={unmanaged} />}
-        {tab === "orders" && <OrdersTable account={account} mine={mine} orders={orders} />}
+      {tab === "log" ? <ReadStatus label="Log" query={logQuery} /> : (
+        <>
+          <ReadStatus label="Venue book" query={bookQuery} />
+          <ReadStatus label="Journal" query={tradeQuery} />
+        </>
+      )}
+      <div key={tab} className="terminal-book-scroll overflow-auto" role="region" aria-label={tabs.find((item) => item.id === tab)?.label} tabIndex={0}>
+        {tab === "positions" && showPositions && <PositionsTable tradesCurrent={tradesCurrent} account={account} mine={mine} book={book} selectedId={selectedId} onSelect={onSelect} unmanaged={unmanaged} />}
+        {tab === "orders" && (bookCurrent || orders.length > 0) && <OrdersTable account={account} mine={tradesCurrent ? mine : undefined} orders={orders} />}
         {tab === "log" && (
-          <ul className="divide-y divide-border/30 px-3 py-1 font-mono text-[12px]" data-testid="list-terminal-log">
-            {log.length === 0 && <li className="py-3 text-center text-muted-foreground">Nothing yet.</li>}
+          <ul className="min-w-[34rem] divide-y divide-border/30 px-3 py-1 font-mono text-[12px]" data-testid="list-terminal-log">
+            {logQuery.isSuccess && !logQuery.isPaused && log.length === 0 && <li className="py-3 text-center text-muted-foreground">Nothing yet.</li>}
             {log.slice(0, 40).map((l) => (
               <li key={l.id} className={`flex gap-3 py-1 ${l.ok ? "text-muted-foreground" : DOWN}`} title={l.response ?? ""}>
                 <span className="shrink-0 tabular-nums">{new Date(l.at).toLocaleTimeString(undefined, { hour: "2-digit", hourCycle: "h23", minute: "2-digit", second: "2-digit" })}</span>
-                <span className="w-24 shrink-0 text-foreground/80">{l.action}</span>
+                <span className="w-24 shrink-0 truncate" title={l.account}>{l.account}</span>
+                <span className="w-24 shrink-0 truncate text-foreground/80" title={l.action}>{l.action}</span>
                 {l.tradeId != null && <span className="shrink-0">#{l.tradeId}</span>}
                 <span className="truncate">{l.ok ? (l.request ?? "").slice(0, 120) : `failed — ${(l.response ?? "").slice(0, 120)}`}</span>
               </li>
@@ -2700,7 +2807,7 @@ function BottomPanel({ account, mine, book, selectedId, onSelect }: { account: s
 const TH = "px-2 py-1.5 text-left text-[11px] font-medium text-muted-foreground whitespace-nowrap first:pl-3 last:pr-3";
 const TD = "px-2 py-2 font-mono text-[12px] tabular-nums whitespace-nowrap first:pl-3 last:pr-3";
 
-function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }: { account: string; mine: Mine[]; book: ReturnType<typeof useTerminalBook>["data"]; selectedId: number | null; onSelect: (x: Mine) => void; unmanaged: VenuePositionRow[] }) {
+function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged, tradesCurrent }: { tradesCurrent: boolean; account: string; mine: Mine[]; book: ReturnType<typeof useTerminalBook>["data"]; selectedId: number | null; onSelect: (x: Mine) => void; unmanaged: VenuePositionRow[] }) {
   const focus = useLayout().version === "v5";
   const { toast } = useToast();
   const arm = useArm();
@@ -2756,7 +2863,9 @@ function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }
               role="button"
               tabIndex={0}
               onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") onSelect({ t, ref });
+                if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+                e.preventDefault();
+                if (!e.repeat) onSelect({ t, ref });
               }}
               aria-pressed={selected}
               data-testid={`row-terminal-trade-${t.id}`}
@@ -2794,8 +2903,8 @@ function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }
               </td>
               <td className={`${TD} leading-tight`}>
                 <div className={UP}><span className="text-muted-foreground">TP </span>{br.targets.length ? br.targets.map((o) => num(o.stopPrice!)).join(" / ") : "—"}</div>
-                <div className={stopPx == null ? `${DOWN} font-semibold` : DOWN}>
-                  <span className="text-muted-foreground">SL </span>{stopPx != null ? num(stopPx) : "no stop"}
+                <div className={!book && !waiting ? "text-muted-foreground" : stopPx == null ? `${DOWN} font-semibold` : DOWN}>
+                  <span className="text-muted-foreground">SL </span>{stopPx != null ? num(stopPx) : book ? "no stop" : "unknown"}
                   {waiting && <span className="ml-1 text-[11px] text-muted-foreground">on fill</span>}
                 </div>
               </td>
@@ -2818,7 +2927,7 @@ function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }
                         <Button size="sm" variant="ghost" className={CHIP} disabled={sending.has(t.id)} title="Take half off at market"
                           onClick={() => arm.press(`half-${t.id}`, () => void reduce.mutateAsync({ tradeId: t.id, fraction: 0.5 }).then(() => toast({ title: "Took 50%" })).catch((err: any) => toast({ title: "Not taken", description: said(err).slice(0, 200), variant: "destructive" })))}
                           data-testid={`button-terminal-half-${t.id}`}>
-                          {arm.armed === `half-${t.id}` ? "Sell half?" : "50%"}
+                          {arm.armed === `half-${t.id}` ? "Close half?" : "50%"}
                         </Button>
                       )}
                       <Button size="sm" variant="ghost" className={`${CHIP} ${arm.armed === `close-${t.id}` ? ARMED : DOWN}`} title="Close the whole position at market" onClick={() => arm.press(`close-${t.id}`, () => void act("close", t.id))} disabled={close.isPending} data-testid={`button-terminal-close-${t.id}`}>
@@ -2840,7 +2949,7 @@ function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }
               <div className="flex items-center gap-2">
                 <span className="font-sans text-[12px] font-semibold text-foreground/80"><SymbolIcon symbol={p.symbol} size={13} />{p.symbol}</span>
                 <span className="rounded bg-secondary px-1 py-px text-[11px]">{p.positionSide} {p.leverage || ""}{p.leverage ? "x" : ""}</span>
-                <span className="text-[11px]">not from this terminal</span>
+                <span className="text-[11px]">{tradesCurrent ? "not from this terminal" : "Journal link unknown"}</span>
               </div>
             </td>
             <td className={TD}>{num(Math.abs(p.amt))}</td>
@@ -2855,7 +2964,7 @@ function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }
             <td className={`${TD} ${p.unrealized >= 0 ? UP : DOWN}`}>{fmtMoney(p.unrealized)}</td>
             <td className={TD}>—</td>
             <td className={`${TD} text-right`}>
-              {(p.positionSide === "LONG" || p.positionSide === "SHORT") && (
+              {tradesCurrent && (p.positionSide === "LONG" || p.positionSide === "SHORT") && (
                 <Button size="sm" variant="outline" className={CHIP} disabled={adopt.isPending}
                   onClick={() =>
                     adopt
@@ -2877,11 +2986,13 @@ function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }
 
 type VenuePositionRow = NonNullable<ReturnType<typeof useTerminalBook>["data"]>["positions"][number];
 
-function OrdersTable({ account, mine, orders }: { account: string; mine: Mine[]; orders: VenueOrder[] }) {
+function OrdersTable({ account, mine, orders }: { account: string; mine: Mine[] | undefined; orders: VenueOrder[] }) {
   const { toast } = useToast();
   const cancel = useCancelOrder();
   const roleOf = (o: VenueOrder): { trade: number | null; role: string } => {
+    if (!mine) return { trade: null, role: "Unknown" };
     for (const { t, ref } of mine) {
+      if (ref.symbol !== o.symbol) continue;
       if (ref.entryOrderId === o.orderId) return { trade: t.id, role: "entry" };
       if (ref.stopOrderId === o.orderId) return { trade: t.id, role: "stop loss" };
       if (ref.targetOrderIds.includes(o.orderId)) return { trade: t.id, role: o.closePosition ? "take profit" : "partial take" };
@@ -2929,7 +3040,7 @@ function OrdersTable({ account, mine, orders }: { account: string; mine: Mine[];
                     type="button"
                     className="text-muted-foreground transition-colors hover:text-loss disabled:opacity-50"
                     disabled={cancel.isPending}
-                    title="Cancel this order"
+                    aria-label={`Cancel ${o.symbol} ${o.side} order ${o.orderId}`} title="Cancel this order"
                     onClick={() =>
                       cancel
                         .mutateAsync({ account, symbol: o.symbol, orderId: o.orderId })

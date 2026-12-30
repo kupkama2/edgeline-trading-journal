@@ -10,16 +10,17 @@
 import type { Express, Request, Response } from "express";
 import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
-import { pilotPlan } from "@shared/pilot";
+import { callConfidence, pilotPlan } from "@shared/pilot";
 import { OTHER, otherMarket } from "@shared/propr-other";
-import { COACH_MAX, COACH_MIN, PROPR_FEE, PROPR_LIMITS, coachShare, SCALE_MAX, SCALE_MIN, proprJudge, proprLeverage, proprOrders, type ProprMarket, type ProprTicket } from "@shared/propr";
-import { dayHolds, isLive, liveBook, markShared, mineProblem, num, outOrder, sideOn, stopOrder, targetOrder, type LiveOrder, type LiveTrade, type ProprLive, type PxPosition } from "@shared/propr-live";
+import { COACH_MAX, COACH_MIN, PROPR_FEE, PROPR_LIMITS, coachShare, SCALE_MAX, SCALE_MIN, proprJudge, proprLeverage, proprOrders, proprCall, saidSec, TAKE_MIN, takeNow, withDecision, type ProprBook, type ProprMarket, type ProprTicket } from "@shared/propr";
+import { lossHolds, isLive, liveBook, markShared, mineProblem, num, outOrder, sideOn, stopOrder, targetOrder, type LiveOrder, type LiveTrade, type ProprLive, type PxPosition, standing } from "@shared/propr-live";
 import { cameWith, waitingOn, waitsFor, deskAct, deskNonce, deskOf, exitsOf, handId, kindOf, opens, orderSays, shortCoin, sideOf, type Desk, type DeskAct, type DeskCheck, type DeskPx } from "@shared/propr-desk";
 import { fetchAllMidsNow } from "./hyperliquid";
 import { hlMarket, HlExchangeError } from "./hl-trade";
 import { otherReader } from "./propr-other";
 import { ProprNoAnswer, ProprRefused, propr } from "./propr-api";
-import { alone, bookOf, deliver, idOf, idsOf, marketOf, otherOn, proprLiveOn, readLive, saveLive, oldGone, stopWithout, targetWithout, until } from "./propr-live";
+import { alone, bookOf, coachTrade, deliver, idOf, idsOf, marketOf, otherOn, placed, proprLiveOn, readLive, saveLive, oldGone, stopWithout, targetWithout, untargeted, until, wideStop } from "./propr-live";
+import { callSheetStore } from "./storage";
 import { coachesKnown } from "./coach-size-chat";
 
 /** It cannot be done, and nothing was: said to the owner. */
@@ -69,44 +70,23 @@ export async function readDesk(): Promise<Desk & { on: boolean; halted: string |
   return { on: n.doc.on, halted: n.doc.halted ?? null, size: n.doc.size, day: n.doc.day ?? null, total: n.doc.total ?? null, ...deskOf(n.positions, n.orders, (o) => ownerOf(n, o)?.id ?? null, (p) => tradeOf(n, p)?.id ?? null) };
 }
 
-/** What the trade would be, held to the same rules as a coach's; refused with the reason. `ask` reads without setting the leverage. */
-async function ticketOf(n: Now, a: Extract<DeskAct, { do: "open" }>, id: string, ask: boolean, now = Date.now()): Promise<{ call: CoachTrade; ticket: ProprTicket; leverage: number; sz: number }> {
-  const { doc, account } = n;
-  if (!doc.on) no(`Propr is off${doc.halted ? ` (${doc.halted})` : ""}. Press Start on its page first.`);
-  // The server being replaced may not know this trade, and would take it back.
-  if (!oldGone(now)) no("Edgeline has just been updated. Try again in three minutes.");
-  const named = a.market.replace(/^xyz:/i, "");
-  const plain = /^xyz:/i.test(a.market) ? null : a.market;
-  const other = plain ? otherMarket(plain) : { coin: `xyz:${named.toUpperCase()}` };
-  const read = otherReader(now);
-  const crypto = async (coin: string) => (await fetchAllMidsNow())[coin];
-  const at = async (coin: string, mid: (coin: string) => Promise<number>, fee?: number): Promise<ProprMarket | null> => {
-    if (!ask) return marketOf(account, coin, mid, fee);
-    try {
-      const m = await hlMarket(coin);
-      const want = fee == null ? proprLeverage(m.coin) : OTHER.leverage;
-      const got = await propr.leverage(account, m.coin, 0);
-      return got == null ? null : { coin: m.coin, szDecimals: m.szDecimals, mid: await mid(m.coin), leverage: Math.max(got, want), ...(fee == null ? {} : { other: { fee } }) };
-    } catch (err) {
-      if (err instanceof HlExchangeError) return null;
-      throw err;
-    }
-  };
-  if (other && !otherOn(doc)) no("Markets beside crypto are not switched on. Test other markets on the Propr page first.");
-  const market = other ? await at(other.coin, read.mid, doc.testOther?.fee ?? PROPR_FEE) : await at(named, crypto);
-  if (!market) return no(`Propr does not list ${a.market}.`);
-  if (!(market.mid > 0)) no(`There is no live price for ${a.market}.`);
-  const usual = doc.size * (market.other ? OTHER.risk : PROPR_LIMITS.risk);
-  const scale = (a.risk ?? usual) / usual;
-  if (scale > SCALE_MAX * (1 + 1e-9) || scale < SCALE_MIN * (1 - 1e-9)) no(`The risk can be ${usd(usual * SCALE_MIN)} to ${usd(usual * SCALE_MAX)} on this market.`);
-  const entry = a.entry ?? market.mid;
-  const long = a.side === "long";
-  if (long ? a.stop >= entry : a.stop <= entry) no(`The stop is on the wrong side of the entry for a ${a.side}.`);
-  if (a.target != null && (long ? a.target <= entry : a.target >= entry)) no(`The target is on the wrong side of the entry for a ${a.side}.`);
-  // At the price now, it is read as a trade that is on already: that is how the rules take one in at the market.
-  const call: CoachTrade = { id, source: "you", instrument: shortCoin(market.coin), status: a.entry == null ? "open" : "planned", side: a.side, entry, stop: a.stop, ...(a.target == null ? {} : { target: a.target }), postedAt: new Date(now).toISOString() };
-  const book = bookOf(doc, n.positions, n.orders, await propr.fills(account), now);
-  // What is on by hand and not followed takes its room too: its margin, and what it still loses from here to its stop.
+const crypto = async (coin: string) => (await fetchAllMidsNow())[coin];
+/** A market as the account has it. `ask` reads without setting the leverage. */
+const marketsAt = (account: string, ask: boolean) => async (coin: string, mid: (coin: string) => Promise<number>, fee?: number): Promise<ProprMarket | null> => {
+  if (!ask) return marketOf(account, coin, mid, fee);
+  try {
+    const m = await hlMarket(coin);
+    const want = fee == null ? proprLeverage(m.coin) : OTHER.leverage;
+    const got = await propr.leverage(account, m.coin, 0);
+    return got == null ? null : { coin: m.coin, szDecimals: m.szDecimals, mid: await mid(m.coin), leverage: Math.max(got, want), ...(fee == null ? {} : { other: { fee } }) };
+  } catch (err) {
+    if (err instanceof HlExchangeError) return null;
+    throw err;
+  }
+};
+/** The book, with what is on by hand and not followed: that takes its room too, its margin and what it still loses from here to its stop. */
+async function bookNow(n: Now, now: number): Promise<ProprBook> {
+  const book = bookOf(n.doc, n.positions, n.orders, await propr.fills(n.account), now);
   for (const p of n.positions) {
     if (tradeOf(n, p)) continue;
     const away = stopsOver(p, n.orders).map((x) => Math.max(0, (sideOf(p) === "long" ? 1 : -1) * (num(p.markPrice) - num(x.triggerPrice))));
@@ -125,9 +105,68 @@ async function ticketOf(n: Now, a: Extract<DeskAct, { do: "open" }>, id: string,
     book.openRisk += Math.min(...stops) * left;
     book.margin += (left * px) / proprLeverage(o.base);
   }
+  return book;
+}
+/** Nothing new goes out while it is off, or just after an update: the server being replaced may not know the trade, and would take it back. */
+function mayOpen(doc: ProprLive, now: number): void {
+  if (!doc.on) no(`Propr is off${doc.halted ? ` (${doc.halted})` : ""}. Press Start on its page first.`);
+  if (!oldGone(now)) no("Edgeline has just been updated. Try again in three minutes.");
+}
+
+type Taken = { his: CoachTrade; call: CoachTrade; ticket: ProprTicket; market: ProprMarket; gap?: number; wide: ReturnType<typeof wideStop> };
+/** A coach's call as the owner's press would send it now, past everything the bot itself waits for or turns down. */
+async function takenNow(n: Now, a: Extract<DeskAct, { do: "take" }>, ask: boolean, now = Date.now()): Promise<Taken> {
+  const { doc, account } = n;
+  mayOpen(doc, now);
+  const row = await callSheetStore.get("trades", a.id, true);
+  const read0 = row ? coachTrade(row.body, a.id) : null;
+  if (!read0 || read0.wallet === true) return no("That is not a coach's call.");
+  const had = doc.trades.find((t) => t.id === a.id);
+  if (had && had.state !== "done") no(had.state === "open" ? "It is on already." : "Its order is out already. Cancel that first.");
+  if (had?.filledAt) no("It has been traded already. Use New trade to go in again.");
+  const his = proprCall(untargeted(doc, read0));
+  const usual = doc.size * PROPR_LIMITS.risk;
+  const risk = a.risk ?? usual * coachShare(doc.coach, String(his.source ?? ""), doc.size);
+  if (risk < TAKE_MIN || risk > usual * COACH_MAX * (1 + 1e-9)) no(`The risk can be ${usd(TAKE_MIN)} to ${usd(usual * COACH_MAX)}.`);
+  const on = await placed(doc, his, crypto, otherReader(now), now, { market: marketsAt(account, ask), other: otherOn(doc), now: true });
+  if ("waits" in on) return no(otherOn(doc) ? `There is no live price for ${his.instrument}.` : "Markets beside crypto are not switched on. Test other markets on the Propr page first.");
+  const { c: call, market, gap } = on;
+  const book = await bookNow(n, now);
+  if (book.day <= -PROPR_LIMITS.dayLoss * doc.size) no("Not sent: the day's loss limit is reached.");
+  const room = market ? (PROPR_LIMITS.margin * doc.size - book.margin) * (market.leverage ?? proprLeverage(market.coin)) : 0;
+  const { ticket, why } = takeNow(call, market, risk, book, now, room);
+  if (!ticket || !market) return no(`Not sent: ${why}.`);
+  if (!lossHolds(doc.size, book, ticket.risk)) no("Not sent: it could pass the loss limit.");
+  return { his, call, ticket, market, gap, wide: market.other ? null : wideStop(call, ticket, gap, market.szDecimals) };
+}
+const ticketSays = (k: ProprTicket, stop = k.stop) => `${shortCoin(k.coin)} ${k.side} ${hlWire(k.size)} ${k.market ? "at the market" : `@ ${hlWire(k.entry)}`} · stop ${hlWire(stop)}${k.target == null ? "" : ` · target ${hlWire(k.target)}`} · risk ${usd(k.risk)}`;
+
+/** What the trade would be, held to the same rules as a coach's; refused with the reason. `ask` reads without setting the leverage. */
+async function ticketOf(n: Now, a: Extract<DeskAct, { do: "open" }>, id: string, ask: boolean, now = Date.now()): Promise<{ call: CoachTrade; ticket: ProprTicket; leverage: number; sz: number }> {
+  const { doc, account } = n;
+  mayOpen(doc, now);
+  const named = a.market.replace(/^xyz:/i, "");
+  const plain = /^xyz:/i.test(a.market) ? null : a.market;
+  const other = plain ? otherMarket(plain) : { coin: `xyz:${named.toUpperCase()}` };
+  const read = otherReader(now);
+  const at = marketsAt(account, ask);
+  if (other && !otherOn(doc)) no("Markets beside crypto are not switched on. Test other markets on the Propr page first.");
+  const market = other ? await at(other.coin, read.mid, doc.testOther?.fee ?? PROPR_FEE) : await at(named, crypto);
+  if (!market) return no(`Propr does not list ${a.market}.`);
+  if (!(market.mid > 0)) no(`There is no live price for ${a.market}.`);
+  const usual = doc.size * (market.other ? OTHER.risk : PROPR_LIMITS.risk);
+  const scale = (a.risk ?? usual) / usual;
+  if (scale > SCALE_MAX * (1 + 1e-9) || scale < SCALE_MIN * (1 - 1e-9)) no(`The risk can be ${usd(usual * SCALE_MIN)} to ${usd(usual * SCALE_MAX)} on this market.`);
+  const entry = a.entry ?? market.mid;
+  const long = a.side === "long";
+  if (long ? a.stop >= entry : a.stop <= entry) no(`The stop is on the wrong side of the entry for a ${a.side}.`);
+  if (a.target != null && (long ? a.target <= entry : a.target >= entry)) no(`The target is on the wrong side of the entry for a ${a.side}.`);
+  // At the price now, it is read as a trade that is on already: that is how the rules take one in at the market.
+  const call: CoachTrade = { id, source: "you", instrument: shortCoin(market.coin), status: a.entry == null ? "open" : "planned", side: a.side, entry, stop: a.stop, ...(a.target == null ? {} : { target: a.target }), postedAt: new Date(now).toISOString() };
+  const book = await bookNow(n, now);
   const { ticket, why } = proprJudge(call, market, doc.size, book, now, scale, false, 1, { beyond: a.entry != null });
   if (!ticket) return no(why === "waits for a breakout" ? `Price is already past ${hlWire(entry)}: a limit there fills at once. Leave the entry out to go in at the price now.` : `Not sent: ${why}.`);
-  if (!dayHolds(doc.size, book, ticket.risk)) no("Not sent: with everything that is on going wrong too, it could pass the day's limit.");
+  if (!lossHolds(doc.size, book, ticket.risk)) no("Not sent: it could pass the loss limit.");
   return { call, ticket, leverage: market.leverage ?? 1, sz: market.szDecimals };
 }
 
@@ -174,7 +213,7 @@ async function mayProtect(n: Now, p: PxPosition, a: Extract<DeskAct, { do: "prot
   if (a.stop != null && had != null && dir * (had - a.stop) > 0) {
     // Farther than the one on the book: it may not put the day at risk. The day counts it from the price now.
     const loses = dir * (mark - a.stop) * num(p.quantity);
-    if (!dayHolds(n.doc.size, liveBook(n.doc, n.positions, n.orders, await propr.fills(n.account), Date.now()), loses)) no("Stopped there, the day's limit could be passed.");
+    if (!lossHolds(n.doc.size, liveBook(n.doc, n.positions, n.orders, await propr.fills(n.account), Date.now()), loses)) no("Stopped there, a loss limit could be passed.");
   }
 }
 
@@ -229,9 +268,15 @@ async function check(n: Now, a: DeskAct): Promise<DeskCheck> {
     if (!name) no("No coach has that id. Look it up with coach_sizes.");
     return { line: `${name}: ${usd(a.risk)} a trade on Propr, now ${usd(usual * coachShare(n.doc.coach, a.id, n.doc.size))}`, button: "Set size", live: { do: "coach", id: a.id, risk: a.risk } };
   }
+  if (a.do === "hl") return no("That is not on Propr.");
+  if (a.do === "take") {
+    const { ticket, wide } = await takenNow(n, a, true);
+    // Less than he asked for is said by the risk in the line.
+    return { line: ticketSays(ticket, wide?.hard), button: "Take now" };
+  }
   if (a.do === "open") {
     const { ticket: k } = await ticketOf(n, a, handId("check"), true);
-    return { line: `${shortCoin(k.coin)} ${k.side} ${hlWire(k.size)} ${a.entry == null ? "at the market" : `@ ${hlWire(k.entry)}`} · stop ${hlWire(k.stop)}${k.target == null ? "" : ` · target ${hlWire(k.target)}`} · risk ${usd(k.risk)}`, button: "Open trade", ...(a.entry == null ? { at: k.entry } : {}) };
+    return { line: ticketSays(k), button: "Open trade", ...(a.entry == null ? { at: k.entry } : {}) };
   }
   if (a.do === "cancel") {
     const o = orderAt(n, a.order);
@@ -254,7 +299,12 @@ async function check(n: Now, a: DeskAct): Promise<DeskCheck> {
   return { line: `${posSays(p)}: ${[a.stop != null ? `stop ${hlWire(a.stop)}` : "", a.target != null ? `target ${hlWire(a.target)}` : ""].filter(Boolean).join(", ")}`, button: "Set" };
 }
 /** What an act would do. Nothing is sent. Refused (DeskNo) with the reason when it cannot be done. */
-export const deskCheck = async (a: DeskAct): Promise<DeskCheck> => check(await look(), a);
+export const deskCheck = async (a: DeskAct): Promise<DeskCheck> => {
+  if (a.do !== "hl") return check(await look(), a);
+  // Another account, with a record and a sender of its own.
+  const c = await (await import("./coach-hl")).hlCheck(a);
+  return typeof c === "string" ? no(c) : c;
+};
 
 /** Send orders of a press that may have been made before: one already on Propr has arrived, whatever the answer to it is now. */
 async function sendOnce(account: string, orders: LiveOrder[]): Promise<void> {
@@ -351,12 +401,39 @@ async function carry(a: DeskAct, nonce: string, at?: number): Promise<string> {
     if (t.sends[0].refused) no(`Propr refused it: ${t.sends[0].refused}`);
     return "Sent.";
   }
+  if (a.do === "take") {
+    // The same press again, after an answer that was lost.
+    const had = doc.trades.find((t) => t.forced?.key === nonce);
+    if (had) return had.sends[0]?.refused ? no(`Propr refused it: ${had.sends[0].refused}`) : had.state === "done" && !had.filledAt ? no(`That order is off: ${had.how ?? ""}`) : "Already sent.";
+    const spent = doc.spent?.find((x) => x.key === nonce);
+    if (spent) no(`That order is off (${spent.how}), and that press is too old now. Press again.`);
+    const { his, call, ticket, market, gap, wide } = await takenNow(n, a, false);
+    const plan = pilotPlan(call)!;
+    const sent = Date.now();
+    const { orderGroupId, orders } = proprOrders(account, wide ? { ...ticket, stop: wide.hard } : ticket, (part) => idOf(account, sent, a.id, part));
+    const source = String(his.source ?? "");
+    const t: LiveTrade = { id: a.id, source, instrument: his.instrument, ticket, leverage: market.leverage ?? 1, sz: market.szDecimals, ...(gap ? { gap } : {}), at: sent, posted: saidSec(his)! * 1000, plan: { entry: plan.entry, stop: plan.stop }, conf: callConfidence(call), state: "resting", stop: wide ? wide.hard : ticket.stop, ...(wide ? { soft: wide } : {}), took: [], sends: [{ orderGroupId, orders, sent: 0, woken: true }], n: 0, forced: { key: nonce, ...standing(doc, a.id) } };
+    // His own stop or target stands on it, as on any call sent with one.
+    const mine = { ...(his.stopBy === "you" ? { stop: ticket.stop } : {}), ...(his.targetBy === "you" && ticket.target != null ? { target: ticket.target } : {}) };
+    if (Object.keys(mine).length) t.mine = mine;
+    // An order of it that never filled gives way: one record a call.
+    doc.trades = [t, ...doc.trades.filter((x) => x.id !== a.id)];
+    doc.decisions = withDecision(doc, { id: a.id, at: new Date(sent).toISOString(), source, instrument: his.instrument, side: ticket.side, ticket, why: null }).decisions;
+    if (doc.waiting) doc.waiting = doc.waiting.filter((w) => w.id !== a.id);
+    markShared(doc);
+    await saveLive(doc);
+    await deliver(account, t.sends[0]);
+    await saveLive(doc);
+    if (t.sends[0].refused) no(`Propr refused it: ${t.sends[0].refused}`);
+    return "Sent.";
+  }
   const c = await check(n, a);
   if (c.live) no("Edgeline follows that trade now. Look again.");
   if (a.do === "cancel") {
     return cancelOrder(n, orderAt(n, a.order), ms, nonce);
   }
   if (a.do === "trade") return no("That trade is changed on its own page.");
+  if (a.do === "hl") return no("That is not on Propr.");
   if (a.do === "coach") return no("A coach's size is set on his own page.");
   let p = positionAt(n, a.position);
   const side = sideOf(p);

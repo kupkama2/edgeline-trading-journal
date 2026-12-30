@@ -7,6 +7,8 @@ import { apiRequest } from "@/lib/queryClient";
 export const PROPR_LIVE = ["/api/call-sheet/propr/live"];
 /** How each call stands in Pilot and Propr: asked again after anything done on the account. */
 export const CALL_LINKS = ["/api/call-sheet/links"];
+/** The chosen coaches' trades on a Hyperliquid sub-account. */
+export const HL_COACH = ["/api/call-sheet/hl-coach"];
 export const PROPR_DESK = ["/api/call-sheet/propr/desk"];
 
 /** When something was last pressed (ms): the page asks sooner for a while after (livePollMs). */
@@ -38,6 +40,8 @@ export const clearSaid = (card: string) => {
   said.delete(card);
   watching.forEach((f) => f());
 };
+/** The same for every card whose name begins so. */
+export const clearSaidOf = (start: string) => Array.from(said.keys()).filter((card) => card.startsWith(start)).forEach(clearSaid);
 const watching = new Set<() => void>();
 const watch = (f: () => void) => (watching.add(f), () => void watching.delete(f));
 /** The presses that got no answer, by where they were made and what they do: each may have been carried out. */
@@ -67,7 +71,10 @@ export function useProprSend(card: string) {
     let ok = false;
     lastPress.at = Date.now();
     try {
-      if (check?.live) {
+      if (check?.hl) {
+        await apiRequest("POST", HL_COACH[0], { ...check.hl, key: nonce });
+        put({ busy: false, done: "Sent", error: null });
+      } else if (check?.live) {
         await apiRequest("POST", "/api/call-sheet/propr/live", { ...check.live, nonce });
         put({ busy: false, done: "Sent", error: null });
       } else {
@@ -83,6 +90,7 @@ export function useProprSend(card: string) {
     }
     void qc.invalidateQueries({ queryKey: PROPR_LIVE });
     void qc.invalidateQueries({ queryKey: PROPR_DESK });
+    void qc.invalidateQueries({ queryKey: HL_COACH });
     void qc.invalidateQueries({ queryKey: CALL_LINKS });
     return ok;
   };
@@ -91,8 +99,8 @@ export function useProprSend(card: string) {
 
 export const actButton = "rounded border border-primary bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50";
 
-/** What it would do, as the server says it, and the button that does it. */
-export function ProprAct({ act, card, quiet }: { act: DeskAct; card: string; quiet?: boolean }) {
+/** What it would do, as the server says it, and the button that does it. `every`: worked out anew so often (ms), for an order at the price now. */
+export function ProprAct({ act, card, quiet, every }: { act: DeskAct; card: string; quiet?: boolean; every?: number }) {
   const { busy, done, error, send } = useProprSend(card);
   const q = useQuery<DeskCheck>({
     queryKey: ["/api/call-sheet/propr/desk/check", card],
@@ -100,6 +108,7 @@ export function ProprAct({ act, card, quiet }: { act: DeskAct; card: string; qui
     // Asked as the card opens; the line it was pressed with stays.
     enabled: !done,
     staleTime: done || busy ? Infinity : 0,
+    refetchInterval: every && !busy ? every : false,
     retry: false,
     refetchOnWindowFocus: false,
   });
@@ -107,17 +116,20 @@ export function ProprAct({ act, card, quiet }: { act: DeskAct; card: string; qui
   if (done && !q.data) return <p className="text-[12px] text-muted-foreground" data-testid="propr-act">{done}</p>;
   // Refused already: the answer it stands under says why.
   if (quiet && q.isError && nothingDone(q.error)) return null;
+  // Worked out anew and refused by now: the line and button of before no longer hold.
+  const off = !!every && q.isError && !done && !busy;
   return (
     <div className="space-y-1 rounded-md border border-border/60 p-2 text-[12px]" data-testid="propr-act">
-      <p className="font-mono">{q.data ? q.data.line : q.isError ? plain(q.error, true) : "…"}</p>
-      {q.data && (
+      <p className="font-mono">{q.data && !off ? q.data.line : q.isError ? plain(q.error, true) : "…"}</p>
+      {q.data && !off && (
         <div className="flex items-center gap-2 pt-1">
-          <button type="button" disabled={busy || !!done} onClick={() => void send(act, q.data).then((ok) => void (ok || q.refetch()))} className={actButton} title="Goes to your Propr account when you press" data-testid="propr-act-press">
+          <button type="button" disabled={busy || !!done} onClick={() => void send(act, q.data).then((ok) => void (ok || q.refetch()))} className={actButton} title={`Goes to ${q.data.hl ? "Hyperliquid" : "your Propr account"} when you press`} data-testid="propr-act-press">
             {busy ? `${q.data.button}…` : done ?? q.data.button}
           </button>
           {error && <span className="text-[11px] text-loss">{error}</span>}
         </div>
       )}
+      {off && error && <p className="text-[11px] text-loss">{error}</p>}
     </div>
   );
 }

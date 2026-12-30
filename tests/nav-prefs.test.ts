@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { focusPins, focusPlaces, mainPlaces, moveItem, orderedGroups, pinPlace, placesFor } from "../client/src/components/v3/nav";
+import { activeHref, activePin, focusPins, focusPlaces, mainPlaces, moveItem, orderedGroups, pinPlace, placesFor } from "../client/src/components/v3/nav";
 
 const owner = { admin: true } as never;
 
@@ -32,7 +32,7 @@ describe("V5 trading navigation", () => {
   it("keeps the owner's chart, discovery and tracking pages one click away", () => {
     const groups = focusPlaces({ user: null, provider: "local", admin: true, terminal: true });
     expect(groups[0].places.map((p) => p.href)).toEqual([
-      "/", "/terminal", "/screener", "/calls/desk", "/calls/pilot", "/calls/propr",
+      "/", "/terminal", "/screener", "/calls/desk", "/calls/accounts", "/calls/pilot", "/calls/propr", "/calls/hyperliquid",
     ]);
     expect(focusPins(groups, { top: ["/journal", "/calls/propr", "/journal", "/missing"] }).map((p) => p.href)).toEqual(["/journal", "/calls/propr"]);
     expect(focusPins(groups, { top: [] })).toEqual([]);
@@ -45,5 +45,21 @@ describe("V5 trading navigation", () => {
     expect(focusPlaces(owner)[0].places.some((p) => p.href === "/terminal")).toBe(false);
     const demo = { user: null, provider: "local", demo: true } as const;
     expect(focusPlaces(demo)).toEqual(placesFor(demo));
+  });
+});
+describe("active navigation", () => {
+  it("uses the nearest pinned page once, even with duplicate or nested pins", () => {
+    const pins = mainPlaces(owner, { top: ["/portfolio", "/portfolio/vaults", "/portfolio"] });
+    expect(pins).toHaveLength(2);
+    expect(activePin(pins, "/portfolio/vaults")).toBe("/portfolio/vaults");
+    expect(activePin(pins, "/portfolio/following")).toBe("/portfolio");
+    expect(activePin(pins, "/portfolios")).toBeNull();
+  });
+  it("resolves aliases without highlighting a hidden destination", () => {
+    const allowed = { user: null, provider: "local", admin: true, terminal: true } as const;
+    expect(activeHref(placesFor(allowed), "/today")).toBe("/");
+    expect(activeHref(focusPlaces(allowed), "/today")).toBe("/today");
+    expect(activeHref(placesFor(allowed), "/continuations")).toBe("/terminal");
+    expect(activeHref(placesFor(owner), "/continuations")).toBeNull();
   });
 });
