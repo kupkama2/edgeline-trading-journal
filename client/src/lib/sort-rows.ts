@@ -3,9 +3,9 @@ import type { Row } from "./home-trade";
 import { riskOf, unguarded } from "./one-trade";
 import { accountsOf } from "./trade-list";
 
-export type SortBy = "market" | "size" | "risk" | "pnl" | "entry" | "account" | "opened";
+export type SortBy = "market" | "size" | "risk" | "pnl" | "entry" | "account" | "opened" | "closed";
 export type Sort = { by: SortBy; desc: boolean };
-type Sorted = Row & { opened?: number; places?: Sorted[] };
+type Sorted = Row & { opened?: number; closed?: number; places?: Sorted[] };
 
 /** Words from A, what is near its entry first, figures from the biggest. */
 export const startsDesc = (by: SortBy) => by !== "market" && by !== "account" && by !== "entry";
@@ -36,6 +36,7 @@ function figure(r: Sorted, by: SortBy, partial: boolean): number | string | null
   if (by === "size") return valueOf(r);
   if (by === "pnl") return r.pnl ?? null;
   if (by === "entry") return r.mark && r.price ? Math.abs(r.price - r.mark) / r.mark : null;
+  if (by === "closed") return r.closed ?? null;
   if (by === "opened") {
     const at = (r.places ?? [r]).flatMap((p) => (p.opened ? [p.opened] : []));
     return at.length ? Math.min(...at) : null;

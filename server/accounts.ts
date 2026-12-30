@@ -1,5 +1,5 @@
 import type { Request, Response } from "express";
-import { boardOf, hlView, joinHand, liveView, ownitView, type AccountView, type Board, type Call, type HandTrade, type Said } from "@shared/accounts";
+import { boardOf, hlView, joinHand, liveView, ownitView, withOf, type AccountView, type Board, type Call, type HandTrade, type Said } from "@shared/accounts";
 import type { CoachTrade } from "@shared/call-sheet-view";
 import { positionLedger } from "@shared/fills";
 import { positionQty } from "@shared/metrics";
@@ -81,7 +81,8 @@ export async function accountsRoute(_req: Request, res: Response) {
   if (ownit.account || ownit.own) views.push(ownitView(ownit, now, live));
   // What an exchange answered to a sent call is known, not guessed from prices; the owner's own word still comes first.
   // One sent from a day's plan, from two calls, or from a call that is no more names no trade: its prices tell.
-  const receipts = hand.length && _req.userId ? receiptOwners(await venueLinks(_req.userId).catch(() => [])) : {};
+  // Asked for with nothing on too: what is over is listed by them.
+  const receipts = _req.userId ? receiptOwners(await venueLinks(_req.userId).catch(() => [])) : {};
   const known = new Set([...Object.values(before), ...Object.values({ ...receipts, ...said }).filter((x) => x != null)]);
   const calls = await readCalls(now, known);
   const there = new Set(calls.map((c) => c.id));
@@ -89,7 +90,12 @@ export async function accountsRoute(_req: Request, res: Response) {
   const all = joinHand(views, [...hand, ...(hl ? hlHand(hl, coachHlOn(), now) : []), ...ownitHand(ownit, now)], calls, identity, before);
   if (Object.entries(all.found).some(([ref, row]) => before[ref] !== row)) await keep(FOUND, { ...before, ...all.found });
   const board = boardOf(all.views, all.loose);
-  res.json({ ...board, names: await readNames(board.rows.map((r) => r.source)) } satisfies Board);
+  const sent = [...(live?.trades ?? []), ...(hl?.trades ?? []), ...ownit.trades];
+  const source = new Map([...sent, ...calls].map((x) => [x.id, x.source]));
+  const beside = withOf({ ...before, ...all.found }, identity, (id) => source.get(id));
+  // Home lists what is over too, by the coach's name.
+  const names = await readNames([...board.rows, ...sent, ...Object.values(beside)].flatMap((x) => x.source ?? []));
+  res.json({ ...board, names, with: beside } satisfies Board);
 }
 
 /** The owner's word on a trade he placed himself: which row it belongs to, none (null), or as its prices say (left out). */
