@@ -1,3 +1,4 @@
+import { TradeVenues, useVenues, VenueBadges } from "./venue-links";
 import { fmtMoney, fmtR } from "@shared/metrics";
 import { PlaybookReview, ReviewResults } from "./playbook";
 import { useState } from "react";
@@ -114,7 +115,14 @@ export function useCallAudit(id:string, instrument:string, open:boolean, call=fa
   });
 }
 
-export function AuditButton({ id, instrument, call = false }: { id: string; instrument: string; call?: boolean }) {
+function PlanReceipts({id,instrument,post}: {id:string;instrument:string;post?:string}) {
+  const {rows} = useVenues();
+  return <VenueBadges linked rows={rows.filter(({origin:o}) => o.kind === "call" && o.id === id && o.instrument === instrument && o.postId === post)}/>;
+}
+
+export function AuditButton({ id, instrument, call = false, expectedPost, label }: {
+  id: string; instrument: string; call?: boolean; expectedPost?:string|null; label?:string;
+}) {
   const [open, setOpen] = useState(false);
   const { isPublic } = usePublicMode();
   const result = useCallAudit(id, instrument, open, call);
@@ -123,14 +131,15 @@ export function AuditButton({ id, instrument, call = false }: { id: string; inst
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <button type="button" className="inline-flex w-fit items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium hover:bg-secondary"><FileSearch size={14}/>Source & decisions</button>
+        <button type="button" className="inline-flex w-fit items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium hover:bg-secondary"><FileSearch size={14}/>{label ?? "Source & decisions"}</button>
       </DialogTrigger>
       <DialogContent className="max-h-[88dvh] w-[94vw] max-w-2xl overflow-y-auto [overflow-wrap:anywhere]">
         <DialogHeader>
           <DialogTitle>{instrument} · Call history</DialogTitle>
           <DialogDescription>Source, interpretation and trading decisions</DialogDescription>
         </DialogHeader>
-        {result.isError ? <button onClick={() => result.refetch()}>Couldn’t load call history. Retry</button> : !data ? <p>Loading history…</p> : <>
+        {result.isError ? <button onClick={() => result.refetch()}>Couldn’t load call history. Retry</button> : !data ? <p>Loading history…</p> : expectedPost !== undefined && expectedPost !== (data.callPostId ?? null) ? <p>This call has been replaced. The current post is different from the one linked to your trade.</p> : <>
+          {call && <PlanReceipts id={id} instrument={instrument} post={data.callPostId}/>}
           {data.posts.map((p,i) => <Message key={i} post={p}/>)}
           {!data.posts.some(p => p.origin === "Original") && <p className="text-sm text-muted-foreground">No original message linked to this record.</p>}
           <PlaybookReview id={id} instrument={instrument} kind={call ? "call" : "trade"} />
@@ -141,6 +150,7 @@ export function AuditButton({ id, instrument, call = false }: { id: string; inst
               <p className="text-xs tabular-nums">Call Sheet · {r.label} · {levels(r)}</p>}
             {!!r.inferred?.length && <p className="text-xs text-amber-500">Inferred · {r.inferred.join(", ")}</p>}
             {r.note && !data.posts.some(p => p.reading?.trades.some(t => t.note === r.note)) && <p className="text-sm">{r.note}</p>}
+            {r.tradeId && <TradeVenues id={r.tradeId}/>}
             <div className="grid gap-2 sm:grid-cols-2">
               <Decision name="Pilot · paper" value={r.pilot} plan={r}/>
               <Decision name="Propr · live" value={r.propr} plan={r}/>

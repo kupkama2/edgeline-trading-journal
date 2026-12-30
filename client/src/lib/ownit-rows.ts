@@ -81,13 +81,13 @@ export function ownitRows(d: OwnitShown, propr: Pick<LiveTrade, "id" | "instrume
     // The 1 of its R, as the Accounts board has it: the stop it was got into with.
     const first = mine?.first.stop ?? mine?.stop;
     const each = first == null ? 0 : (entry - first) * (p.long ? 1 : -1);
-    const stop = px(p.stop) ?? nearest("stop");
+    const stop = t && t.bare ? null : t?.observedStop ?? px(p.stop) ?? nearest("stop");
     // Stops for more than is on: one is of an order still waiting, and the position's own is the one the page gives it.
     const more = p.stop != null && exits.filter((o) => o.kind === "stop").reduce((n, o) => n + o.size, 0) > p.size * 1.001;
     open.push(ownitMarked({
       ...its(p), key, by: by(t), refs: [t?.id ?? mine?.ref ?? key], market: call?.instrument ?? p.coin, coin: p.coin, gap: call?.gap, opened: t?.openedAt, price: entry, entry, size: p.size,
       stop, target: px(p.target) ?? nearest("target"), mark: Number(p.mark), initialRisk: t?.risk ?? (each > 0 ? each * mine!.whole : undefined),
-      ...(more ? { liveRisk: (entry - stop!) * p.size * (p.long ? 1 : -1) } : {}),
+      ...(t && t.bare ? { liveRisk:null } : more ? { liveRisk: (entry - stop!) * p.size * (p.long ? 1 : -1) } : {}),
       // Of a kind the page does not name: it may be a stop.
       guarded: beside.some((o) => o.kind === "other"),
     }));
@@ -99,7 +99,7 @@ export function ownitRows(d: OwnitShown, propr: Pick<LiveTrade, "id" | "instrume
       const t = theirs.get(o);
       const key = named(o);
       // The page does not say whether a part filled is still in its size.
-      waiting.push({ ...its(o), key, by: by(t), refs: [t?.id ?? own(o, false, price)?.ref ?? key], pending: true, kind: "entry", market: o.coin, coin: t?.coin ?? o.coin, price, entry: price, size: o.filled > 0 ? null : o.size, stop: px(o.stop), target: px(o.target) });
+      waiting.push({ ...its(o), key, by: by(t), refs: [t?.id ?? own(o, false, price)?.ref ?? key], pending: true, kind: "entry", market: o.coin, coin: t?.coin ?? o.coin, price, entry: price, size: o.filled > 0 ? t?.pendingQty ?? null : o.size, stop: px(o.stop), target: px(o.target) });
     } else if (o.kind === "other" || !positions.some((p) => p.long === o.long && sameCoin(o.coin, p.coin) && sameName(o.coin, p.coin)))
       waiting.push({ ...its(o), key: named(o), market: o.coin, kind: o.kind === "close" ? "limit" : o.kind === "other" ? "order" : o.kind, price, size: o.size || null });
   }

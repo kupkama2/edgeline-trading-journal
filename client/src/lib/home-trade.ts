@@ -18,6 +18,8 @@ export const onChart = <R extends Row>(r: R): R => {
 };
 export const isStop = (kind?: string) => !!kind?.includes("stop");
 const refsOf = (r: Row) => (r.places ?? r.entries ?? [r]).flatMap(p => p.refs ?? []);
+/** The journal's trades in it, by which the call each was sent from is known. */
+export const journalIds = (r: Row): number[] => Array.from(new Set((r.places ?? [r]).flatMap(p => p.entries ?? [p]).flatMap(p => [...(p.refs ?? []).flatMap(x => /^journal:\d+$/.test(x) ? [Number(x.slice(8))] : []), ...(p.desk?.id != null ? [p.desk.id] : [])])));
 /** The lines of a trade on one account, in the chart's prices. */
 function linesOf(r: Row, orders: boolean): ChartLevel[] {
   const c = onChart(r);
