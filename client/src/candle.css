@@ -1,0 +1,102 @@
+/*
+ * Candle: a look of Edgeline's own, picked in the theme menu.
+ *
+ * It takes after the thing on screen all day, the owner's chart: warm graphite paper, and the two colours of its
+ * candles. Light is what is on, blue is what can be pressed; green and red stay money, orange stays the coaches.
+ * An open trade is drawn as a candle lying down: the wick from the stop to the target, the body from the entry to
+ * the price. That is the one bold thing; the rest is quiet: no boxes in boxes, no capitals, figures in a narrow
+ * cut of the text's own typeface, so they line up without a typewriter's look.
+ *
+ * Only tokens and shared classes, so no component knows about it.
+ */
+.dark[data-theme='candle'] {
+  --background: 40 4% 10%;
+  --foreground: 44 14% 90%;
+  --border: 40 4% 22%;
+  --card: 40 4% 15%;
+  --card-foreground: 44 14% 90%;
+  --card-border: 40 4% 15%;
+  --popover: 40 4% 17%;
+  --popover-foreground: 44 14% 90%;
+  --popover-border: 40 4% 26%;
+  --primary: 224 100% 58%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 40 4% 20%;
+  --secondary-foreground: 44 14% 90%;
+  --muted: 40 4% 19%;
+  --muted-foreground: 42 6% 66%;
+  --accent: 40 4% 20%;
+  --accent-foreground: 44 14% 90%;
+  --input: 40 4% 28%;
+  --ring: 224 100% 70%;
+  --gain: 152 52% 55%;
+  --loss: 4 80% 66%;
+  --link: 224 100% 76%;
+  --font-sans: 'Barlow', 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: 'Barlow Semi Condensed', 'Barlow', 'Arial Narrow', Arial, sans-serif;
+  --ambient: none;
+
+  & body { font-size: 1rem; letter-spacing: .002em; }
+  & .font-mono, & .tabular-nums { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  & .sym-icon { font-family: inherit; }
+
+  /* Small print a size up: Barlow runs narrower, so it still fits. */
+  & .text-\[10px\] { font-size: 11px; }
+  & .text-\[11px\], & .text-\[12px\], & .text-xs { font-size: .8125rem; }
+  & .text-\[13px\] { font-size: .875rem; }
+  & .text-sm { font-size: .9375rem; }
+  & .uppercase { text-transform: none; }
+  & [class*="tracking-"] { letter-spacing: 0; }
+
+  & main h1, & [data-layout="focus"] main h1 {
+    font-family: var(--font-mono);
+    font-size: 2rem;
+    line-height: 2.25rem;
+    font-weight: 600;
+    letter-spacing: -.01em;
+  }
+  & main h2 { font-weight: 600; }
+
+  /* Sheets, not boxes: a panel is a lighter piece of paper with square corners and no line round it. */
+  & .rounded-xl, & .rounded-lg, & .rounded-md { border-radius: 3px; }
+  & .shadcn-card, & .bg-card.border { border-color: transparent; box-shadow: none; }
+
+  & .text-primary, & a.text-sky-400, & button.text-sky-400, & .text-sky-400 { color: hsl(var(--link)); }
+  & [data-layout="focus"] main :is(a, button).text-sky-400 { color: hsl(var(--link)); }
+
+  /* Where you are and what is chosen: the light of an up candle, not a tint of the button colour. */
+  & nav a[aria-current="page"], & [data-layout="focus"] > aside nav a[aria-current="page"] {
+    color: hsl(var(--foreground));
+    background: transparent;
+    box-shadow: inset 0 -2px hsl(var(--foreground));
+    border-radius: 0;
+    --tw-ring-shadow: none;
+  }
+  & [data-layout="focus"] > aside nav a[aria-current="page"] { box-shadow: inset 3px 0 hsl(var(--foreground)); }
+  & :is([role="tab"][aria-selected="true"], button[aria-pressed="true"]:not(.w-full, .block)):not(.bg-primary) {
+    color: hsl(var(--background));
+    background: hsl(var(--foreground));
+    border-color: hsl(var(--foreground));
+  }
+  /* A tool that is on, an icon alone, stays quiet: it sits over the chart. */
+  & button[aria-pressed="true"]:has(> svg:only-child) {
+    color: hsl(var(--foreground));
+    background: hsl(var(--foreground) / .16);
+    border-color: transparent;
+  }
+  & [data-layout="focus"] :is(button[aria-expanded=true]:is([data-testid^="pilot-row-"], [data-testid^="propr-row-"], .trade-line), [data-testid="trading-home"] button[aria-expanded=true]:not([data-fold])) {
+    background: hsl(var(--secondary) / .6);
+    box-shadow: inset 3px 0 hsl(var(--foreground));
+  }
+
+  & [data-layout="focus"] [data-testid="journal-list"] { border-radius: 3px; border-color: transparent; }
+  & [data-layout="focus"] [data-testid="journal-list"] .bg-card { border-radius: 0; border-bottom-color: hsl(var(--border)); }
+  & [data-testid="page-today"] :is([data-testid^="today-open-"], [data-testid^="today-waiting-"]) { background: none; }
+  & .stroke-sky-400 { stroke: hsl(var(--foreground)); }
+
+  /* The trade as a candle. */
+  & .range-track { height: 2px; border-radius: 0; background: hsl(var(--muted-foreground) / .35); }
+  & .range-part { height: 2px; border-radius: 0; }
+  & .range-move { height: 14px; top: -6px; border-radius: 1px; }
+  & .range-mark { width: 3px; height: 20px; top: -9px; border: 0; border-radius: 0; }
+}
