@@ -21,8 +21,10 @@ export interface OpenLine {
   leftPct: number;
   /** Banked by takes so far, in R of the opening risk. Null when the risk is unknown. */
   bookedR: number | null;
-  /** Unrealised on what is left, in R. Null without a live price or a stop. */
+  /** Unrealised on what is left, in R of the opening risk, as openUsd is in dollars. Null without a live price or a stop. */
   openR: number | null;
+  /** How far price itself is from the average entry, in R, whatever was taken off. The bar's scale. */
+  priceR?: number | null;
   /** The same two in dollars: banked by takes, and unrealised on what is left at the live price. */
   bookedUsd: number | null;
   openUsd: number | null;
@@ -75,6 +77,9 @@ const startOfDay = (now: Date) => new Date(now.getFullYear(), now.getMonth(), no
 const startOfWeek = (now: Date) => startOfDay(now) - ((now.getDay() + 6) % 7) * 86400_000;
 const startOfMonth = (now: Date) => new Date(now.getFullYear(), now.getMonth(), 1).getTime();
 
+/** The stop's distance from the average entry, in R: what a price's own distance to the stop is measured against. */
+const rAtEntry = (t: T, avgEntry: number) => (avgEntry > 0 ? standingOf(t, avgEntry).toStopR : null);
+
 export function todayBoard(trades: T[], marks: Record<number, { price: number; hi?: number; lo?: number }> | undefined, now: Date = new Date()): TodayBoard {
   const open: OpenLine[] = [];
   let openR = 0;
@@ -86,17 +91,25 @@ export function todayBoard(trades: T[], marks: Record<number, { price: number; h
     if (t.status !== "open") continue;
     const mark = marks?.[t.id];
     const s = mark ? standingOf(t, mark.price) : null;
+    const led = positionLedger(t);
+    const entryR = rAtEntry(t, led.avgEntry);
     // The high and low since the entry, read as R the same way the live price is.
     const short = t.direction === "short";
-    const rAt = (px: number | undefined) => (typeof px === "number" && px > 0 ? (standingOf(t, px)?.currentR ?? null) : null);
+    const rAt = (px: number | undefined) => {
+      if (typeof px !== "number" || !(px > 0)) return null;
+      const at = standingOf(t, px);
+      return at.toStopR != null && entryR != null ? at.toStopR - entryR : at.currentR;
+    };
+    const priceR = s?.toStopR != null && entryR != null ? s.toStopR - entryR : (s?.currentR ?? null);
     const bestR = rAt(short ? mark?.lo : mark?.hi);
     const worstR = rAt(short ? mark?.hi : mark?.lo);
     const b = bookedSoFar(t);
     const risk = initialRiskOnTrade(t);
     const booked = b && risk && risk > 0 ? b.booked / risk : b ? null : 0;
-    if (s?.currentR != null) openR += s.currentR;
+    // What the takes banked is counted beside it, not in it.
+    const left = s?.currentR == null ? null : s.currentR - (booked ?? 0);
+    if (left != null) openR += left;
     if (booked) bookedR += booked;
-    const led = positionLedger(t);
     const oUsd = mark && led.openQty > 0 ? (mark.price - led.avgEntry) * led.openQty * (t.pointValue ?? 1) * (t.direction === "short" ? -1 : 1) : mark ? 0 : null;
     const bUsd = b ? b.booked : 0;
     if (oUsd != null) {
@@ -110,7 +123,8 @@ export function todayBoard(trades: T[], marks: Record<number, { price: number; h
       direction: t.direction,
       leftPct: b ? b.leftPct : 100,
       bookedR: booked,
-      openR: s?.currentR ?? null,
+      openR: left,
+      priceR,
       bookedUsd: bUsd,
       openUsd: oUsd,
       toStopR: s?.toStopR ?? null,
@@ -118,8 +132,8 @@ export function todayBoard(trades: T[], marks: Record<number, { price: number; h
       crossed: s?.crossedStop ? "stop" : s?.crossedTarget ? "target" : null,
       entryType: t.entryType ?? null,
       pairId: t.pairId ?? null,
-      bestR: bestR != null && s?.currentR != null ? Math.max(bestR, s.currentR) : bestR,
-      worstR: worstR != null && s?.currentR != null ? Math.min(worstR, s.currentR) : worstR,
+      bestR: bestR != null && priceR != null ? Math.max(bestR, priceR) : bestR,
+      worstR: worstR != null && priceR != null ? Math.min(worstR, priceR) : worstR,
     });
   }
   // The trade nearest its stop first: it is the one that needs looking at.
@@ -173,12 +187,13 @@ export function todayBoard(trades: T[], marks: Record<number, { price: number; h
  * fractions of that span: the stop is 0 and the target is 1. Null without
  * both a stop and a target in force, or without a live price.
  */
-export function standingBar(t: Pick<OpenLine, "openR" | "toStopR" | "toTargetR" | "bestR" | "worstR">): { price: number; entry: number | null; best: number | null; worst: number | null } | null {
+export function standingBar(t: Pick<OpenLine, "openR" | "priceR" | "toStopR" | "toTargetR" | "bestR" | "worstR">): { price: number; entry: number | null; best: number | null; worst: number | null } | null {
   if (t.toStopR == null || t.toTargetR == null) return null;
   const span = t.toStopR + t.toTargetR;
   if (!(span > 0)) return null;
   const clamp = (x: number) => Math.max(0, Math.min(1, x));
-  const entry = t.openR == null ? null : (t.toStopR - t.openR) / span;
+  const gone = t.priceR ?? t.openR;
+  const entry = gone == null ? null : (t.toStopR - gone) / span;
   // How far it went each way since the entry, on the same scale: the entry plus that many R of the span.
   const at = (r: number | null | undefined) => (entry == null || r == null ? null : clamp(entry + r / span));
   return { price: clamp(t.toStopR / span), entry: entry == null ? null : clamp(entry), best: at(t.bestR), worst: at(t.worstR) };

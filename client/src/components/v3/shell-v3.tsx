@@ -276,6 +276,13 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
   useShortcuts(groups, open);
   // Going somewhere closes it.
   useEffect(closeRail, [location, dock]);
+  // On a phone the places run off the side: the one you are on is brought into view.
+  const strips = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = strips.current;
+    const on = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (nav && on) nav.scrollLeft = on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2;
+  }, [location]);
   const flat = groups.flatMap((g) => g.places);
 
   return (
@@ -402,7 +409,7 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
           </span>
         </div>
         {trading && main.length > 0 && (
-          <nav aria-label="Trading" className="page-links flex gap-1 overflow-x-auto [&>a]:grow [&>a]:text-center [&>a]:shrink-0 whitespace-nowrap border-t border-border py-1 lg:hidden">
+          <nav aria-label="Trading" ref={strips} className="page-links flex gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>a]:grow [&>a]:text-center [&>a]:shrink-0 whitespace-nowrap border-t border-border py-1 lg:hidden">
             {main.map((p) => (
               <Link key={p.href} href={p.href} aria-label={p.label} aria-current={currentPin === p.href ? "page" : undefined} className={`rounded-md px-1.5 py-2 text-xs font-medium ${currentPin === p.href ? "bg-secondary text-foreground" : "text-muted-foreground"}`}>
                 {p.href === "/terminal" ? p.label : p.short ?? p.label}
@@ -420,7 +427,7 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
 
       {/* The pointer at the left edge brings the sidebar out. */}
       <div className={`fixed bottom-0 left-0 top-12 z-40 hidden w-2 ${dock ? "" : "md:block"}`} onMouseEnter={enter} onMouseLeave={out} aria-hidden data-testid="v3-edge" />
-      {pinned && <div className="fixed inset-0 z-40 bg-black/40 md:hidden" onClick={() => setPinned(false)} aria-hidden />}
+      {pinned && <div className="fixed inset-0 z-[58] bg-black/40 md:hidden" onClick={() => setPinned(false)} aria-hidden />}
       {/* A panel that floats over the corner of the page, not a wall down its side: it fits what it holds. */}
       <aside
         id="page-sidebar"
@@ -431,7 +438,7 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
         onMouseEnter={enter}
         onMouseLeave={out}
         aria-hidden={!shown}
-        className={dock ? "fixed inset-y-0 left-0 z-30 flex w-[218px] flex-col gap-3 overflow-y-auto border-r border-border bg-card/60 p-2.5" : `fixed left-2 ${editing ? "top-24 max-h-[calc(100dvh-6.5rem)]" : "top-2 max-h-[calc(100dvh-1rem)]"} z-50 flex w-[min(17rem,92vw)] flex-col gap-3 overflow-y-auto overscroll-contain md:w-[224px] rounded-xl border border-border bg-popover/95 p-2 shadow-2xl shadow-black/40 backdrop-blur-md transition-[opacity,transform] duration-150 ease-out ${shown ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-3 opacity-0"}`}
+        className={dock ? "fixed inset-y-0 left-0 z-30 flex w-[218px] flex-col gap-3 overflow-y-auto border-r border-border bg-card/60 p-2.5" : `fixed left-2 ${editing ? "top-24 max-h-[calc(100dvh-6.5rem)]" : "top-2 max-h-[calc(100dvh-1rem)]"} z-[60] flex w-[min(17rem,92vw)] flex-col gap-3 overflow-y-auto overscroll-contain md:w-[224px] rounded-xl border border-border bg-popover/95 p-2 shadow-2xl shadow-black/40 backdrop-blur-md transition-[opacity,transform] duration-150 ease-out ${shown ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-3 opacity-0"}`}
         data-testid="v3-sidebar"
         data-open={shown ? "1" : "0"}
       >

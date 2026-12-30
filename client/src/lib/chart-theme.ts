@@ -1,5 +1,5 @@
 // Canvas cannot resolve a CSS custom property. Match the price columns in index.css.
-export const PRICE_FONT = '"IBM Plex Mono", ui-monospace, Menlo, monospace';
+export const PRICE_FONT = '"Edgeline Figures", "IBM Plex Sans Variable", ui-sans-serif, system-ui, sans-serif';
 
 /**
  * The owner's chart colours, as on his TradingView: light grey candles up,

@@ -1,8 +1,28 @@
 /* Shared by the journal and public charts. Only the glyph sets in use download. */
 @import '@fontsource-variable/ibm-plex-sans/standard.css';
-@import '@fontsource/ibm-plex-mono/400.css';
-@import '@fontsource/ibm-plex-mono/500.css';
-@import '@fontsource/ibm-plex-mono/600.css';
+
+/* Plex Mono for the figures alone: digits and the signs around them. A word in a figures column stays in Plex Sans. */
+@font-face {
+  font-family: 'Edgeline Figures';
+  font-weight: 400;
+  font-display: swap;
+  src: url('@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2') format('woff2');
+  unicode-range: U+0024-0025, U+002B-002E, U+0030-003A, U+20AC, U+2212;
+}
+@font-face {
+  font-family: 'Edgeline Figures';
+  font-weight: 500;
+  font-display: swap;
+  src: url('@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2') format('woff2');
+  unicode-range: U+0024-0025, U+002B-002E, U+0030-003A, U+20AC, U+2212;
+}
+@font-face {
+  font-family: 'Edgeline Figures';
+  font-weight: 600;
+  font-display: swap;
+  src: url('@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-600-normal.woff2') format('woff2');
+  unicode-range: U+0024-0025, U+002B-002E, U+0030-003A, U+20AC, U+2212;
+}
 
 @tailwind base;
 @tailwind components;
@@ -49,7 +69,7 @@
   --chart-4: 0 76% 50%;
   --chart-5: 291 47% 45%;
   --font-sans: 'IBM Plex Sans Variable', ui-sans-serif, system-ui, sans-serif;
-  --font-mono: 'IBM Plex Mono', ui-monospace, Menlo, monospace;
+  --font-mono: 'Edgeline Figures', var(--font-sans);
 
   /* Fallback for older browsers */
   --primary-border: hsl(var(--primary));
@@ -259,7 +279,8 @@
   font-family: var(--font-sans);
   font-weight: 700;
   line-height: 1;
-  vertical-align: -0.15em;
+  /* Centred on the ticker beside it, whatever its size: against the baseline a 16px mark hung below the word. */
+  vertical-align: middle;
 }
 
 /* Money colours. Default green up, red down (:root and .dark). "chart" switches

@@ -145,7 +145,7 @@ export function ReviewDebtBanner({ pressure }: { pressure: ReviewPressure }) {
   const count = quiet ? debt.today.length : debt.owed;
   return (
     <Card
-      className={`rounded-none border-0 border-l-2 bg-secondary/30 px-3 py-2 ${quiet ? "border-muted-foreground" : "border-amber-500"}`}
+      className={`rounded-none border-0 border-l-2 bg-secondary/30 px-3 py-2 ${late ? "border-destructive" : quiet ? "border-muted-foreground" : "border-amber-500"}`}
       data-testid="card-review-debt"
       data-level={debt.level}
     >
@@ -153,14 +153,14 @@ export function ReviewDebtBanner({ pressure }: { pressure: ReviewPressure }) {
         {quiet ? (
           <CalendarCheck className="h-4 w-4 shrink-0 text-muted-foreground" />
         ) : (
-          <CalendarClock className="h-4 w-4 shrink-0 text-amber-500" />
+          <CalendarClock className={`h-4 w-4 shrink-0 ${late ? "text-destructive" : "text-amber-500"}`} />
         )}
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium" data-testid="text-review-debt">
             {count} {count === 1 ? "trade" : "trades"} to review
             <span className="text-muted-foreground">
               {debt.days.length > 1 ? ` · ${debt.days.length} days` : ` · ${name}`}
-              {late && " · overdue"}
+              {late && <> · <span className="text-destructive">overdue</span></>}
             </span>
           </p>
           {late && mode === "enforce" && <p className="mt-0.5 text-xs text-muted-foreground">

@@ -9,7 +9,7 @@ import { baseOf, foldBars, tfMs } from "@/lib/timeframes";
 import { num } from "@/components/trade-shared";
 import { distanceToDeep, evidence, reviewResult, scanFresh, guidesFromChart, keepClear, reactions, type Reaction } from "@shared/drawing-continuations";
 
-const date = (t:number) => new Date(t).toLocaleString(undefined,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
+const date = (t:number) => new Date(t).toLocaleString(undefined,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit", hourCycle: "h23"});
 const row = "flex w-full items-center gap-2 rounded px-2 py-2 text-left hover:bg-secondary focus-visible:bg-secondary";
 const tab = "rounded px-2 py-1 text-muted-foreground hover:text-foreground aria-pressed:bg-secondary aria-pressed:text-foreground";
 const sideName = (r:Reaction) => r.side==="long" ? "Long" : "Short";

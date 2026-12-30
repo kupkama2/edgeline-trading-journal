@@ -378,7 +378,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
               Link and it passes them through. */}
           <Link href="/" aria-label="Edgeline home" className="flex items-center gap-2 shrink-0" data-testid="link-home">
             <Logo className="h-6 w-6 text-primary" />
-            <Wordmark className="hidden w-[82px] sm:block" />
+            <Wordmark className="hidden w-[82px] xl:block" />
           </Link>
 
           <nav aria-label="Main" className="page-links order-last flex w-full min-w-0 items-center justify-between gap-0.5 overflow-x-auto sm:justify-start sm:gap-1 lg:order-none lg:ml-1 lg:w-auto lg:shrink-0 lg:overflow-visible">

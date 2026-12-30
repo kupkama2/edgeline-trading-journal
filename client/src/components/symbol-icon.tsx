@@ -21,6 +21,8 @@ const KNOWN: Record<string, [string, string]> = {
   GOLD: ["Au", "#e0b34c"],
   NVDA: ["N", "#76b900"],
 };
+KNOWN.XAU = KNOWN.GOLD;
+KNOWN.XAG = KNOWN.SILVER = ["Ag", "#a9b4c2"];
 const HUES = ["#ff9859", "#8eb6ff", "#b19af6", "#6ed3c3", "#76bfd9", "#ffc178", "#ff858d", "#72d9ba"];
 
 /** The ticker without its venue prefix or quote: xyz:GOLD → GOLD, BTCUSDT → BTC. */
@@ -28,6 +30,9 @@ export const bareSymbol = (s: string): string =>
   (s.includes(":") ? s.slice(s.indexOf(":") + 1) : s)
     .toUpperCase()
     .replace(/[-/_ ]?(USDT|USDC|USD|PERP)$/, "") || s.toUpperCase();
+
+/** A market as a list prints it: without the venue prefix, which says nothing there. The real name stays on the row. */
+export const shownMarket = (s: string): string => s.slice(s.indexOf(":") + 1);
 
 export function symbolMark(symbol: string): { glyph: string; color: string } {
   const b = bareSymbol(symbol);

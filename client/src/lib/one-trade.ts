@@ -55,27 +55,30 @@ export function oneTrade<T extends Place>(rows: T[], board: Pick<Board, "rows"> 
     const id = of(p) ?? `alone ${p.key}`;
     groups.set(id, [...(groups.get(id) ?? []), p]);
   }
-  return Array.from(groups.values()).map((places) => {
-    const [first] = places;
-    if (places.length === 1) return first;
-    const his = places.filter((p) => !isProp(p.venue) && p.venue !== "test");
-    const best = places.reduce((a, b) => ((b.pnl ?? -Infinity) > (a.pnl ?? -Infinity) ? b : a));
-    const shown = his.length ? his : [best];
-    const [lead] = shown;
-    const pnl = sum(shown.map((p) => p.pnl));
-    // What each made in R says what it risked: together they are measured against all of that.
-    const base = sum(shown.map((p) => (p.pnl && p.r ? p.pnl / p.r : null)));
-    const size = sum(places.map(sizeOf));
-    const paid = sum(places.map((p) => (priceOf(p) != null && sizeOf(p) != null ? priceOf(p)! * sizeOf(p)! : null)));
-    const mark = lead.mark ?? places.find((p) => p.mark != null)?.mark;
-    const waits = places.every((p) => p.entries) ? places.flatMap((p) => p.entries!) : undefined;
-    const away = (p: Place) => (mark && p.price ? Math.abs(p.price - mark) : Infinity);
-    const by = gapOn(lead, first) - (first.gap ?? 0);
-    const at = <V,>(v: V) => (typeof v === "number" ? v + by : v);
-    const its = waits ? { price: waits.length ? waits.reduce((a, b) => (away(b) < away(a) ? b : a)).price : first.price }
-      : { lead: lead.key, price: at(lead.price), stop: at(lead.stop), target: at(lead.target), opened: lead.opened };
-    return { ...first, ...its, places, mark, initialRisk: sum((waits ? places : shown).map((p) => p.initialRisk)) ?? undefined, source: Array.from(new Set(places.map((p) => placeName(p.source)))).join(" + "), pnl, r: pnl != null && base ? pnl / base : null, size, liveRisk: sum(places.map(riskOf)), exits: undefined, entries: waits, average: waits && size && paid != null ? paid / size : undefined,
-      // A stop moved on the chart would move on one of them alone.
-      management: undefined };
-  });
+  return Array.from(groups.values()).map(asOne);
+}
+
+/** Places of one trade as its row. */
+export function asOne<T extends Place>(places: T[]): T & { places?: T[]; lead?: string } {
+  const [first] = places;
+  if (places.length === 1) return first;
+  const his = places.filter((p) => !isProp(p.venue) && p.venue !== "test");
+  const best = places.reduce((a, b) => ((b.pnl ?? -Infinity) > (a.pnl ?? -Infinity) ? b : a));
+  const shown = his.length ? his : [best];
+  const [lead] = shown;
+  const pnl = sum(shown.map((p) => p.pnl));
+  // What each made in R says what it risked: together they are measured against all of that.
+  const base = sum(shown.map((p) => (p.pnl && p.r ? p.pnl / p.r : null)));
+  const size = sum(places.map(sizeOf));
+  const paid = sum(places.map((p) => (priceOf(p) != null && sizeOf(p) != null ? priceOf(p)! * sizeOf(p)! : null)));
+  const mark = lead.mark ?? places.find((p) => p.mark != null)?.mark;
+  const waits = places.every((p) => p.entries) ? places.flatMap((p) => p.entries!) : undefined;
+  const away = (p: Place) => (mark && p.price ? Math.abs(p.price - mark) : Infinity);
+  const by = gapOn(lead, first) - (first.gap ?? 0);
+  const at = <V,>(v: V) => (typeof v === "number" ? v + by : v);
+  const its = waits ? { price: waits.length ? waits.reduce((a, b) => (away(b) < away(a) ? b : a)).price : first.price }
+    : { lead: lead.key, price: at(lead.price), stop: at(lead.stop), target: at(lead.target), opened: lead.opened };
+  return { ...first, ...its, places, mark, initialRisk: sum((waits ? places : shown).map((p) => p.initialRisk)) ?? undefined, source: Array.from(new Set(places.map((p) => placeName(p.source)))).join(" + "), pnl, r: pnl != null && base ? pnl / base : null, size, liveRisk: sum(places.map(riskOf)), exits: undefined, entries: waits, average: waits && size && paid != null ? paid / size : undefined,
+    // A stop moved on the chart would move on one of them alone.
+    management: undefined };
 }

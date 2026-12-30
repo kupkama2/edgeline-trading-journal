@@ -76,6 +76,11 @@ describe.skipIf(!process.env.DATABASE_URL)("the accounts' board, as the page ask
       expect(await hl()).toEqual(["c1"]);
       await link("c2");
       expect(await hl()).toEqual(["c2"]);
+      // Over, it is on no row, and whose call it was is still told.
+      expect((await board()).with?.[ref]).toEqual({ id: "c2", source: "coach-a" });
+      await sql`UPDATE trades SET status = 'closed' WHERE id = ${id}`;
+      expect((await board()).with?.[ref]).toEqual({ id: "c2", source: "coach-a" });
+      await sql`UPDATE trades SET status = 'open' WHERE id = ${id}`;
       await store.remove("trades", "c2");
       expect(await hl()).toEqual(["c1"]);
     } finally {

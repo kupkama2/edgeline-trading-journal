@@ -232,7 +232,7 @@ function ValueChart({ history }: { history: Page["history"] }) {
     if (!el || history.length < 2) return;
     const chart = createChart(el, { autoSize: true, ...themed(el) });
     chartRef.current = chart;
-    const line = chart.addSeries(LineSeries, { color: "#38bdf8", lineWidth: 2, priceLineVisible: false, lastValueVisible: !isPublic });
+    const line = chart.addSeries(LineSeries, { color: "#38bdf8", lineWidth: 2, priceLineVisible: false, lastValueVisible: !isPublic, priceFormat: { type: "custom", minMove: 1, formatter: (v: number) => Math.round(v).toLocaleString("en-US") } });
     // The chart wants each second once, in order: two snapshots in the same second (a read right after another) keep the later.
     const bySecond = new Map<number, number>();
     dropSpikes(history, (h) => h.value).forEach((h) => {
@@ -530,7 +530,7 @@ export default function PortfolioPage() {
               </Link>
             ))}
           </div>
-          <p className="mt-1 text-[12px] text-muted-foreground">{tab === "following" ? "Changes in reported holdings" : d ? `Updated ${new Date(d.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · Read-only` : page.isLoading ? "Reading…" : ""}</p>
+          <p className="mt-1 text-[12px] text-muted-foreground">{tab === "following" ? "Changes in reported holdings" : d ? `Updated ${new Date(d.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })} · Read-only` : page.isLoading ? "Reading…" : ""}</p>
         </div>
         <div className={`flex items-center gap-2 ${tab === "following" ? "hidden" : ""}`}>
           {(counts.hidden > 0 || counts.dust > 0) && (

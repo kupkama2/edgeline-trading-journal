@@ -209,7 +209,8 @@ export function shortLabel(s: unknown): string {
 export function consensusShort(rows: BoardRow[], cons: Consensus): string {
   if (cons.cls !== "mixed" || !cons.txt.startsWith("Split")) return cons.txt.replace(/ · (\d+) of \d+$/, " · $1");
   const n = (k: string) => rows.filter((r) => r.it.bias === k).length;
-  return `Split · ${n("bearish")} down, ${n("bullish")} up`;
+  const parts = ([["bearish", "down"], ["bullish", "up"], ["two-sided", "two-sided"]] as const).filter(([k]) => n(k)).map(([k, word]) => `${n(k)} ${word}`);
+  return `Split · ${parts.join(", ")}`;
 }
 export const SYMBOL_GROUPS = ["Core", "Crypto", "Equities and TradFi", "Forex"] as const;
 export const symbolGroup = (k: string): number => Math.floor(instPriority(k) / 100);

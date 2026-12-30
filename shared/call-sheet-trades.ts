@@ -563,6 +563,16 @@ export function rAt(t: CoachTrade, price: number): number | null {
   return ((price - t.entry) * dir) / Math.abs(t.entry - s0);
 }
 
+/**
+ * The price an open trade is counted at. Past the stop in force the trade ended there: the price since is not the
+ * coach's loss. A trade the owner is in himself, or kept on after its close, is still on, whatever the stop says.
+ */
+export function countedPrice(t: CoachTrade, px: number, stop: unknown = t.stop): { px: number; stopped: boolean } {
+  const dir = tradeDir(t);
+  const stopped = !!dir && isNum(stop) && stop > 0 && t.filledBy !== "you" && !t.keptOpen && (stop - px) * dir > 0;
+  return stopped ? { px: stop as number, stopped } : { px, stopped: false };
+}
+
 export interface Blended {
   /** R banked by the partials, weighted by their share. */
   banked: number;

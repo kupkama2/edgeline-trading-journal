@@ -14,7 +14,7 @@ export function OpenSums({ sums, loading }: { sums: { money: Money; /** Accounts
       <h2 className={heading} title="If every open trade was closed at the price now, the fee of closing taken off. Ownit's fee, and that of an account with none in Settings, is not known.">Open P&amp;L</h2>
       <h2 className={heading} title="Lost if every stop is hit where it is now, before costs. What a stop has locked in is not taken off.">Open risk</h2>
       {sums.map(({ money, missing, coverage, risk, pnl }, i) => {
-        const partial = missing.length + pnl.out.length + risk.out.length + pnl.noR.length > 0;
+        const partial = missing.length + pnl.out.length + risk.out.length > 0;
         const big = i ? "font-mono text-sm font-medium" : "font-mono text-base font-semibold leading-6 sm:text-xl";
         return (
           <div key={money} className="contents" data-testid={`open-${money}`}>
@@ -25,7 +25,6 @@ export function OpenSums({ sums, loading }: { sums: { money: Money; /** Accounts
             <span className={amount}>
               <span className={`${big} ${loading ? "" : tone(pnl.usd)}`}>{loading ? "…" : coverage.pnl ? fmtMoney(pnl.usd) : "—"}</span>
               {!loading && coverage.pnlR && <span className={`font-mono text-xs ${tone(pnl.r)}`} title={pnl.noR.length ? `Without ${pnl.noR.join(", ")}: no first stop to measure by` : undefined}>{fmtR(pnl.r, 1)}</span>}
-              {!loading && pnl.noR.length > 0 && <span className="text-xs text-amber-500">{pnl.noR.join(", ")} excluded from R</span>}
               {!loading && pnl.out.map((m) => <span key={m} className="text-xs text-amber-500" title="No price of now: not in this figure">{m} not counted</span>)}
             </span>
             <span className={amount}>

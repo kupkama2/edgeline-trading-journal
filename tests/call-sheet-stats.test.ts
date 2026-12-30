@@ -69,6 +69,9 @@ describe("videos", () => {
       { id: "4", source: "a", at: "2026-03-10T10:00:00Z" },
     ];
     expect(sortedVideos(vs, ctx).map((v) => v.id)).toEqual(["4", "2", "1"]);
+    // A video saved without its time goes by its day, not on top of everything.
+    const undated = [{ id: "old", source: "zz", date: "2026-01-02" }, { id: "new", source: "zz", date: "2026-03-10", at: "2026-03-10T10:00:00Z" }];
+    expect(sortedVideos(undated, ctx).map((v) => v.id)).toEqual(["new", "old"]);
     expect(videoStatus({})).toBe("new");
     expect(videoStatus({ status: "queue" })).toBe("queue");
   });

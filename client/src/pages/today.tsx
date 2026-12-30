@@ -58,9 +58,7 @@ const closedOn = (iso: string, now: number) => {
 };
 const section = "min-w-0 space-y-3 border-t border-foreground/30 pt-3";
 const H2 = ({ children }: { children: React.ReactNode }) => <h2 className="font-display text-lg font-semibold leading-6">{children}</h2>;
-// At phone widths the range needs its own line, including when a quote is missing.
-const tradeColumns = "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-3 py-3 sm:grid-cols-[minmax(0,8rem)_minmax(0,1fr)_8rem_6rem] sm:py-1.5";
-const rangeColumn = "min-w-0 max-sm:order-last max-sm:col-span-full";
+const tradeColumns = "grid grid-cols-[minmax(0,7.25rem)_minmax(0,1fr)_auto] items-center gap-3 px-3 py-1.5 sm:grid-cols-[minmax(0,11rem)_minmax(0,1fr)_8rem_6rem]";
 
 function Tile({ label, value, sub, cls = "" }: { label: string; value: string; sub: string; cls?: string }) {
   return (
@@ -76,14 +74,14 @@ const tally = (t: Tally) => ({ value: t.trades ? fmtR(t.r, 1) : "0R", sub: `${t.
 /** Price between the stop and the target: the stop's side shaded, a tick at the entry, a marker where price is. */
 function StandingBar({ t }: { t: OpenLine }) {
   const bar = standingBar(t);
-  if (!bar) return <span className="block text-[11px] text-muted-foreground">{t.toStopR == null ? "no stop set" : t.toTargetR == null ? "no target set" : "no live price"}</span>;
+  if (!bar) return <span className="block text-[11px] text-muted-foreground">{t.openUsd == null ? "no live price" : t.toStopR == null ? "no stop set" : "no target set"}</span>;
   const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
   return (
     <span className="block" aria-hidden title="stop · entry · target">
       <span className="relative block h-1.5 rounded-full bg-secondary">
-        {bar.entry != null && <span className="absolute left-0 top-0 h-2 rounded-l-full bg-loss/40" style={{ width: pct(bar.entry) }} />}
+        {bar.entry != null && <span className="absolute left-0 top-0 h-full rounded-l-full bg-loss/40" style={{ width: pct(bar.entry) }} />}
         {/* How far it went since the entry: a faint band from the worst to the best, a thin tick at each end. */}
-        {bar.worst != null && bar.best != null && bar.best > bar.worst && <span className="absolute top-0 h-2 bg-foreground/10" style={{ left: pct(bar.worst), width: `${((bar.best - bar.worst) * 100).toFixed(1)}%` }} />}
+        {bar.worst != null && bar.best != null && bar.best > bar.worst && <span className="absolute top-0 h-full bg-foreground/10" style={{ left: pct(bar.worst), width: `${((bar.best - bar.worst) * 100).toFixed(1)}%` }} />}
         {bar.worst != null && <span className="absolute -top-0.5 h-3 w-px -translate-x-1/2 bg-loss" style={{ left: pct(bar.worst) }} title={t.worstR != null ? `Worst ${fmtR(t.worstR, 1)}` : undefined} data-testid={`today-worst-${t.id}`} />}
         {bar.best != null && <span className="absolute -top-0.5 h-3 w-px -translate-x-1/2 bg-gain" style={{ left: pct(bar.best) }} title={t.bestR != null ? `Best ${fmtR(t.bestR, 1)}` : undefined} data-testid={`today-best-${t.id}`} />}
         {bar.entry != null && <span className="absolute -top-1 h-4 w-0.5 bg-muted-foreground" style={{ left: pct(bar.entry) }} />}
@@ -101,9 +99,9 @@ function WaitingBar({ bar }: { bar: ReturnType<typeof waitingStanding>["bar"] })
   return (
     <span className="block" aria-hidden title="stop · entry · target">
       <span className="relative block h-1.5 rounded-full bg-secondary">
-        <span className="absolute left-0 top-0 h-2 rounded-l-full bg-loss/40" style={{ width: pct(bar.entry) }} />
+        <span className="absolute left-0 top-0 h-full rounded-l-full bg-loss/40" style={{ width: pct(bar.entry) }} />
         {/* How far price went since the order was placed: a faint band, a thin tick each way. */}
-        {bar.worst != null && bar.best != null && bar.best > bar.worst && <span className="absolute top-0 h-2 bg-foreground/10" style={{ left: pct(bar.worst), width: `${((bar.best - bar.worst) * 100).toFixed(1)}%` }} />}
+        {bar.worst != null && bar.best != null && bar.best > bar.worst && <span className="absolute top-0 h-full bg-foreground/10" style={{ left: pct(bar.worst), width: `${((bar.best - bar.worst) * 100).toFixed(1)}%` }} />}
         {bar.worst != null && <span className="absolute -top-0.5 h-3 w-px -translate-x-1/2 bg-loss" style={{ left: pct(bar.worst) }} />}
         {bar.best != null && <span className="absolute -top-0.5 h-3 w-px -translate-x-1/2 bg-gain" style={{ left: pct(bar.best) }} />}
         <span className="absolute -top-1 h-4 w-0.5 bg-muted-foreground" style={{ left: pct(bar.entry) }} />
@@ -620,7 +618,7 @@ export default function TodayPage() {
                     {marksFor(t.id)}
                     {t.crossed && <span className="text-[11px] font-semibold uppercase text-amber-500" title={`through its ${t.crossed}`}>!</span>}
                   </span>
-                  <span className={rangeColumn}><StandingBar t={t} /></span>
+                  <StandingBar t={t} />
                   <span className="flex flex-wrap items-baseline justify-end gap-x-1.5 text-right font-mono" title={t.toStopR == null ? undefined : `${fmtR(t.toStopR, 1).replace("+", "")} to stop`}>
                     <span className={`text-sm font-semibold ${tone(t.openR)}`}>{t.openR == null ? "—" : fmtR(t.openR, 1)}</span>
                     {t.openUsd != null && <span className={`text-xs ${tone(t.openUsd)}`}>{fmtMoney(t.openUsd)}</span>}
@@ -661,7 +659,7 @@ export default function TodayPage() {
                       {n > 1 && <span className="font-mono text-[11px] text-muted-foreground" title={`${n} limits placed as one trade`}>×{n}</span>}
                       {paused && <span className="text-[11px] text-muted-foreground">paused</span>}
                     </span>
-                    <span className={rangeColumn}><WaitingBar bar={w.bar} /></span>
+                    <WaitingBar bar={w.bar} />
                     <span className="whitespace-nowrap text-right font-mono text-sm" title="to entry">
                       {w.away == null ? "—" : `${(w.away * 100).toFixed(w.away < 0.01 ? 2 : 1)}%`}
                     </span>

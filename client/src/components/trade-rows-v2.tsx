@@ -21,6 +21,7 @@ import { failed, reportFailure } from "@/lib/report";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import {
+  Check,
   ArrowDownRight,
   ArrowUpRight,
   Minus,
@@ -175,7 +176,7 @@ export function ClosedTradeRowV2({
       )}
 
       {focus && (verdict === "win" || verdict === "loss") && m.actualR != null
-        ? <span className="shrink-0 text-xs text-muted-foreground max-sm:hidden">{isReviewed(t) ? "Reviewed" : "To review"}</span>
+        ? isReviewed(t) && <Check className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-label="Reviewed" />
         : <VerdictBadge verdict={verdict} />}
 
       <span className="min-w-0 flex-1" />
@@ -522,12 +523,12 @@ export function OpenTradeRowV2({
 
       {standing?.crossedStop && (
         <span className="text-[11px] text-loss" data-testid={`row-v2-crossed-${t.id}`}>
-          through the stop — still open?
+          past its stop
         </span>
       )}
       {standing?.crossedTarget && !standing.crossedStop && (
         <span className="text-[11px] text-gain" data-testid={`row-v2-crossed-${t.id}`}>
-          through the target — still open?
+          past its target
         </span>
       )}
 
@@ -543,7 +544,7 @@ export function OpenTradeRowV2({
         </span>
       )}
 
-      <span className="min-w-0 flex-1" />
+      <span className="min-w-0 flex-1 max-sm:hidden" />
 
       {/* Nothing while the trade is open below: its own header carries Take,
           Add, Edit and the rest, and a second set on the row was the same
@@ -618,13 +619,13 @@ export function OpenTradeRowV2({
 
       {/* The two that move. Same widths as a closed row's. */}
       <span
-        className={`min-w-16 shrink-0 text-right font-mono text-sm font-bold tabular-nums ${tone}`}
+        className={`min-w-16 shrink-0 text-right font-mono text-sm font-bold tabular-nums max-sm:ml-auto max-sm:min-w-0 ${tone}`}
         data-testid={`row-v2-standing-${t.id}`}
       >
         {fmtR(standing?.currentR)}
       </span>
       <span
-        className={`min-w-20 shrink-0 text-right font-mono text-xs tabular-nums ${toneDim}`}
+        className={`min-w-20 shrink-0 text-right font-mono text-xs tabular-nums max-sm:min-w-0 ${toneDim}`}
         title={
           standing == null || note == null
             ? "No live price for this one — nothing is quoting it here"

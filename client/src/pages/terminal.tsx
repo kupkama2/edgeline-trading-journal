@@ -1473,7 +1473,7 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
               </PopoverContent>
             </Popover>
           ) : (
-            <div className="flex w-full gap-5 overflow-x-auto border-t border-border pt-1.5 sm:contents" role="group" aria-label="Market statistics">
+            <div className="flex w-full flex-wrap gap-x-5 gap-y-1 border-t border-border pt-1.5 sm:contents" role="group" aria-label="Market statistics">
               {quoteStats}
               <Tick k="24h high" v={tk.high != null ? num(tk.high) : "—"} />
               <Tick k="24h low" v={tk.low != null ? num(tk.low) : "—"} />
