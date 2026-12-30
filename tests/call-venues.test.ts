@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import express from "express";
 import type { Server } from "node:http";
-import { receiptOwners, candidate, forCall, venueLabel, venueRecord, type JournalRow, type Origin, type VenueReceipt } from "../shared/call-venues";
+import { rowsByReceipt, venueWords, receiptOwners, candidate, forCall, venueLabel, venueRecord, type JournalRow, type Origin, type VenueReceipt } from "../shared/call-venues";
 import { registerVenueLinks, saveVenueReceipt, venueLinks } from "../server/call-venues";
 import { accounts, callSheetStore, initSchema, storageFor } from "../server/storage";
 import { adminOnly } from "../server/admin";
@@ -39,6 +39,21 @@ describe("attribution",()=>{
     expect(net.unresolved).toBe(0);
     expect(venueLabel(net)).toBe("Hyperliquid open 2/3");
     expect(resolve([{...row,status:"closed",terminal:ref}]).entries[0].state).toBe("closed");
+  });
+  it("leaves a position to what opened it, though an order for another call added to it",()=>{
+    const net = venueRecord(1,at,origin,{...receipt,orders:[{oid:122,tradeId:null}]} as VenueReceipt,[{...row,id:22,status:"open",externalId:null,terminal:ref}])!;
+    expect(net.entries).toEqual([{id:22,state:"open",added:true}]);
+    expect(receiptOwners([net])).toEqual({});
+  });
+  it("says one word a venue on a row, and nothing of what is over beside what is on",()=>{
+    const of = (state:string,venue="Hyperliquid") => ({...resolve([row]),unresolved:0,venue,entries:[{id:1,state}]});
+    expect(venueWords([of("waiting"),of("open"),of("closed"),of("closed","Binance")])).toEqual(["Hyperliquid open"]);
+    expect(venueWords([of("closed"),of("closed")])).toEqual(["Hyperliquid closed"]);
+  });
+  it("finds the same by the ids as by going through every trade",()=>{
+    const rows = [row,{...row,id:22,status:"open",externalId:null,terminal:ref},{...row,id:9,externalId:"hl-order:Test:99"},{...row,id:8,account:"Other",terminal:ref}];
+    expect(rowsByReceipt(rows)(receipt).map(t=>t.id).sort()).toEqual([10,22,8]);
+    expect(venueRecord(1,at,origin,receipt,rowsByReceipt(rows)(receipt))).toEqual(resolve(rows));
   });
   it("rejects ambiguity, test accounts, a conflicting fill and unrelated entries",()=>{
     const clash = {...row, status:"open", terminal:ref};
@@ -101,7 +116,13 @@ describe.skipIf(!process.env.DATABASE_URL)("private receipt storage",()=>{
     expect(await saveVenueReceipt(other,origin,manual)).toBe(false);
     const body={origin,receipt:manual};
     expect((await send("POST",body)).status).toBe(201);
-    expect((await send("POST",body)).status).toBe(409);
+    // Picked again for another call, it moves there: one trade is of one call.
+    const other2 = {...origin,id:"test-setup-2"};
+    await callSheetStore.set("trades",other2.id,JSON.stringify({source:"coach",instrument:"BTC",side:"long",postId:origin.postId}),at);
+    expect((await send("POST",{...body,origin:other2})).status).toBe(201);
+    expect((await venueLinks(user)).map(r=>r.origin.id)).toEqual(["test-setup-2"]);
+    expect((await send("POST",body)).status).toBe(201);
+    await callSheetStore.remove("trades",other2.id);
     const [saved]=await venueLinks(user);
     expect(saved).toMatchObject({manual:true,venue:"Hyperliquid",entries:[{id,state:"waiting"}]});
     expect((await send("DELETE",undefined,"/"+saved.id)).status).toBe(204);

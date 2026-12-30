@@ -254,7 +254,6 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
     if (!base || sending) return;
     setSending(true);
     setLinkWarnings([]);
-    const warnings: string[] = [];
     const out: Result[] = [];
     for (const v of going) {
       const p = pv[v]!;
@@ -264,7 +263,7 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
           setProgress({ venue: v, placed: 0, of: p.bits.length });
           const r = await sendLadder({ ...base, origin: t.origin, account, risk: num(risks.hl), confirm: true }, (placed, of) => setProgress({ venue: v, placed, of }));
           out.push({ venue: v, ok: !r.failed, text: r.failed ? `${r.sent.length} of ${r.of} placed, then: ${r.failed}` : `${r.of} placed` });
-          if (r.linkWarning) warnings.push("Hyperliquid link incomplete. Check the venue before retrying.");
+          if (r.linkWarning) setLinkWarnings((w) => [...w, "Hyperliquid: placed, not linked to the call"]);
         } else {
           let done = 0;
           let failed: string | null = null;
@@ -281,25 +280,22 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
             done++;
             setProgress({ venue: v, placed: done, of: p.bits.length });
           }
-          out.push({ venue: v, ok: !failed, text: failed ? `${submitted} submitted, then: ${failed}` : formOnly ? `${submitted} submitted · check the remaining forms in Ownit` : `${done} submitted` });
+          out.push({ venue: v, ok: !failed, text: failed ? `${done} of ${p.bits.length} placed, then: ${failed}` : formOnly ? `${done} filled in: press Ownit's button` : `${done} placed` });
         }
       } catch (err: any) {
         out.push({ venue: v, ok: false, text: String(err?.message ?? err).replace(/^\d+:\s*/, "").slice(0, 200) });
       }
-      // A bridge timeout after earlier acknowledgments must not lose those receipts.
+      // Those pressed before a failure count too. Nothing waits for it.
       if (v === "ownit" && submitted && t.origin) {
-        try {
-          await apiRequest("POST", "/api/call-sheet/venue-links", {origin:t.origin,receipt:{kind:"ownit",submitted,total:p.bits.length}});
-        } catch {
-          warnings.push("Ownit submission acknowledged. Call link unavailable.");
-        }
+        void apiRequest("POST", "/api/call-sheet/venue-links", { origin: t.origin, receipt: { kind: "ownit", submitted, total: p.bits.length } })
+          .then(() => queryClient.invalidateQueries({ queryKey: ["/api/call-sheet/venue-links"] }))
+          .catch(() => setLinkWarnings((w) => [...w, "Ownit: placed, not linked to the call"]));
       }
     }
     void queryClient.invalidateQueries({queryKey:["/api/call-sheet/venue-links"]});
     setSending(false);
     setProgress(null);
     setArmed(false);
-    setLinkWarnings(warnings);
     setResults(out);
     void queryClient.invalidateQueries({ queryKey: ["/api/trades"] });
     void queryClient.invalidateQueries({ queryKey: ["/api/terminal/log"] });

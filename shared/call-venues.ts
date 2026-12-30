@@ -20,14 +20,16 @@ export type VenueReceipt =
 
 export type VenueRecord = {
   id: number; at: string; origin: Origin; venue: string; manual: boolean;
-  entries: { id: number; state: string }[]; submitted: number; total: number; unresolved: number;
+  /** `added`: into a position that was open already, by whatever opened it. */
+  entries: { id: number; state: string; added?: true }[]; submitted: number; total: number; unresolved: number;
 };
 
-/** Multiple calls can net into one position. Such a receipt blocks price guessing. */
+/** The call each journal trade was opened for. Null where its receipts name none, or two. */
 export function receiptOwners(rows: VenueRecord[]): Record<string, string | null> {
   const owners: Record<string, string | null> = {};
   for (const {origin, entries} of rows) {
     for (const entry of entries) {
+      if (entry.added) continue;
       const key = "journal:" + entry.id;
       const id = origin.kind === "trade" ? origin.id : null;
       owners[key] = key in owners && owners[key] !== id ? null : id;
@@ -75,9 +77,9 @@ export function journalVenue(t: JournalRow) {
 }
 
 export function venueRecord(id: number, at: string, origin: Origin, receipt: VenueReceipt, rows: JournalRow[]): VenueRecord | null {
-  const result = (venue: string, trades: JournalRow[], submitted: number, total: number, unresolved = 0): VenueRecord => ({
+  const result = (venue: string, trades: JournalRow[], submitted: number, total: number, unresolved = 0, opened?: Set<number>): VenueRecord => ({
     id, at, origin, venue, manual: receipt.kind === "manual", submitted, total, unresolved,
-    entries: [...new Map(trades.map(t => [t.id, { id: t.id, state: t.status === "pending" ? t.pausedAt ? "paused" : "waiting" : t.status }])).values()],
+    entries: [...new Map(trades.map(t => [t.id, { id: t.id, state: t.status === "pending" ? t.pausedAt ? "paused" : "waiting" : t.status, ...(opened && !opened.has(t.id) ? { added: true as const } : {}) }])).values()],
   });
   if (receipt.kind === "ownit") return result("Ownit", [], receipt.submitted, receipt.total);
   const own = rows.filter(t => candidate(origin, t));
@@ -86,11 +88,12 @@ export function venueRecord(id: number, at: string, origin: Origin, receipt: Ven
     return t ? result(journalVenue(t), [t], 1, 1) : null;
   }
   const trades: JournalRow[] = [];
+  const opened = new Set<number>();
   const account = own.filter(t => t.account === receipt.account && journalVenue(t) === "Hyperliquid");
   for (const { oid, tradeId } of receipt.orders) {
     // A moved limit keeps its journal id. A netted fill may instead appear as an add on the surviving trade.
     const exact = account.find(t => t.id === tradeId);
-    if (exact?.status === "pending") { trades.push(exact); continue; }
+    if (exact?.status === "pending") { trades.push(exact); opened.add(exact.id); continue; }
     const matches = account.filter(t => {
       if (t.status === "pending" && t.externalId === `hl-order:${receipt.account}:${oid}`) return true;
       const ref = parseTerminalRef(t.terminal);
@@ -98,10 +101,16 @@ export function venueRecord(id: number, at: string, origin: Origin, receipt: Ven
         (ref.entryOrderId === oid || (Array.isArray(ref.addOrderIds) && ref.addOrderIds.includes(oid)));
     });
     const live = matches.filter(t => t.status !== "cancelled");
-    if (live.length === 1) trades.push(live[0]);
-    else if (!live.length && exact?.status === "cancelled") trades.push(exact);
+    if (live.length === 1) {
+      const [t] = live;
+      trades.push(t);
+      if (t.id === tradeId || t.status === "pending" || parseTerminalRef(t.terminal)?.entryOrderId === oid) opened.add(t.id);
+    } else if (!live.length && exact?.status === "cancelled") {
+      trades.push(exact);
+      opened.add(exact.id);
+    }
   }
-  return result("Hyperliquid", trades, receipt.orders.length, receipt.total, receipt.orders.length - trades.length);
+  return result("Hyperliquid", trades, receipt.orders.length, receipt.total, receipt.orders.length - trades.length, opened);
 }
 
 export function venueLabel(r: VenueRecord) {
@@ -109,4 +118,42 @@ export function venueLabel(r: VenueRecord) {
   if (!r.manual && r.venue === "Ownit") states.push("submitted");
   if (r.unresolved) states.push("sent · unverified");
   return [r.venue, states.join(" + "), r.submitted < r.total ? `${r.submitted}/${r.total}` : ""].filter(Boolean).join(" ");
+}
+
+const RANK = ["open", "waiting", "paused", "submitted", "sent · unverified", "closed", "cancelled"];
+/** On a row, a word for each venue: how far it got there. What is over is not told beside what is on. */
+export function venueWords(rows: VenueRecord[]): string[] {
+  const best = new Map<string, number>();
+  for (const r of rows) {
+    const states = [...r.entries.map((e) => e.state), ...(!r.manual && r.venue === "Ownit" ? ["submitted"] : []), ...(r.unresolved ? ["sent · unverified"] : [])];
+    for (const s of states) {
+      const at = RANK.indexOf(s) < 0 ? RANK.length : RANK.indexOf(s);
+      best.set(r.venue, Math.min(best.get(r.venue) ?? Infinity, at));
+    }
+  }
+  const all = Array.from(best);
+  const on = all.filter(([, at]) => at < RANK.indexOf("closed"));
+  return (on.length ? on : all).map(([venue, at]) => [venue, RANK[at]].filter(Boolean).join(" "));
+}
+
+/** The journal's rows each receipt can be about, by its order and trade ids: looked up, not searched for each. */
+export function rowsByReceipt(rows: JournalRow[]): (r: VenueReceipt) => JournalRow[] {
+  const byId = new Map(rows.map((t) => [t.id, t]));
+  const byOrder = new Map<number, JournalRow[]>();
+  const put = (oid: unknown, t: JournalRow) => {
+    if (typeof oid === "number") byOrder.set(oid, [...(byOrder.get(oid) ?? []), t]);
+  };
+  for (const t of rows) {
+    const waits = /^hl-order:.*:(\d+)$/.exec(t.externalId ?? "");
+    if (waits) put(Number(waits[1]), t);
+    const ref = parseTerminalRef(t.terminal);
+    if (ref?.venue !== "hyperliquid") continue;
+    put(ref.entryOrderId, t);
+    if (Array.isArray(ref.addOrderIds)) for (const oid of ref.addOrderIds) put(oid, t);
+  }
+  return (r) => {
+    const ids = r.kind === "manual" ? [r.tradeId] : r.kind === "hl" ? r.orders.flatMap((o) => o.tradeId ?? []) : [];
+    const found = r.kind === "hl" ? r.orders.flatMap((o) => byOrder.get(o.oid) ?? []) : [];
+    return Array.from(new Set([...ids.flatMap((id) => byId.get(id) ?? []), ...found]));
+  };
 }

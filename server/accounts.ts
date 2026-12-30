@@ -80,11 +80,13 @@ export async function accountsRoute(_req: Request, res: Response) {
   // It is shown once something of it was read.
   if (ownit.account || ownit.own) views.push(ownitView(ownit, now, live));
   // What an exchange answered to a sent call is known, not guessed from prices; the owner's own word still comes first.
-  // One sent from a day's plan, or from two calls, names no trade: its prices tell.
-  const receipts = hand.length && _req.userId ? Object.entries(receiptOwners(await venueLinks(_req.userId))).filter(([, id]) => id) : [];
-  const identity: Said = { ...Object.fromEntries(receipts), ...said };
-  const known = new Set([...Object.values(before), ...Object.values(identity).filter((x) => x != null)]);
-  const all = joinHand(views, [...hand, ...(hl ? hlHand(hl, coachHlOn(), now) : []), ...ownitHand(ownit, now)], await readCalls(now, known), identity, before);
+  // One sent from a day's plan, from two calls, or from a call that is no more names no trade: its prices tell.
+  const receipts = hand.length && _req.userId ? receiptOwners(await venueLinks(_req.userId).catch(() => [])) : {};
+  const known = new Set([...Object.values(before), ...Object.values({ ...receipts, ...said }).filter((x) => x != null)]);
+  const calls = await readCalls(now, known);
+  const there = new Set(calls.map((c) => c.id));
+  const identity: Said = { ...Object.fromEntries(Object.entries(receipts).filter(([, id]) => id && there.has(id))), ...said };
+  const all = joinHand(views, [...hand, ...(hl ? hlHand(hl, coachHlOn(), now) : []), ...ownitHand(ownit, now)], calls, identity, before);
   if (Object.entries(all.found).some(([ref, row]) => before[ref] !== row)) await keep(FOUND, { ...before, ...all.found });
   const board = boardOf(all.views, all.loose);
   res.json({ ...board, names: await readNames(board.rows.map((r) => r.source)) } satisfies Board);

@@ -113,6 +113,20 @@ describe("entries spread across a zone", () => {
       expect(saveLink).toHaveBeenCalledExactlyOnceWith(1,origin,{kind:"hl",account:"Main",coin:"BTC",total:3,orders:[{oid:901,tradeId:null}]});
     } finally {answer = before;}
   });
+  it("sends all the same whatever is wrong with the call it names, and does not wait for a note that hangs", async () => {
+    const good = { kind: "trade", id: "setup-1", instrument: "BTC", coach: "coach", side: "short" };
+    for (const origin of [null, "x", {}, { ...good, postId: "" }, { ...good, postId: "https://a.test/1" }, { ...good, instrument: "BTC/USD" }]) {
+      sent.length = 0;
+      const r = await post("ladder-send", { ...zone, mode: "equal", confirm: true, origin });
+      expect([r.status, r.body.sent.length, sent.length]).toEqual([200, 3, 3]);
+      expect(r.body.linkWarning).toBe(origin === null ? undefined : true);
+    }
+    sent.length = 0;
+    saveLink.mockImplementationOnce(() => new Promise(() => {}));
+    const r = await post("ladder-send", { ...zone, mode: "equal", confirm: true, origin: good });
+    expect(r.body).toMatchObject({ of: 3, failed: null, linkWarning: true });
+    expect(sent).toHaveLength(3);
+  });
   it("refuses a stop inside the zone", async () => {
     const r = await post("ladder-preview", { ...zone, stop: 51000, mode: "equal" });
     expect(r.body.problems[0]).toMatch(/above the whole zone/);

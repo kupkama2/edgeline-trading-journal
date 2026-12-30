@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { CallItem, CoachTrade } from "@shared/call-sheet-view";
-import { candidate, forCall, journalVenue, tradeOrigin, venueLabel, type VenueRecord } from "@shared/call-venues";
+import { candidate, forCall, journalVenue, tradeOrigin, venueLabel, venueWords, type VenueRecord } from "@shared/call-venues";
 import { usePublicMode } from "@/lib/public-mode";
 import { useAllTrades } from "@/lib/data";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -27,7 +27,7 @@ export const forTrade = (rows: VenueRecord[], id: string) => rows.filter(r => r.
 
 export function VenueBadges({rows,linked}: {rows:VenueRecord[];linked?:boolean}) {
   if (!rows.length) return null;
-  if (!linked) return <span className="text-muted-foreground">{[...new Set(rows.map(venueLabel))].join(" · ")}</span>;
+  if (!linked) return <span className="text-muted-foreground">{venueWords(rows).join(" · ")}</span>;
   return <span className="inline-flex flex-wrap gap-x-3 gap-y-1 text-xs">
     {rows.map(r => {
       const title = [r.manual ? "Linked manually" : r.venue === "Ownit" ? "Add-on reported submission. Fill unknown." : "Last journal status",
@@ -42,9 +42,10 @@ export function VenueBadges({rows,linked}: {rows:VenueRecord[];linked?:boolean})
   </span>;
 }
 
+/** What was sent from the day's plan itself. A trade of his has its own row, and says it there. */
 export function CallVenues({id,coach,item}: {id:string;coach:string;item:CallItem}) {
   const {rows} = useVenues();
-  return <VenueBadges linked rows={rows.filter(r=>forCall(r.origin,id,coach,item))}/>;
+  return <VenueBadges linked rows={rows.filter(r=>r.origin.kind === "call" && forCall(r.origin,id,coach,item))}/>;
 }
 
 export function TradeVenues({id}: {id:string}) {
@@ -54,14 +55,24 @@ export function TradeVenues({id}: {id:string}) {
 
 // This only records the trader's explicit selection. Never select by nearest time or price.
 export function LinkJournal({trade}: {trade:CoachTrade}) {
-  const {rows,enabled,error} = useVenues();
+  const {enabled,error} = useVenues();
+  const [open,setOpen] = useState(false);
+  if (!tradeOrigin(trade) || !enabled || error) return null;
+  return <details className="mt-1 text-xs" onToggle={e=>setOpen(e.currentTarget.open)}>
+    <summary className="cursor-pointer text-muted-foreground hover:text-foreground">Link a journal trade</summary>
+    {open && <PickJournal trade={trade}/>}
+  </details>;
+}
+function PickJournal({trade}: {trade:CoachTrade}) {
+  const {rows} = useVenues();
   const all = useAllTrades();
   const [picked,setPicked] = useState("");
   const [busy,setBusy] = useState(false);
   const [message,setMessage] = useState("");
   const origin = tradeOrigin(trade);
-  if (!origin || !enabled || error) return null;
-  const used = new Set(rows.flatMap(r=>r.entries.map(e=>e.id)));
+  if (!origin) return null;
+  // One linked by hand to another call moves here when picked.
+  const used = new Set(rows.filter(r=>!r.manual || (r.origin.kind === "trade" && r.origin.id === trade.id)).flatMap(r=>r.entries.map(e=>e.id)));
   const choices = (all.data ?? []).filter(t=>candidate(origin,t) && !used.has(t.id));
   const existing = forTrade(rows,trade.id).filter(r=>r.manual);
   async function save(remove?: number) {
@@ -79,9 +90,7 @@ export function LinkJournal({trade}: {trade:CoachTrade}) {
       setBusy(false);
     }
   }
-  return <details className="mt-1 text-xs">
-    <summary className="cursor-pointer text-muted-foreground hover:text-foreground">Link a journal trade</summary>
-    <div className="mt-2 flex flex-wrap items-center gap-2">
+  return <div className="mt-2 flex flex-wrap items-center gap-2">
       {all.isError ? "Journal unavailable" : !all.data ? "Loading…" : !choices.length ? "No unlinked trades for this market and side" : <>
         <select className="max-w-full rounded border bg-background p-1" aria-label="Journal trade" value={picked} disabled={busy} onChange={e=>setPicked(e.target.value)}>
           <option value="">Choose {trade.instrument} · {origin.side}</option>
@@ -91,6 +100,5 @@ export function LinkJournal({trade}: {trade:CoachTrade}) {
       </>}
       {existing.map(r=><button type="button" className={link} key={r.id} disabled={busy} onClick={()=>void save(r.id)}>Unlink #{r.entries[0].id}</button>)}
       <span role="status">{message}</span>
-    </div>
-  </details>;
+    </div>;
 }

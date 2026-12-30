@@ -105,6 +105,9 @@ async function sentAnyway(a: Armed, m: HlMarket, long: boolean, sized: Pick<HlSi
   return hit ? hit.oid : null;
 }
 
+/** How long the answer waits for the note of which call an order was for. */
+const LINK_MS = 1_500;
+
 async function placePlan(a: Armed, s: DatabaseStorage, m: HlMarket, long: boolean, sized: Pick<HlSized, "entry" | "stop" | "target" | "size">, tradeId: number | null): Promise<{ oid: number; statuses: string[]; recovered?: true }> {
   const key = unsureKey(a, m.coin);
   const since = unsure.get(key);
@@ -716,7 +719,7 @@ export function registerTerminalHlRoutes(app: Express): void {
   app.post(
     "/api/terminal/hl/ladder-send",
     wrap(async (req, res) => {
-      const { confirm: _c, stream, origin, ...p } = ladderBody.extend({ origin: originSchema.optional(), confirm: z.literal(true), stream: z.boolean().optional() }).parse(req.body);
+      const { confirm: _c, stream, origin, ...p } = ladderBody.extend({ origin: z.unknown().optional(), confirm: z.literal(true), stream: z.boolean().optional() }).parse(req.body);
       const plan = await ladderPlan(p);
       if (plan.problems.length) throw httpError(400, `Not sent: ${plan.problems.join("; ")}.`);
       // Asked to: a line per order placed ("3 of 15"), then the answer, so the page can show it going.
@@ -727,6 +730,14 @@ export function registerTerminalHlRoutes(app: Express): void {
       };
       if (stream) res.status(200).type("application/x-ndjson");
       tell({ placed: 0, of: plan.bits.length });
+      const linked = async (): Promise<boolean> => {
+        const o = originSchema.safeParse(origin).data;
+        if (!o || !confirmed.length || o.side !== (p.long ? "long" : "short") || !sameMarket(o.instrument, p.coin)) return false;
+        const saved = saveVenueReceipt(req.userId!, o, { kind: "hl", account: p.account, coin: p.coin, orders: confirmed, total: plan.bits.length }).catch(() => false);
+        let timer: NodeJS.Timeout | undefined;
+        const late = new Promise<boolean>((done) => { timer = setTimeout(() => done(false), LINK_MS); });
+        return (await Promise.race([saved, late]).finally(() => clearTimeout(timer))) && confirmed.length === sent.length;
+      };
       const sent: { entry: number; size: number; tradeId: number | null; oid: number }[] = [];
       const confirmed: {oid: number; tradeId: number | null}[] = [];
       let failed: string | null = null;
@@ -744,19 +755,8 @@ export function registerTerminalHlRoutes(app: Express): void {
       }
       // Placed together, they are one trade: waiting, they are listed as one, and filled they build one position.
       if (sent.length > 1) await stampSet(req.userId!, p.account, sent).catch((err) => console.error("[ladder-set]", err?.message ?? err));
-      // Only after execution. A receipt failure must never turn a sent order into a retry.
-      let linkWarning = false;
-      if (origin && sent.length) {
-        try {
-          const saved = confirmed.length > 0 && origin.side === (p.long ? "long" : "short") &&
-            sameMarket(origin.instrument, p.coin) && await saveVenueReceipt(req.userId!, origin, {
-              kind: "hl", account: p.account, coin: p.coin, orders: confirmed, total: plan.bits.length,
-            });
-          linkWarning = !saved || confirmed.length !== sent.length;
-        } catch {
-          linkWarning = true;
-        }
-      }
+      // Only once all is sent: which call it was for. Whatever is wrong with that never refuses, repeats or holds up an order.
+      const linkWarning = origin != null && sent.length > 0 && !(await linked());
       const out = { sent: sent.map(({ oid: _o, ...x }) => x), of: plan.bits.length, failed, ...(linkWarning && {linkWarning}) };
       if (stream) {
         tell({ done: true, ...out });
