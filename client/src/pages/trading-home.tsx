@@ -37,7 +37,7 @@ import { COACHES_HL, coachRows, coachTrade, coachesStale, type HlCoachLive } fro
 import { OWNIT, otherIssues, ownitAge, ownitListed, ownitMarked, ownitRows, ownitStale } from "@/lib/ownit-rows";
 import { useFollow } from "@/components/ownit-runner";
 import { AccountLogo, type Venue as Logo } from "@/components/account-logo";
-import { isCopied, openedOf, openedOn } from "@/lib/trade-list";
+import { isCopied, openedOf, openedOn, shownUnder } from "@/lib/trade-list";
 import { opener } from "@shared/opened-by";
 import { HL_COACH, PROPR_DESK, PROPR_LIVE } from "@/components/propr-act";
 import { livePart } from "@shared/propr-live";
@@ -238,7 +238,8 @@ export function useHomeRows(terminal: boolean) {
   const follow = useFollow(!isPublic);
   const ownit = follow.data && ownitListed(follow.data) ? follow.data : null;
   // Which positions are one trade on several accounts.
-  const board = useQuery<Board>({ queryKey: ["/api/call-sheet/accounts"], enabled: (!!live || !!coaches || !!ownit) && !isPublic, refetchInterval: 15000 });
+  const boarded = (!!live || !!coaches || !!ownit) && !isPublic;
+  const board = useQuery<Board>({ queryKey: ["/api/call-sheet/accounts"], enabled: boarded, refetchInterval: 15000 });
   const journal = useTrades();
   const all = useAllTrades();
   const marks = useMarks(!isPublic && !!all.data?.some((t) => (t.status === "open" || t.status === "pending") && !t.contract?.trim()));
@@ -256,7 +257,7 @@ export function useHomeRows(terminal: boolean) {
   if (own.isError) issues.push("Account settings");
   if (marks.isError) issues.push("Prices");
   // It says which of his own trades are a coach's.
-  if (board.isError && !board.data) issues.push("Accounts");
+  if (boarded && board.isFetched && !board.data) issues.push("Accounts");
   if (propr.isError || (live && (desk.isError || !live.at || Date.now() - live.at > 300000))) issues.push("Propr");
   books.forEach((q, i) => {
     const a = accounts[i];
@@ -411,7 +412,7 @@ export function useHomeRows(terminal: boolean) {
   if ((propr.isError && !propr.data) || (live && desk.isError && !desk.data)) silent.push({ name: "Propr", venue: "propr" });
   // A page of half a day ago is no longer listed: positions that were on it may still be on.
   if ((follow.isError && !follow.data) || (ownit ? !ownit.page : follow.data?.page?.positions.length)) silent.push({ name: OWNIT, venue: "ownit" });
-  return { silent, board: board.data, isPublic, accounts, journal, live, coaches, ownit, positions, orders, issues, loading, /** Nothing to add up yet: no prices, or not told whose each account or trade is. */ unsummed: marks.isLoading || board.isLoading || !settings };
+  return { silent, board: board.data, isPublic, accounts, journal, live, coaches, ownit, positions, orders, issues, loading, /** Nothing to add up yet: no prices, or not told whose each account or trade is. */ unsummed: marks.isLoading || (boarded && !board.isFetched) || !settings };
 }
 
 /** The rows with their exits, the waiting ones as the trades they belong to, and a trade on several accounts as one. */
@@ -455,8 +456,8 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
   const gaps = journalHealth(personal, Date.now(), fees);
   const stats = aggregate(statTrades(personal));
   const missing = personal.filter((t) => !isReviewed(t));
-  const shown = positions.filter((r) => listed(filter, r.venue, isCopied(r, board)));
-  const pendingOrders = orders.filter((r) => listed(filter, r.venue, isCopied(r, board)));
+  const shown = shownUnder(filter, positions, board);
+  const pendingOrders = shownUnder(filter, orders, board);
   const { open, plans, waiting, unmatched } = bookOf(shown, pendingOrders, board);
   const sums = (["real", "prop"] as const).filter((m) => (m === "prop" ? hasProp && ["All", "Prop", OWNIT].includes(filter) : !["Prop", OWNIT].includes(filter))).map((money) => ({ money, missing: silent.filter((x) => listed(money === "prop" ? "Prop" : "Personal", x.venue) && (listed(filter, x.venue) || x.name === "Journal")).map((x) => x.name), risk: openRisk(open, money), pnl: openPnl(open, money) }));
   const charted = open.some((r) => r.key === openPicked) || waiting.some((r) => r.key === waitingPicked);

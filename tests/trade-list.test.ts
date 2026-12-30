@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { pairsElsewhere } from "../client/src/components/all-open";
 import type { Row } from "../client/src/lib/home-trade";
-import { accountsOf, deskTrade, groupsIn, inGroup, isCopied, notShown, pickOf } from "../client/src/lib/trade-list";
+import { accountsOf, deskTrade, groupsIn, inGroup, isCopied, notShown, pickOf, shownUnder } from "../client/src/lib/trade-list";
 
 const row = (x: Partial<Row>): Row => ({ key: "k", market: "BTC", side: "long", source: "Propr · Auto", price: 1, size: 1, href: "/calls/propr", refs: ["a"], ...x });
 const propr = row({ key: "1", venue: "propr" });
@@ -27,6 +27,13 @@ it("has a coach's trade with his own money under Hyperliquid, his own under Pers
   expect(groupsIn([propr, ...all], board)).toEqual(["Personal", "Hyperliquid", "Propr"]);
   expect(inGroup(all, "Hyperliquid", board)).toEqual([sent, attached]);
   expect(inGroup(all, "Personal", board)).toEqual([byHand, mine]);
+  expect(shownUnder("Hyperliquid", [propr, ...all], board)).toEqual([sent, attached]);
+  expect(shownUnder("Personal", [propr, ...all], board)).toEqual([byHand, mine]);
+  // Orders of one plan stay together, whichever of them the call was matched to.
+  const rungs = [{ ...attached, tradeId: "t" }, { ...mine, refs: ["journal:10"], tradeId: "t" }];
+  expect(shownUnder("Hyperliquid", rungs, board)).toEqual(rungs);
+  expect(shownUnder("Personal", rungs, board)).toEqual([]);
+  expect(isCopied({ ...rungs[1], entries: rungs }, board)).toBe(true);
   // A coach's on a prop account is that account's.
   expect(isCopied({ ...propr, by: [{ coach: "rp-tims" }] }, board)).toBe(false);
 });
