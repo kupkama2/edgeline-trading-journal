@@ -108,6 +108,7 @@ export interface FollowTrade {
   /** All it ever got, what it holds, and the price it got in at: all as Ownit lists its position, never assumed. */
   held?: number;
   left?: number;
+  cut?: true;
   /** Still working beside a partial position. Release only after a confirmed disappearance. */
   pendingQty?: number;
   pendingStop?: number;
@@ -307,7 +308,7 @@ function look(doc: OwnitLive, snap: OwnitSnap, now: number): void {
     if (t.state === "resting" && order) t.beside = order.filled === 0 && positionsOf(snap, t.coin).some((x) => x.long === t.long && x.size > t.size * 0.01) ? (t.beside ?? 0) + 1 : 0;
     if (pos) {
       if (t.state !== "open") Object.assign(t, { state: "open", openedAt: now });
-      Object.assign(t, { left: pos.size, fill: Number(pos.entry), held: Math.max(pos.size, Math.min(t.size, (t.held ?? 0) + Math.max(0, pos.size - (t.left ?? 0)))), last: { entry: pos.entry, size: pos.size }, gone: 0 });
+      Object.assign(t, { left: pos.size, fill: Number(pos.entry), held: Math.max(t.held ?? 0, pos.size, t.cut ? Math.min(t.size, (t.held ?? 0) + Math.max(0, pos.size - (t.left ?? 0))) : 0), last: { entry: pos.entry, size: pos.size }, gone: 0 });
       if (!isEntered(t)) t.entered = near(pos.size, t.size) ? FOLLOW.gone : order ? 0 : (t.entered ?? 0) + 1;
       if (order) {
         // The size column sometimes shows the remainder, sometimes the original.
@@ -561,6 +562,7 @@ export function followNext(doc: OwnitLive, live: ProprLive, snap: OwnitSnap, now
   if (!ready) return null;
   const step: OwnitStep = { ...ready, expiresAt: now + FOLLOW.validFor, id: `${now}-${++doc.n}` };
   doc.step = { ...step, at: now };
+  if (step.do === "reduce") doc.trades.find((x) => keyOf(x) === step.key)!.cut = true;
   if (step.do === "place") Object.assign(doc.trades.find((x) => keyOf(x) === step.key)!, { state: "sent", gone: 0 });
   return step;
 }

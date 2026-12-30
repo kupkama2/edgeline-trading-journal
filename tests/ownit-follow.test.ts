@@ -248,6 +248,18 @@ describe("a part off, by what it ever got", () => {
     expect(doc.trades[0]).toMatchObject({ state: "open", held: 10 });
     expect(half(10)).toBe(5);
   });
+  it("keeps to what filled when one reading was too small and the rest never came", () => {
+    placed();
+    live.trades = [filled({ filledAt: now })];
+    for (const size of [4, 1, 4]) {
+      snap.orders = [order({ filled: 0.4 })];
+      snap.positions = [position({ size })];
+      look();
+    }
+    snap.orders = [];
+    for (let i = 0; i < 4; i++) look();
+    expect(half(4)).toBe(2);
+  });
   it("does not count a size that went away and came back as bought twice", () => {
     placed();
     live.trades = [filled({ filledAt: now })];
