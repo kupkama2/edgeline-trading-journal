@@ -322,14 +322,16 @@ async function stepOneFib(f: Rule, rules: Rule[], mid: number | null, now: numbe
 
 /** The levels of a Fib alert as they stood when it was reached. */
 const bandOf = (f: FibState, p: FibAlertParams) => Array.from(new Set([p.from, p.to])).map((c) => ({ price: fibAt(f, c), color: LINE.alert, label: String(c) }));
-/** The prices a rule waited for and the orders it places. */
-function whenChart(r: Rule, mid: number | null): AlertChart {
+/** The prices a rule waited for, and its orders once all of them are placed: one that is not there is never drawn. */
+export function whenChart(r: Pick<Rule, "coin" | "params">, mid: number | null, did: string[] = []): AlertChart {
   return {
     coin: r.coin,
     draw: () => {
       const p = r.params as WhenParams;
       const at = p.if.flatMap((x) => ("price" in x ? [{ price: x.price, color: LINE.alert, label: "WHEN" }] : []));
-      return { lines: [...at, ...p.then.flatMap((a) => ("place" in a ? planLines(a.place) : []))], now: mid };
+      const sent = p.then.filter((a) => "place" in a).length;
+      const placed = sent > 0 && did.filter((x) => x.startsWith("placed ")).length === sent;
+      return { lines: [...at, ...(placed ? p.then : []).flatMap((a) => ("place" in a ? planLines(a.place) : []))], now: mid };
     },
   };
 }
@@ -491,7 +493,7 @@ async function checkWhen(r: Rule, mid: number | null, now: number) {
   // His stop, if it came meanwhile, stays; what was done is still logged and told.
   await endIfLive(r.id, failed ? "stopped" : "done", did.join("; "), { state: { ...st, done: Array.from(done), did, tries } });
   await logRule(r, failed ? "rule-stopped" : "rule-fired", did.join("; "), !failed);
-  await tellOwner(r.userId, whenText(r.coin, st.fired!, failed ? [...did, "Look at the venue."] : did), whenChart(r, mid));
+  await tellOwner(r.userId, whenText(r.coin, st.fired!, failed ? [...did, "Look at the venue."] : did), whenChart(r, mid, did));
 }
 
 async function checkPeg(r: Rule, fibs: Map<number, FibState>, mid: number | null, now: number) {

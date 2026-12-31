@@ -7,13 +7,13 @@ describe("the address of a chart", () => {
   it("comes back as the market it names, whose prices with it", () => {
     for (const [coin, feed, path] of [["xyz:ANT", "hyperliquid", "/terminal/xyz:ANT@hyperliquid"], ["BTCUSDT", "binance", "/terminal/BTCUSDT@binance"], ["ES", "sheet", "/terminal/ES@sheet"], ["@107", "hyperliquid", "/terminal/@107@hyperliquid"]] as const) {
       expect(chartPath(coin, feed)).toBe(path);
-      expect(marketAsked(decodeURIComponent(path.slice("/terminal/".length)))).toEqual({ symbol: coin.toUpperCase(), exact: true });
+      expect(marketAsked(decodeURIComponent(path.slice("/terminal/".length)))).toEqual({ symbol: coin.toUpperCase(), from: feed });
     }
     expect(chartPath("a/b?c#d")).toBe("/terminal/a%2Fb%3Fc%23d@hyperliquid");
   });
   it("leaves the plain addresses as they were", () => {
-    expect(marketAsked("btc")).toEqual({ symbol: "BTC", exact: false });
-    expect(marketAsked("xyz:ANT")).toEqual({ symbol: "XYZ:ANT", exact: false });
+    expect(marketAsked("btc")).toEqual({ symbol: "BTC", from: null });
+    expect(marketAsked("xyz:ANT")).toEqual({ symbol: "XYZ:ANT", from: null });
   });
 });
 
@@ -22,12 +22,14 @@ describe("a message about a market", () => {
   const asked: unknown[][] = [];
   let candles: { t: number; o: number; h: number; l: number; c: number }[] | null = null;
   let refuseUrl = false;
+  let tooMany: number[] = [];
   let tg: typeof import("../server/telegram");
   let chart: typeof import("../server/alert-chart");
   const errors = vi.fn();
   beforeEach(async () => {
     calls.length = asked.length = 0;
     refuseUrl = false;
+    tooMany = [];
     candles = Array.from({ length: 140 }, (_, i) => ({ t: Date.now() - (140 - i) * 900_000, o: 100, h: 103, l: 99, c: 101 }));
     vi.stubEnv("TELEGRAM_BOT_TOKEN", "test-token");
     vi.stubEnv("TELEGRAM_CHAT_ID", "7");
@@ -41,6 +43,8 @@ describe("a message about a market", () => {
       fetch: async (url: string, init: any) => {
         const body = typeof init.body === "string" ? JSON.parse(init.body) : Object.fromEntries(init.body.entries());
         calls.push({ method: url.split("/").pop()!, body });
+        const wait = tooMany.shift();
+        if (wait) return new Response(JSON.stringify({ parameters: { retry_after: wait } }), { status: 429 });
         if (refuseUrl && JSON.stringify(body.reply_markup ?? "").includes("url")) return new Response("{}", { status: 400 });
         return new Response(JSON.stringify({ ok: true, result: { message_id: 55 } }));
       },
@@ -127,6 +131,38 @@ describe("a message about a market", () => {
     expect(tg.journalChart({ ...t, terminal: JSON.stringify({ venue: "hyperliquid", env: "live", account: "A", symbol: "BTC", positionSide: "LONG" }) })).toMatchObject({ coin: "BTC", feed: "hyperliquid" });
     expect(tg.journalChart({ ...t, externalId: "hl-order:A:12" })).toMatchObject({ coin: "ANT", feed: "hyperliquid" });
     expect(tg.journalChart({ ...t, pricePair: "hyperliquid:xyz:ANT" })!.draw!().lines!.map((l) => l.label)).toEqual(["ENTRY", "STOP"]);
+  });
+  it("draws the stop that was hit, not the one the trade began with, and the way out", () => {
+    const at = new Date(Date.now() - 3_600_000).toISOString();
+    const t = { symbol: "BTC", direction: "long", entryPrice: 100, initialStop: 98, stopMoves: JSON.stringify([{ price: 105, at }]), initialTarget: 110, exitPrice: 105, exitReason: "trailed", entryTime: at, exitTime: new Date().toISOString(), externalId: "hl:1" };
+    const d = tg.journalChart(t)!.draw!();
+    expect(d.lines!.map((l) => [l.label, l.price])).toEqual([["ENTRY", 100], ["STOP", 105], ["TARGET", 110], ["EXIT", 105]]);
+    expect(d.boxes![0]).toMatchObject({ stop: 105, to: Date.parse(t.exitTime) });
+  });
+  it("draws a rule's order only once it is placed", async () => {
+    const { whenChart } = await import("../server/terminal-rules");
+    const r = { coin: "BTC", params: { if: [{ price: 90, side: "below" }], then: [{ place: { account: "A", long: true, entry: 91, stop: 88, target: 99, risk: 1 } }] } } as never;
+    const labels = (did?: string[]) => whenChart(r, 90, did).draw!().lines!.map((l) => l.label);
+    expect(labels()).toEqual(["WHEN"]);
+    expect(labels(["NOT placed long 91: refused"])).toEqual(["WHEN"]);
+    expect(labels(["placed long 91, size 1"])).toEqual(["WHEN", "ENTRY", "STOP", "TARGET"]);
+  });
+  it("draws a coach's trade with its stop, and in a warning only where it got in or was to", async () => {
+    const { marketChart, tradeOn } = await import("../server/propr-told");
+    const t = { state: "done", at: 1, stop: 9, ticket: { coin: "BTC", side: "long", entry: 10, stop: 9, target: 12 } };
+    const labels = (c: { draw?: () => { lines?: { label: string }[] } }) => c.draw!().lines!.map((l) => l.label);
+    expect(labels(marketChart(t as never))).toEqual(["ORDER"]);
+    const open = { ...t, state: "open", filledAt: 2 } as never;
+    expect(labels(marketChart(open))).toEqual(["ENTRY"]);
+    expect(labels(tradeOn(open))).toEqual(["ENTRY", "STOP", "TARGET"]);
+  });
+  it("waits as long as Telegram asks when too much was sent, if there is time", async () => {
+    tooMany = [1];
+    expect(await tg.sendTelegram("a")).toBe(true);
+    expect(calls).toHaveLength(2);
+    tooMany = [60];
+    expect(await tg.sendTelegram("b")).toBe(false);
+    expect(calls).toHaveLength(3);
   });
 });
 

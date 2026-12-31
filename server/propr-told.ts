@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import { BAR_MS, type Interval } from "./binance";
 import { curvePng, tradeChartPng, type PngBox, type PngLine } from "./chart-png";
-import { chartRow, type AlertChart } from "./alert-chart";
+import { LINE, chartRow, type AlertChart } from "./alert-chart";
 import { hlMarket } from "./hl-trade";
 import { readHlCandles } from "./hyperliquid";
 import { callSheetStore } from "./storage";
@@ -68,8 +68,8 @@ export async function tradePng(d: ProprLive | null, t: LiveTrade, now = Date.now
 
 /** A coach's trade on its chart, for a message that is news of it. */
 export const tradeOn = (t: LiveTrade): AlertChart => ({ coin: t.ticket.coin, draw: () => ({ ...linesOf(t), since: t.filledAt ?? t.at, entryAt: t.filledAt }) });
-/** Its market with where it got in, for a warning: what may be wrong with its stop or target is not drawn as if it stood. */
-export const marketChart = (t: LiveTrade): AlertChart => ({ coin: t.ticket.coin, draw: () => ({ lines: linesOf(t).lines.slice(0, 1), since: t.filledAt ?? t.at, entryAt: t.filledAt }) });
+/** Its market with where it got in or was to, for a warning: what may be wrong with its stop or target is not drawn as if it stood. */
+export const marketChart = (t: LiveTrade): AlertChart => ({ coin: t.ticket.coin, draw: () => ({ lines: [{ price: t.fill ?? t.ticket.entry, color: t.filledAt ? LINE.entry : LINE.waiting, label: t.filledAt ? "ENTRY" : "ORDER", dashed: !t.filledAt }], since: t.filledAt ?? t.at, entryAt: t.filledAt }) });
 
 export const MENU: Buttons = [
   [

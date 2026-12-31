@@ -16,6 +16,7 @@ import { cut } from "@shared/propr-told";
 import { alertPng, chartRow, planLines, tfSince, LINE, type AlertChart } from "./alert-chart";
 import { parsePricePair } from "@shared/price-pair";
 import { parseTerminalRef } from "@shared/terminal";
+import { currentStop } from "@shared/stops";
 import { accounts, db, onTradeTold } from "./storage";
 import { fetchAllMids, readHlCandles } from "./hyperliquid";
 import { fetchPerpPrice } from "./binance";
@@ -35,7 +36,7 @@ const AGAIN_AFTER_MS = [500, 1_500, 3_000];
 
 /**
  * Sends one message. A connection that failed is tried again within the same eight seconds; an answer from
- * Telegram, whatever it says, is final. A connection lost after Telegram took the message sends it twice, which
+ * Telegram is final, but for a link it will not have and a wait it asks for. A connection lost after Telegram took the message sends it twice, which
  * is better than a stop or a fill never told. `sent` is given the message's number, to add to it later. `chart` is
  * the market it is about: a link under the words, and its picture put into the same message once they are out.
  */
@@ -53,12 +54,21 @@ export async function sendTelegram(text: string, more: { html?: boolean; buttons
         body,
         signal: AbortSignal.timeout(Math.max(1, until - Date.now())),
       });
-      if (!res.ok) console.error(`[telegram] HTTP ${res.status}: ${(await res.text().catch(() => "")).slice(0, 200)}`);
+      const no = res.ok ? "" : await res.text().catch(() => "");
+      if (!res.ok) console.error(`[telegram] HTTP ${res.status}: ${no.slice(0, 200)}`);
       // A link Telegram will not have must not cost the words: once more without it.
       const plain = buttons.map((row) => row.filter((b) => !("url" in b))).filter((row) => row.length);
       if (res.status === 400 && body !== bodyWith(plain)) {
         body = bodyWith(plain);
         continue;
+      }
+      if (res.status === 429) {
+        // Too many at once, now that a picture is a request too: when it says how long to wait and there is time for it, it is waited.
+        const wait = Number(/"retry_after":\s*(\d+)/.exec(no)?.[1]) * 1000;
+        if (wait > 0 && Date.now() + wait < until) {
+          await new Promise((r) => setTimeout(r, wait));
+          continue;
+        }
       }
       if (res.ok && (more.sent || more.chart)) {
         // It is sent whatever becomes of this: an answer cut short only means nothing is added to it.
@@ -118,7 +128,7 @@ export async function tellOwner(userId: number, text: string, chart?: AlertChart
 }
 
 /** A trade of the owner's that just opened or just ended. Called from the one place trades are written. */
-type Told = ToldTrade & { id?: number; symbol: string; paper?: boolean | null; pricePair?: string | null; terminal?: string | null; externalId?: string | null; entryTime?: string | null };
+type Told = ToldTrade & { id?: number; symbol: string; paper?: boolean | null; stopMoves?: string | null; exitTime?: string | null; pricePair?: string | null; terminal?: string | null; externalId?: string | null; entryTime?: string | null };
 /** The journal's trade on its chart; none for one whose market is not known to be charted here (a stock, a contract). */
 export function journalChart(t: Told): AlertChart | undefined {
   // The tracker's own note of where it trades, else the pair its prices are from; Hyperliquid's main book has no pair written down.
@@ -130,7 +140,14 @@ export function journalChart(t: Told): AlertChart | undefined {
   return {
     coin: on.symbol,
     feed: on.venue === "hyperliquid" ? "hyperliquid" : "binance",
-    draw: () => ({ lines: planLines({ entry: t.entryPrice, stop: t.initialStop, target: t.initialTarget }), since: began, entryAt: began }),
+    draw: () => {
+      // The stop as it stood last, not the one it began with: "stop hit" is said of that one.
+      const stop = currentStop({ ...t, initialStop: t.initialStop ?? null, stopMoves: t.stopMoves ?? null });
+      const lines = planLines({ entry: t.entryPrice, stop, target: t.initialTarget });
+      if (t.exitPrice != null) lines.push({ price: t.exitPrice, color: LINE.entry, label: "EXIT", dashed: true });
+      const boxes = began == null ? [] : [{ from: began, to: Date.parse(t.exitTime ?? "") || null, entry: t.entryPrice, stop, target: t.initialTarget ?? null }];
+      return { lines, boxes, since: began, entryAt: began };
+    },
   };
 }
 export function tellTrade(userId: number, what: "opened" | "closed", t: Told): void {

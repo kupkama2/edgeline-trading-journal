@@ -9,7 +9,7 @@ const FEED = /@(hyperliquid|binance|sheet)$/i;
 /** ":" and "@" stay as they are: both may stand in an address, and a phone app cannot encode them twice. */
 export const chartPath = (coin: string, feed: AlertFeed = "hyperliquid"): string => `/terminal/${encodeURIComponent(`${coin}@${feed}`).replace(/%3A/g, ":").replace(/%40/g, "@")}`;
 
-/** The market an address asks for, in capitals; `exact` when it said whose. */
-export function marketAsked(raw: string): { symbol: string; exact: boolean } {
-  return { symbol: raw.replace(FEED, "").toUpperCase(), exact: FEED.test(raw) };
+/** The market an address asks for, in capitals, and whose prices when it said. */
+export function marketAsked(raw: string): { symbol: string; from: AlertFeed | null } {
+  return { symbol: raw.replace(FEED, "").toUpperCase(), from: (FEED.exec(raw)?.[1].toLowerCase() as AlertFeed) ?? null };
 }

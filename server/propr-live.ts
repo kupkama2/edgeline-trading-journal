@@ -1080,7 +1080,7 @@ async function pass(now: number): Promise<void> {
     const coin = which === "test" ? TEST_COIN : which === "testOther" ? TEST_OTHER : was.coin;
     const gone = !doc.account || !coin || (await clear(doc.account, coin, CLEAR_LOOKS));
     doc[which] = { ...was, state: "failed", steps: [...was.steps, { what: "Server restarted", ok: false }, ...(gone ? [] : [{ what: `${coin} is still on the account`, ok: false }])] };
-    if (!gone) tell(`the test could not close its ${coin} order. Close it by hand in the Propr app.`);
+    if (!gone) tell(`the test could not close its ${coin} order. Close it by hand in the Propr app.`, { coin });
     await save(doc);
   }
   const running = () => doc.trades.filter((t) => t.state !== "done");
@@ -1970,7 +1970,7 @@ async function runTest(which: "test" | "testOther"): Promise<LiveTest> {
     if (test.steps.every((s) => s.ok)) test.steps.push({ what: "Propr", ok: false, note: said(err) });
     if (started && !(await clear(account, TEST, CLEAR_LOOKS))) {
       test.steps.push({ what: `${TEST} is still on the account`, ok: false });
-      tell(`the test could not close its ${TEST} order. Close it by hand in the Propr app.`);
+      tell(`the test could not close its ${TEST} order. Close it by hand in the Propr app.`, { coin: TEST });
     }
     return await end("failed");
   }
@@ -2095,7 +2095,7 @@ async function runTestBoth(): Promise<LiveTest> {
     if (test.steps.every((s) => s.ok)) test.steps.push({ what: `Propr: ${said(err)}`, ok: false });
     if (coin && !(await clear(account, coin, CLEAR_LOOKS))) {
       test.steps.push({ what: `${coin} is still on the account`, ok: false });
-      tell(`the test could not close its ${coin} orders. Close them by hand in the Propr app.`);
+      tell(`the test could not close its ${coin} orders. Close them by hand in the Propr app.`, { coin });
     }
     return await end("failed");
   }

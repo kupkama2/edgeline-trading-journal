@@ -41,7 +41,7 @@ import { otherReader } from "./propr-other";
 import { open as unseal } from "./secrets";
 import { accounts, callSheetStore, storageFor } from "./storage";
 import { sendTelegram } from "./telegram";
-import { planLines, type AlertChart } from "./alert-chart";
+import { LINE, type AlertChart } from "./alert-chart";
 import { marketChart, tradeOn } from "./propr-told";
 
 const LOCK = 7_205_513;
@@ -747,7 +747,7 @@ async function pass(now: number, force?: Forced): Promise<void> {
     const coin = doc.test!.coin;
     const clean = !coin || (await clear(x, coin));
     doc.test = { ...doc.test!, state: "failed", coin: clean ? undefined : coin, steps: [...doc.test!.steps, { what: "Server restarted", ok: false }] };
-    if (!clean) tell("the test could not close its order. Close it by hand in Hyperliquid, sub-account Coaches.");
+    if (!clean) tell("the test could not close its order. Close it by hand in Hyperliquid, sub-account Coaches.", { coin });
     await save(doc);
     if (!doc.on && !running().length) return;
   }
@@ -963,8 +963,8 @@ async function take(x: Ctx, calls: Map<string, CoachTrade>, mid: (coin: string) 
           const least = hlMissing(equity, held, { ...asks(ticket), notional: wholeOf(ticket) * half, risk: ticket.risk * half });
           wait(`needs $${missing} more in Coaches${least && least < missing ? `, $${least} for half` : ""}`);
           if (!force && !doc.short?.includes(his.id)) {
-            const lines = planLines(ticket);
-            const planned = () => ({ lines });
+            const { entry } = ticket;
+            const planned = () => ({ lines: [{ price: entry, color: LINE.waiting, label: "PLAN", dashed: true }] });
             doc.short = [his.id, ...(doc.short ?? [])].slice(0, 50);
             tell(`${ticket.coin} ${ticket.side} waits: it needs $${missing} more in the sub-account Coaches${least && least < missing ? `, or $${least} for half of it` : ""}.`, { coin: ticket.coin, draw: planned });
           }
@@ -1111,7 +1111,7 @@ async function runTest(): Promise<LiveTest> {
   const undo = async (): Promise<boolean> => {
     if (!test.coin || (await clear(x, test.coin))) return (delete test.coin, true);
     test.steps.push({ what: `${test.coin} is still on the account`, ok: false });
-    tell(`the test could not close its ${test.coin} order. Close it by hand in Hyperliquid, sub-account Coaches.`);
+    tell(`the test could not close its ${test.coin} order. Close it by hand in Hyperliquid, sub-account Coaches.`, { coin: test.coin });
     return false;
   };
 

@@ -458,8 +458,8 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
   // Opened on a market from the Call Sheet (/terminal/BTC): the Binance perpetual when this account has it, else the name as given.
   const routed = initialMarket ?? fromBook;
   // A link from Telegram says whose prices it means (/terminal/BTC@hyperliquid): opened as named.
-  const { symbol: asked, exact } = routed?.symbol ? marketAsked(decodeURIComponent(routed.symbol)) : { symbol: null, exact: false };
-  const askedAs = exact ? `${asked}@` : asked;
+  const { symbol: asked, from: askedFrom } = routed?.symbol ? marketAsked(decodeURIComponent(routed.symbol)) : { symbol: null, from: null };
+  const askedAs = askedFrom ? `${asked}@${askedFrom}` : asked;
   const took = useRef<string | null>(was ? `${askedAs}|${rules.length}` : null);
   useEffect(() => {
     // Back at the plain address: the same market asked for again is news.
@@ -469,9 +469,9 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
     const seen = took.current?.startsWith(`${askedAs}|`);
     took.current = `${askedAs}|${rules.length}`;
     if (seen && symbol !== asked) return;
-    setSymbol(!exact && !chartOnly && rules.some((r) => r.symbol === `${asked}USDT`) ? `${asked}USDT` : asked);
+    setSymbol(!askedFrom && !chartOnly && rules.some((r) => r.symbol === `${asked}USDT`) ? `${asked}USDT` : asked);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [asked, askedAs, exact, rules, chartOnly]);
+  }, [asked, askedAs, askedFrom, rules, chartOnly]);
   // Picked in the search while its address is already open: the address does not change, the market does.
   useEffect(() => {
     const on = (e: Event) => {
@@ -541,7 +541,9 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
   // Not a Binance perpetual but one of Hyperliquid's markets, by the venue's own name whatever case was typed: charted, not traded from here.
   const { data: hlNames = NO_NAMES, isFetched: hlFetched } = useHlSymbols(true);
   // "ANT", "Anthropic" or "xyz:ANT" all open xyz:ANT: a name stands for its ticker, a bare ticker finds its book.
-  const hlSymbol = useMemo(() => (rule ? null : resolveHlName(symbol, hlNames)), [rule, hlNames, symbol]);
+  // But for the future a link names as such.
+  const asFuture = askedFrom === "sheet" && symbol === asked;
+  const hlSymbol = useMemo(() => (rule || asFuture ? null : resolveHlName(symbol, hlNames)), [rule, asFuture, hlNames, symbol]);
   // Neither: a market the Call Sheet reads from its delayed source, the index futures the coaches quote (ES, NQ).
   const sheetSymbol = !rule && !hlSymbol && FUTURES.includes(symbol) ? symbol : null;
   const feed: Feed = hlSymbol ? "hyperliquid" : sheetSymbol ? "sheet" : "binance";
