@@ -468,7 +468,7 @@ async function follow(x: Ctx, t: HlTrade, his: CoachTrade | null, call: CoachTra
     delete t.quit;
     delete t.how;
     t.noMore = true;
-    tell(`${name} filled before it could be cancelled. It is on, with its stop.`, marketChart(t));
+    tell(`${name} filled before it could be cancelled. It is on, with its stop.`, marketChart(t, true));
   }
   if (t.quit && t.state === "open") t.how ??= QUIT;
   if (t.state === "resting" && pos && KEPT_IF_FILLED.includes(t.how ?? "")) delete t.how;

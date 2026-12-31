@@ -152,6 +152,7 @@ describe("a message about a market", () => {
     const t = { state: "done", at: 1, stop: 9, ticket: { coin: "BTC", side: "long", entry: 10, stop: 9, target: 12 } };
     const labels = (c: { draw?: () => { lines?: { label: string }[] } }) => c.draw!().lines!.map((l) => l.label);
     expect(labels(marketChart(t as never))).toEqual(["ORDER"]);
+    expect(labels(marketChart(t as never, true))).toEqual(["ENTRY"]);
     const open = { ...t, state: "open", filledAt: 2 } as never;
     expect(labels(marketChart(open))).toEqual(["ENTRY"]);
     expect(labels(tradeOn(open))).toEqual(["ENTRY", "STOP", "TARGET"]);

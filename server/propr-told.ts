@@ -68,8 +68,8 @@ export async function tradePng(d: ProprLive | null, t: LiveTrade, now = Date.now
 
 /** A coach's trade on its chart, for a message that is news of it. */
 export const tradeOn = (t: LiveTrade): AlertChart => ({ coin: t.ticket.coin, draw: () => ({ ...linesOf(t), since: t.filledAt ?? t.at, entryAt: t.filledAt }) });
-/** Its market with where it got in or was to, for a warning: what may be wrong with its stop or target is not drawn as if it stood. */
-export const marketChart = (t: LiveTrade): AlertChart => ({ coin: t.ticket.coin, draw: () => ({ lines: [{ price: t.fill ?? t.ticket.entry, color: t.filledAt ? LINE.entry : LINE.waiting, label: t.filledAt ? "ENTRY" : "ORDER", dashed: !t.filledAt }], since: t.filledAt ?? t.at, entryAt: t.filledAt }) });
+/** Its market with where it got in or was to, for a warning: what may be wrong with its stop or target is not drawn as if it stood. `on`: it filled, though the record does not say so yet. */
+export const marketChart = (t: LiveTrade, on = !!t.filledAt): AlertChart => ({ coin: t.ticket.coin, draw: () => ({ lines: [{ price: t.fill ?? t.ticket.entry, color: on ? LINE.entry : LINE.waiting, label: on ? "ENTRY" : "ORDER", dashed: !on }], since: t.filledAt ?? t.at, entryAt: t.filledAt }) });
 
 export const MENU: Buttons = [
   [

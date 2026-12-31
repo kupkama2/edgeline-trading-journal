@@ -357,7 +357,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
     delete t.quit;
     t.noMore = true;
     if (t.how === QUIT) delete t.how;
-    tell(`${name} filled before it could be cancelled. It is on, with its stop.`, marketChart(t));
+    tell(`${name} filled before it could be cancelled. It is on, with its stop.`, marketChart(t, true));
   }
   if (t.noMore) off ??= QUIT;
   // A stop on the book ends any count of refused ones: only refusals in a row, with none there, close a position.
