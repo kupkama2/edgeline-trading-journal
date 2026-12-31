@@ -81,11 +81,11 @@ function useChartSetup(charted: string | null, tf: Tf, feed: Feed, on = true) {
 }
 
 const TfBar = ({ tf, setTf, children, original }: { original?: Tf; tf: Tf; setTf: (x: Tf) => void; children?: ReactNode }) => (
-  <div className="flex flex-wrap items-center gap-0.5 px-1.5 pt-1">
+  <div className="flex flex-wrap items-center gap-0.5 px-1.5 pt-1 max-sm:[&_button]:min-h-8 max-sm:[&_button]:min-w-8">
     {children}
-    <span className="ml-auto flex items-center gap-0.5">
+    <span role="group" aria-label="Chart timeframe" className="ml-auto flex max-w-full flex-wrap items-center gap-0.5">
       {TFS.map((x) => (
-        <button key={x} title={original===x ? "Coach’s chart interval" : undefined} type="button" onClick={() => setTf(x)} aria-pressed={tf === x} className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${tf === x ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"}`}>
+        <button key={x} title={original===x ? "Coach’s chart interval" : undefined} type="button" onClick={() => setTf(x)} aria-pressed={tf === x} className={`min-h-7 border-b-2 px-1 py-0.5 font-mono text-xs focus-visible:outline-ring sm:px-1.5 ${tf === x ? "border-primary font-medium text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
           {x === "1d" ? "1D" : x}{x===original && <span className="text-amber-500" aria-label="Coach’s interval"> ·</span>}
         </button>
       ))}

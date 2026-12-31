@@ -62,7 +62,7 @@ const closedText = keptDateFormat("en-GB", { weekday: "short", day: "numeric", m
 const panel = "min-w-0 border-t border-foreground/30";
 const title = "font-display text-lg font-semibold leading-6";
 const link = "inline-flex min-h-9 items-center gap-1 text-[13px] font-medium text-primary underline-offset-4 hover:underline";
-const columns = "grid min-w-0 items-start gap-5 lg:grid-cols-2 lg:gap-7";
+const columns = "grid min-w-0 items-start gap-x-7 gap-y-3 lg:grid-cols-2 lg:gap-y-5";
 const figure = "mt-1 block font-mono text-base font-medium leading-6 tabular-nums [overflow-wrap:anywhere]";
 
 /** An open trade without a stop says so in red. Nothing is claimed while a source is missing or loading, for an order not yet filled, or with a trailing stop on. */
@@ -78,7 +78,7 @@ const WAITING_SORTS: SortBy[] = ["market", "size", "risk", "entry", "account"];
 const CLOSED_SORTS: SortBy[] = ["market", "size", "pnl", "account", "closed"];
 const NEWEST: Sort = { by: "closed", desc: true };
 /** Closed trades listed at first, and more with each press. */
-const PAGE = 10;
+const PAGE = 5;
 
 /** What a list is sorted by, kept in this browser. */
 function useSort(id: string, allowed: SortBy[]) {
@@ -114,9 +114,10 @@ function BookRows({ rows: given, over, fold: [unfolded, toggle], alone, venueOf,
   const Turn = sort?.desc ? ArrowDown : ArrowUp;
   const head = (key: SortBy, label: ReactNode, side: string) => (
     <span className={side}>
-      <button type="button" title={"Sort by " + SORTS[key]} onClick={() => by(nextSort(sort, key))} className={`inline-flex min-h-9 items-center gap-0.5 hover:text-foreground ${sort?.by === key ? "text-foreground" : ""}`}>
+      {rows.length < 2 ? <span className="inline-flex min-h-8 items-center">{label}</span> :
+      <button type="button" title={"Sort by " + SORTS[key]} aria-label={`Sort by ${SORTS[key]}${sort?.by === key ? sort.desc ? ", descending" : ", ascending" : ""}`} onClick={() => by(nextSort(sort, key))} className={`inline-flex min-h-8 items-center gap-0.5 hover:text-foreground ${sort?.by === key ? "text-foreground" : ""}`}>
         {label}{sort?.by === key && <Turn size={11}/>}
-      </button>
+      </button>}
     </span>
   );
   const wide = unfolded && rows.some((r) => r.key === picked);
@@ -128,7 +129,7 @@ function BookRows({ rows: given, over, fold: [unfolded, toggle], alone, venueOf,
     <section className={`${panel} ${over || wide || alone ? "lg:col-span-full" : ""} ${first ? "lg:order-first" : ""}`} aria-label={name}>
       <div className="flex items-center justify-between gap-2">
         <h2 className={`min-w-0 flex-1 ${title}`}>
-          <button type="button" data-fold aria-expanded={unfolded} onClick={() => { setPicked(undefined); toggle(); }} className="flex min-h-12 w-full items-center gap-2 text-left hover:text-primary">
+          <button type="button" data-fold aria-expanded={unfolded} onClick={() => { setPicked(undefined); toggle(); }} className="flex min-h-11 w-full items-center gap-2 text-left hover:text-primary">
             <Chevron size={15} className="shrink-0 text-muted-foreground"/>
             {name} <span className="font-mono text-[13px] font-normal text-muted-foreground">{loading ? "…" : rows.length}</span>
           </button>
@@ -138,8 +139,10 @@ function BookRows({ rows: given, over, fold: [unfolded, toggle], alone, venueOf,
           <span className="ml-2 h-3 w-px bg-foreground" />Entry
         </span>}
         {unfolded && rows.length > 1 && <DropdownMenu>
-          <DropdownMenuTrigger data-fold aria-label={`Sort ${name}`} className="inline-flex min-h-9 items-center gap-1 px-1 text-xs text-muted-foreground hover:text-foreground sm:ml-2">
-            {sort ? <>{SORTS[sort.by]}<Turn size={12}/></> : <><ArrowDownUp size={12}/>Sort</>}
+          <DropdownMenuTrigger data-fold aria-label={`Sort ${name}`} className="inline-flex min-h-10 items-center gap-1.5 px-2 text-xs font-medium text-muted-foreground hover:text-foreground sm:ml-2">
+            {sort && !["market", "risk", "closed", "entry", "pnl"].includes(sort.by)
+              ? <>{SORTS[sort.by]}<Turn size={12}/></>
+              : <><ArrowDownUp size={13}/>Sort</>}
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             {sorts.map((key) => <DropdownMenuItem key={key} className="justify-between gap-6 text-xs" onSelect={() => by(nextSort(sort, key))}>{SORTS[key]}{sort?.by === key && <Turn size={12}/>}</DropdownMenuItem>)}
@@ -171,8 +174,12 @@ function BookRows({ rows: given, over, fold: [unfolded, toggle], alone, venueOf,
               const size = r.entries ? r.entries.every(e => e.size != null) ? r.entries.reduce((n, e) => n + e.size!, 0) : null : r.size;
               return (
                 <div key={r.key}>
-                  <button type="button" onPointerEnter={() => over || warmRow(c, !!orders)} onFocus={() => over || warmRow(c, !!orders)} aria-expanded={active} onClick={() => setPicked(active ? undefined : r.key)}
-                    className={`${layout} min-h-14 py-2.5 text-xs tabular-nums hover:bg-secondary/40 sm:text-sm ${active ? "bg-secondary/50" : ""}`}>
+                  <button type="button" onPointerEnter={() => over || warmRow(c, !!orders)} onFocus={() => over || warmRow(c, !!orders)} aria-expanded={active} onClick={(e) => {
+                      // Touch browsers need not focus a tapped button. Associate the expansion with this row.
+                      if (!active) e.currentTarget.focus({ preventScroll: true });
+                      setPicked(active ? undefined : r.key);
+                    }}
+                    className={`${layout} min-h-14 py-1.5 sm:py-2 text-xs tabular-nums hover:bg-secondary/40 sm:text-sm ${active ? "bg-secondary/50" : ""}`}>
                     <span className="flex min-w-0 items-center gap-2 text-left">
                       <SymbolIcon symbol={r.market} size={22}/>
                       <span className="min-w-0">
@@ -220,7 +227,7 @@ function BookRows({ rows: given, over, fold: [unfolded, toggle], alone, venueOf,
                           <Link className={`${link} ml-auto`} href={p.href}>{over ? "View" : "Manage"}</Link>
                         </div>)}
                       </div>}
-                      <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                         <CoachLinks journalIds={journalIds(r)}/>
                         {orders && r.entries?.map((e,i) => <span key={e.key}>Entry{r.entries!.length > 1 && " " + (i+1)} <EntryGap entry={e.price} mark={r.mark}/></span>)}
                         {r.average != null && <span title="Average entry if all of them fill">Avg {number(r.average)}</span>}
@@ -239,7 +246,8 @@ function BookRows({ rows: given, over, fold: [unfolded, toggle], alone, venueOf,
               );
             })}
           </div>
-          {over && rows.length > most && <button type="button" onClick={() => setMost(most + 2 * PAGE)} className="w-full border-t border-border px-4 py-2.5 text-xs text-muted-foreground hover:bg-secondary/40 hover:text-foreground">Show more</button>}
+          {over && rows.length > most && <button type="button" onClick={() => setMost(most + 2 * PAGE)} className="flex min-h-11 w-full items-center justify-center gap-1.5 border-t border-border px-4 text-[13px] font-medium text-primary hover:bg-secondary/40">
+            Show {Math.min(2 * PAGE, rows.length - most)} more closed {rows.length - most === 1 ? "trade" : "trades"} <ChevronDown size={14}/></button>}
         </>
       )}
     </section>
@@ -508,16 +516,19 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
   usePositionBars(terminal && !isPublic, shown.map(onChart), plans.map(onChart));
   const partial = otherIssues(issues.filter((x) => x !== "Prices" && x !== "Accounts"), !!ownit);
   const old = ownit && ownitAge(ownit);
-  const unsure = old ? issues.filter((x) => x !== OWNIT) : issues;
+  // A named exclusion under a total already explains the missing account.
+  // Keep the separate warning for stale data and for sources outside this filter.
+  const excluded = new Set(loading || unsummed ? [] : sums.flatMap(s => s.missing));
+  const unsure = issues.filter(x => !(old && x === OWNIT) && !excluded.has(x));
   // The journal follows his own Hyperliquid accounts by their wallets.
   const venueOf = (account: string): Logo | null =>
     account === "Propr" ? "propr" : account === OWNIT ? "ownit" : account === COACHES_HL || settings.some((a) => a.wallet && a.name === account) ? "hyperliquid" : null;
   const props = { alone, venueOf, filter, board, loading, partial, open: terminal ? { account: accounts[0]?.name } : undefined };
   if (isPublic) return <div className="space-y-4"><h1>Home</h1><p>Account details are hidden in public mode.</p><Link className={link} href="/journal">Journal</Link></div>;
   return (
-    <div className="space-y-5 lg:space-y-7" data-testid="trading-home">
-      <div className={columns}>
-        <div className="min-w-0 space-y-3">
+    <div className="space-y-3 lg:space-y-5" data-testid="trading-home">
+      <div className="grid min-w-0 items-start gap-x-7 gap-y-2 lg:grid-cols-2">
+        <div className="min-w-0 space-y-1 lg:space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h1 className="font-display text-2xl font-semibold">Home</h1>
             <div className="flex items-center gap-4">
@@ -525,15 +536,21 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
               <Link className="inline-flex min-h-9 items-center gap-1 rounded-sm bg-primary px-3 text-[13px] font-semibold text-primary-foreground hover:bg-primary/90" href="/journal/log"><Plus size={15}/>Log trade</Link>
             </div>
           </div>
-          <div role="group" aria-label="Filter positions and orders" className="flex flex-wrap gap-x-4 sm:gap-x-5">
-            {filters.map((f) => <button key={f} type="button" aria-pressed={f === filter} onClick={() => setFilter(f)} className={`min-h-10 border-b-2 text-[13px] font-medium ${f === filter ? "border-primary" : "border-transparent text-muted-foreground hover:text-foreground"}`}>{f}</button>)}
-          </div>
+          <fieldset className="account-filter">
+            <legend className="sr-only">Filter positions and orders</legend>
+            {filters.map(f => (
+              <label key={f}>
+                <input type="radio" name="home-account" value={f} checked={filter === f} onChange={() => setFilter(f)} />
+                <span>{f}</span>
+              </label>
+            ))}
+          </fieldset>
         </div>
         <OpenSums loading={loading || unsummed} sums={sums}/>
       </div>
       <ExecutionHealth board={board}/>
       {old && <p role="status" className="text-xs text-amber-500" data-testid="ownit-age">{old}</p>}
-      {unsure.length > 0 && <p role="status" className="text-xs text-amber-500">Data may be incomplete or out of date for {unsure.join(", ")}.</p>}
+      {unsure.length > 0 && <p role="status" className="text-xs text-amber-500">Missing or stale data · {unsure.join(", ")}</p>}
       <div className={columns}>
         <BookRows rows={open} fold={[openFold[0], () => { if (!charted) setWaitingLeads(false); openFold[1](); }]} picked={openPicked} setPicked={(key) => { if (!charted && !alone) setWaitingLeads(false); setOpenPicked(key); }} {...props}/>
         <BookRows rows={waiting} orders fold={[waitingFold[0], () => { if (!charted) setWaitingLeads(true); waitingFold[1](); }]} picked={waitingPicked} setPicked={(key) => { if (!charted && !alone) setWaitingLeads(true); setWaitingPicked(key); }} first={waitingLeads && (charted || alone)} {...props}/>

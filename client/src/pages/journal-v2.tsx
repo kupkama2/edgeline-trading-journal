@@ -12,10 +12,8 @@ import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   ChevronDown,
-  ClipboardList,
   ClipboardPaste,
   EyeOff,
-  HelpCircle,
   SlidersHorizontal,
 } from "lucide-react";
 import {
@@ -125,7 +123,7 @@ function FiguresStrip({ trades }: { trades: TradeWithTags[] }) {
 
   return (
     <Card className="rounded-none border-x-0 border-y border-border bg-transparent py-3" data-testid="card-figures" data-tour="journal-figures">
-      <div className="grid grid-cols-3 gap-x-2 gap-y-4 sm:grid-cols-6">
+      <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
         <Fig
           label="today"
           value={s.total ? fmtMoney(s.pnl) : "—"}
@@ -168,16 +166,16 @@ function FiguresStrip({ trades }: { trades: TradeWithTags[] }) {
           V1's and without its labels; the working is a click away. */}
       {card.curve.length > 1 && (
         <div className="mt-3" data-testid="v2-curve">
-          <Spark curve={card.curve} up={card.totalR >= 0} className="h-20 w-full" />
+          <Spark curve={card.curve} up={card.totalR >= 0} className="h-12 w-full sm:h-16" />
         </div>
       )}
-      <div className="mt-3 flex items-center justify-between border-t border-border/50 pt-2">
+      <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/50 pt-1">
         <span className="text-[12px] text-muted-foreground">
           {card.count} closed{card.unmeasured > 0 ? ` · ${card.unmeasured} without a stop, so no R` : ""}
         </span>
         <Link
           href="/stats"
-          className="text-[12px] text-foreground/80 underline underline-offset-2 transition-colors hover:text-foreground hover:underline"
+          className="flex min-h-8 shrink-0 items-center text-[12px] text-foreground/80 underline underline-offset-2 transition-colors hover:text-foreground hover:underline"
           data-testid="link-full-scorecard"
         >
           View stats →
@@ -200,12 +198,10 @@ function FiguresStrip({ trades }: { trades: TradeWithTags[] }) {
  */
 function Chip({
   tone,
-  icon: Icon,
   children,
   ...rest
 }: {
   tone: "amber" | "red";
-  icon: typeof HelpCircle;
   children: React.ReactNode;
 } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
   const tones = {
@@ -215,7 +211,7 @@ function Chip({
   return (
     <button
       type="button"
-      className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[12px] font-medium transition-colors ${tones[tone]}`}
+      className={`flex min-h-9 items-center rounded-md border px-2.5 py-1 sm:min-h-8 text-[12px] font-medium transition-colors ${tones[tone]}`}
       {...rest}
     >
       {children}
@@ -249,7 +245,6 @@ export function AttentionRow({
         {owed.length > 0 && (
           <Chip
             tone="amber"
-            icon={HelpCircle}
             onClick={() => setOpen((v) => (v === "owed" ? null : "owed"))}
             aria-expanded={open === "owed"}
             data-testid="chip-owed"
@@ -260,7 +255,6 @@ export function AttentionRow({
         {missing > 0 && (
           <Chip
             tone="amber"
-            icon={ClipboardList}
             onClick={() => setOpen((v) => (v === "health" ? null : "health"))}
             aria-expanded={open === "health"}
             data-testid="chip-health"
@@ -516,7 +510,6 @@ export default function JournalV2() {
           <TradeBody
             trade={t}
             onEdit={() => (setPastedCard(null), setEditingId(t.id))}
-            onCloseTrade={() => (setPastedCard(null), setEditingId(t.id))}
             onResolve={() => setResolving(t)}
             onFill={(kind) => setFilling({ trade: t, kind })}
             onDeleted={() => setOpenId(null)}
@@ -531,14 +524,14 @@ export default function JournalV2() {
     );
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3 sm:space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-xl font-bold tracking-tight">Journal</h1>
         <div className="flex items-center gap-1">
           <Button
             variant="ghost"
             size="sm"
-            className={`h-7 px-2 text-[12px] ${
+            className={`h-9 px-1.5 text-xs sm:h-8 sm:px-2 ${
               filtered ? "text-primary" : "text-muted-foreground"
             }`}
             onClick={() => setFiltersOpen((v) => !v)}
@@ -547,27 +540,28 @@ export default function JournalV2() {
             title={filtered ? "A filter is on — this page is a subset" : "Styles, accounts, sources, book"}
             data-testid="button-toggle-filters"
           >
-            <SlidersHorizontal className="mr-1 h-3 w-3" />
+            <SlidersHorizontal className="hidden sm:block" />
             {filtered ? "Filtered" : "Filter"}
           </Button>
           <Button
             variant="ghost"
             size="sm"
-            className="h-7 px-2 text-[12px] text-muted-foreground"
+            className="h-9 px-1.5 text-xs sm:h-8 sm:px-2 text-muted-foreground"
             onClick={() => setLoggingMissed(true)}
+            aria-label="Log a missed trade"
             data-testid="button-open-missed"
           >
-            <EyeOff className="mr-1 h-3 w-3" />
-            Didn't take
+            <EyeOff className="hidden sm:block" />
+            Missed trade
           </Button>
           <Button
             variant="ghost"
             size="sm"
-            className="h-7 px-2 text-[12px] text-muted-foreground"
+            className="h-9 px-1.5 text-xs sm:h-8 sm:px-2 text-muted-foreground"
             onClick={() => setImporting(true)}
             data-testid="button-open-import"
           >
-            <ClipboardPaste className="mr-1 h-3 w-3" />
+            <ClipboardPaste className="hidden sm:block" />
             Import
           </Button>
         </div>
@@ -628,9 +622,9 @@ export default function JournalV2() {
         </div>
 
         <div className="space-y-2">
-          <div className="flex items-baseline justify-between">
+          <div className="flex items-baseline justify-between gap-3">
             <h2 className="text-sm font-semibold tracking-tight">Open</h2>
-            <span className="font-mono text-[12px] text-muted-foreground" data-testid="text-open-count">
+            <span className="min-w-0 text-right font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]" data-testid="text-open-count">
               {open.length}
               {exposure.trades > 0 && (
                 <>
@@ -736,7 +730,7 @@ export default function JournalV2() {
               <div className="space-y-4">
                 {shown.map((g, i) => (
                   <div key={g.key} data-testid={`day-${g.key}`} data-tour={i === 0 ? "journal-day" : undefined}>
-                    <div className="flex items-baseline gap-2 border-b border-border/50 px-3 pb-1">
+                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 border-b border-border/50 px-3 pb-1">
                       <span className="text-xs font-semibold tracking-tight" data-testid={`day-label-${g.key}`}>
                         {dayLabel(g.date)}
                       </span>
@@ -744,7 +738,7 @@ export default function JournalV2() {
                         {g.trades.length}
                         {g.tilt > 0 ? ` · ${g.tilt} tilt` : ""}
                       </span>
-                      <span className="ml-auto flex items-baseline gap-2 font-mono text-[12px] tabular-nums">
+                      <span className="ml-auto flex flex-wrap items-baseline gap-x-2 gap-y-1 font-mono text-xs tabular-nums">
                         {g.r != null && (
                           <span className={g.r >= 0 ? "text-gain/80" : "text-loss/80"}>
                             {fmtR(g.r)}

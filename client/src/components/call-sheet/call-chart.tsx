@@ -847,7 +847,7 @@ function CallChartNow({
 
   return (
     <div data-testid={testId ?? `call-chart-${symbol}`} className="min-w-0">
-      <div className="mb-1 flex flex-wrap items-center justify-end gap-0.5" role="group" aria-label={`${symbol} chart timeframe`}>
+      <div className="mb-1 flex flex-wrap items-center justify-end gap-0.5 max-sm:[&_button]:min-h-8 max-sm:[&_button]:min-w-8">
         {edit && (
           <span className="mr-auto flex flex-wrap items-center gap-1">
             {edit.lines.map((l) => (
@@ -871,13 +871,15 @@ function CallChartNow({
             ))}
           </span>
         )}
-        {extra && <span className={edit ? "mr-1" : "mr-auto"}>{extra}</span>}
-        {TFS.map((x) => (
-          <button key={x} title={original===x ? "Coach’s chart interval" : undefined} type="button" onClick={() => setTf(x)} aria-pressed={tf === x} className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${tf === x ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"}`}>
-            {x === "1d" ? "1D" : x}{x===original && <span className="text-amber-500" aria-label="Coach’s interval"> ·</span>}
-          </button>
-        ))}
-        <button type="button" onClick={() => setRecenter((n) => n + 1)} title="Back to the latest candles" className="ml-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:text-foreground">
+        {extra && <span className="mr-auto flex min-w-0 flex-wrap items-center gap-1">{extra}</span>}
+        <span className="flex max-w-full flex-wrap items-center gap-0.5" role="group" aria-label={`${symbol} chart timeframe`}>
+          {TFS.map((x) => (
+            <button key={x} title={original===x ? "Coach’s chart interval" : undefined} type="button" onClick={() => setTf(x)} aria-pressed={tf === x} className={`min-h-7 border-b-2 px-1 py-0.5 font-mono text-xs focus-visible:outline-ring sm:px-1.5 ${tf === x ? "border-primary font-medium text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
+              {x === "1d" ? "1D" : x}{x===original && <span className="text-amber-500" aria-label="Coach’s interval"> ·</span>}
+            </button>
+          ))}
+        </span>
+        <button type="button" onClick={() => setRecenter((n) => n + 1)} title="Back to the latest candles" className="ml-1 min-h-7 rounded px-1.5 py-0.5 text-xs font-medium text-muted-foreground hover:text-foreground">
           Recenter
         </button>
       </div>

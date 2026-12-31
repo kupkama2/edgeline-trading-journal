@@ -13,7 +13,7 @@ import { useLayout } from "@/lib/layout";
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { downColor, upColor } from "@/lib/chart-theme";
-import { ChevronDown, ChevronUp, ArrowUpRight } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronUp, ArrowUpRight } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { fmtR } from "@shared/metrics";
 import { callConfidence, confidenceSays } from "@shared/pilot";
@@ -532,17 +532,7 @@ function ResultForm({ t, risk }: { t: CoachTrade; risk: number | null }) {
 let hashMoves = 0;
 if (typeof window !== "undefined") window.addEventListener("hashchange", () => hashMoves++);
 
-/** A trade opens over the page it was clicked on; a click outside it, or Escape, goes back there. */
-function TradeSheet({ onClose, children }: { onClose: () => void; children: ReactNode }) {
-  // Deep links have no originating row. V5 shows normal page content
-  // with a back control, leaving modal behavior to the older layouts.
-  if (useLayout().version === "v5") return <section className="min-w-0">
-    <button type="button" onClick={onClose} className={miniButton}>← Back</button>
-    {children}
-  </section>;
-  return <LegacyTradeSheet onClose={onClose}>{children}</LegacyTradeSheet>;
-}
-
+/** Older layouts open a trade over the page it came from. Escape or an outside click goes back. */
 function LegacyTradeSheet({ onClose, children }: { onClose: () => void; children: ReactNode }) {
   const downOutside = useRef(false);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -617,7 +607,7 @@ export function TradeUnfold({ ctx, t, go, ours, belowChart }: { belowChart?: Rea
   );
 }
 
-function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?: boolean; belowChart?: ReactNode; ctx: CallCtx; t: CoachTrade; go: SectionProps["go"]; ours?: LinkedTrade }) {
+function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline, onBack }: { inline?: boolean; onBack?: () => void; belowChart?: ReactNode; ctx: CallCtx; t: CoachTrade; go: SectionProps["go"]; ours?: LinkedTrade }) {
   const focus = useLayout().version === "v5";
   const { isPublic } = usePublicMode();
   const paper = ours && ours !== true && "paper" in ours ? ours : undefined;
@@ -816,7 +806,7 @@ function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?:
   // With the Terminal, its chart: one chart everywhere. The sheet's own stays for an account without it, or a market no feed has.
   const terminal = useQuery<{ terminal?: boolean }>({ queryKey: ["/api/session"] }).data?.terminal === true;
   const lead = tradeLead(t);
-  // What can be done with the trade: beside its name on its own page, on the chart's bar under a row that names it.
+  // Sheet corrections stay separate from the linked venue's own controls.
   const actions = (
     <>
             <span className="flex overflow-hidden rounded-md border border-border text-[11px]" role="group" aria-label="Kind of position" title={own.horizon ? "Set by you. Click it again to let the coach's words decide." : "Read from the coach's words. Click to set it yourself."}>
@@ -860,16 +850,41 @@ function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?:
   // are available separately, and never on top of a linked position.
   const reading = tradeReading(t);
   const layers = focus && sheetControls && edit && <button type="button" className={miniButton} aria-pressed={editing} onClick={()=>setEditing(!editing)}>Edit sheet</button>;
+  // A deep link has no parent row. Keep its market visible when switching to Pilot or Propr,
+  // but never put the coach's status or confidence beside the result of a linked record.
+  const identity = (!bare || onBack) && !(focus && inline) && (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 sm:gap-x-3">
+      {onBack && (
+        <button type="button" onClick={onBack} aria-label="Back" title="Back"
+          className="inline-flex min-h-9 min-w-9 items-center justify-center gap-1 rounded text-xs text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+          <ArrowLeft size={16} /><span className="max-sm:hidden">Back</span>
+        </button>
+      )}
+      <h2 className="min-w-0 font-display text-2xl font-semibold leading-tight [overflow-wrap:anywhere]">{k || "Trade"}</h2>
+      <SideWord side={t.side} />
+      {!bare && <ResBadge status={t.status} />}
+      <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 sm:gap-x-3">
+        {!bare && <ConfMark c={callConfidence(t)} />}
+        <CoachTag ctx={ctx} id={t.source} className="min-w-0 text-sm [overflow-wrap:anywhere]" />
+        <span className="font-mono text-xs text-muted-foreground">{fmtCallDate(t.date)}</span>
+      </span>
+    </div>
+  );
+  const condition = reading.unread ? "Condition unclear" : reading.conditional ? "Conditional" : null;
+  const triggerText = record === "Coach" && reading.conditional ? cleanCommentary(reading.trigger || reading.check) : "";
+  const headline = lead.given ? cleanCommentary(lead.text) : "";
+  const showHeadline = headline && headline !== triggerText;
   const records = focus && <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+    {identity}
     <div role="group" aria-label="Trade record" className="inline-flex max-w-full flex-wrap rounded-lg border bg-secondary/30 p-0.5">
       {(["Coach","Pilot","Propr","Mine"] as const).filter(name=>!isPublic || name===home || name==="Coach").map(name=>
         <button key={name} type="button" aria-pressed={record===name}
-          className="rounded-md px-2.5 py-1.5 text-xs text-muted-foreground hover:text-foreground aria-pressed:bg-secondary aria-pressed:font-medium aria-pressed:text-foreground"
+          className="rounded-md px-2.5 py-1.5 text-xs text-muted-foreground hover:text-foreground aria-pressed:bg-secondary aria-pressed:font-medium aria-pressed:text-foreground max-sm:min-h-9"
           onClick={()=>{setEditing(false);setPicking(false);setSelected(name);}}>{name}
           {/* Under a row of that record, the row has said it. */}
           {name!==home && linkOf(name) && <span className="block text-[11px] font-normal text-muted-foreground" data-testid={`text-link-${name.toLowerCase()}`}>{LINK_WORD[linkOf(name)!.state]}</span>}</button>)}
     </div>
-    <div className="min-w-0 flex-1 basis-52 text-xs [overflow-wrap:anywhere]" aria-live="polite">
+    <div className={`min-w-0 flex-1 text-xs [overflow-wrap:anywhere] ${automatic || personal || condition || reading.label ? "basis-52" : "basis-28"}`} aria-live="polite">
       {automatic ? <>
         <b>{record==="Pilot" ? "Paper" : venue && !lookup ? "Live" : "Propr record"}</b>
         {lookup ? isPublic ? " · Private" : audit.isError ? " · Record unavailable" : audit.isFetching ? " · Loading…" : !outcome ? " · No linked record" :
@@ -881,13 +896,13 @@ function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?:
       </> : personal ? <>
         {p?.R != null && <><b className={tone(p.R)}>{fmtR(p.R)}</b> · </>}My sheet edits and drawings
         {!!ours && !isPublic && <> · <button type="button" className="text-primary hover:underline" onClick={() => go("traders", `trade:${t.id}`)}>Correct on the call's page</button></>}
-      </> : <>
-        <b>{reading.unread ? "Condition unclear" : reading.conditional ? "Conditional" : t.status === "planned" ? "Waiting" : stLbl}</b>
-        {reading.label && " · "+reading.label}
-        {!t.postId && <span className="text-muted-foreground"> · Source unverified</span>}
-        {(sheet.filledBy === "you" || sheet.keptOpen || sheet.closedBy) && <span className="text-muted-foreground"> · Your changes in Mine</span>}
-        {reading.conditional && (reading.trigger || reading.check) && " · "+cleanCommentary(reading.trigger || reading.check)}
-      </>}
+      </> : <div className="flex flex-wrap gap-x-2 gap-y-1 empty:hidden">
+        {condition ? <b>{condition}</b> : inline && <b>{t.status === "planned" ? "Waiting" : stLbl}</b>}
+        {reading.label && <span>{reading.label}</span>}
+        {!t.postId && <span className="text-muted-foreground">Source unverified</span>}
+        {(sheet.filledBy === "you" || !!sheet.keptOpen || !!sheet.closedBy) && <span className="text-muted-foreground">Your changes in Mine</span>}
+        {triggerText && <span>{triggerText}</span>}
+      </div>}
       {!isPublic && !automatic && <div><TradeVenues id={sheet.id}/>{sheetControls && <LinkJournal key={sheet.id} trade={sheet}/>}</div>}
     </div>
   </div>;
@@ -921,6 +936,12 @@ function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?:
       ...(posted ? [posted] : []),
       ...(closedSec && !tags.some(tag=>tag.at===closedSec) ? [{time:closedSec,color:"#94a3b8",text:t.closedBy ? "Sheet close" : "Closed"}] : []),
     ];
+  const copy = k && (!focus || !automatic) && <CopyForTv ctx={ctx} symbol={k} levels={tvLevels} trades={[!focus || personal ? t : original]} title={coachName(ctx, t.source)} />;
+  const chartTools = <>
+    {layers}
+    {!onBack && copy}
+    {bare && !compact && actions}
+  </>;
   const sheetChart = k ? (
     <CallChart
       key={t.id+record} chartTimeframe={chartTimeframe}
@@ -935,18 +956,12 @@ function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?:
       pick={{ active: picking, onPick: (time, price) => (setPicking(false), setDraft({ at: new Date(time * 1000).toISOString(), price, pct: draft?.pct ?? "" })) }}
       position={position}
       drawings={!focus || coach ? drawings : undefined}
-      extra={
-        <>
-          {layers}
-          {(!focus || !automatic) && <CopyForTv ctx={ctx} symbol={k} levels={tvLevels} trades={[!focus || personal ? t : original]} title={coachName(ctx, t.source)} />}
-          {bare && !compact && actions}
-        </>
-      }
+      extra={chartTools}
     />
   ) : null;
 
   const navigation = !bare && (
-    <nav aria-label="Related calls" className={`flex min-h-9 flex-wrap items-center gap-1.5 [&>button]:min-h-8 ${!focus && !inline ? "pr-11" : ""}`}>
+    <nav aria-label="Related calls" className={`flex min-h-9 flex-wrap items-center gap-1.5 [&>button]:min-h-8 max-sm:[&>button]:min-h-9 ${!focus && !inline ? "pr-11" : ""}`}>
       <button type="button" className={miniButton} onClick={() => go("traders", t.source)} data-testid="button-trade-back">
         ← {coachName(ctx, t.source)}'s record
       </button>
@@ -955,6 +970,7 @@ function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?:
           Open {k} (all calls)
         </button>
       )}
+      {onBack && copy}
     </nav>
   );
   const chart = k && (
@@ -972,13 +988,7 @@ function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?:
           pick={{ active: picking, onPick: (time, price) => (setPicking(false), setDraft({ at: new Date(time * 1000).toISOString(), price, pct: draft?.pct ?? "" })) }}
           position={position}
           drawings={!focus || coach ? drawings : undefined}
-          extra={
-            <>
-              {layers}
-              {(!focus || !automatic) && <CopyForTv ctx={ctx} symbol={k} levels={tvLevels} trades={[!focus || personal ? t : original]} title={coachName(ctx, t.source)} />}
-              {bare && !compact && actions}
-            </>
-          }
+          extra={chartTools}
           fallback={sheetChart}
         />
       ) : (
@@ -989,20 +999,10 @@ function TradeDetail({ ctx, t: sheet, go, ours, belowChart, inline }: { inline?:
   return (
     <div className="min-w-0 space-y-3 break-words" data-testid={`view-coach-trade-${t.id}`}>
       {!focus && navigation}
-      <Card className={bare || (focus && inline) ? "space-y-3 border-0 bg-transparent p-0 shadow-none" : "space-y-3 border-x-0 border-b-0 rounded-none bg-transparent pt-2 sm:pt-3"}>
-        {!bare && !(focus && inline) && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <h2 className="font-display text-2xl font-semibold leading-tight">{k || "Trade"}</h2>
-            <SideWord side={t.side} />
-            <ResBadge status={t.status} />
-            <ConfMark c={callConfidence(t)} />
-            <CoachTag ctx={ctx} id={t.source} className="text-sm" />
-            <span className="font-mono text-xs text-muted-foreground">{fmtCallDate(t.date)}</span>
-          </div>
-        )}
-        {records}
-        {focus && !automatic && (lead.given || lead.invalidation) && <div className="text-sm [overflow-wrap:anywhere]">
-          {lead.given && cleanCommentary(lead.text)}
+      <Card className={bare || focus ? "space-y-2 border-0 bg-transparent p-0 shadow-none" : "space-y-3 border-x-0 border-b-0 rounded-none bg-transparent pt-2 sm:pt-3"}>
+        {focus ? records : identity}
+        {focus && !automatic && (showHeadline || lead.invalidation) && <div className="text-sm [overflow-wrap:anywhere]">
+          {showHeadline && headline}
           {lead.invalidation && <span className="block text-xs text-muted-foreground">Invalid if {cleanCommentary(lead.invalidation)}</span>}
         </div>}
         {!focus && !bare && <TradeLeadCard t={t} />}
@@ -1224,11 +1224,13 @@ export default function TradersSection({ sheet, arg, go }: SectionProps) {
   const rows0 = useMemo(() => (onTrade ? [] : scoredLevels({ calls, candles, hidden, tiers })), [calls, candles, hidden, tiers, onTrade]);
   const fresh = useMemo(() => newTradeIds(sheet.data?.meta.feed as CallFeed | undefined, new Set<string>(sheet.data?.meta.dismissed?.keys ?? [])), [sheet.data]);
 
+  if (shown && focus)
+    return <TradeDetail key={shown.id} ctx={ctx} t={shown} go={go} onBack={closeTrade} />;
   if (shown)
     return (
-      <TradeSheet onClose={closeTrade} key={shown.id}>
+      <LegacyTradeSheet onClose={closeTrade} key={shown.id}>
         <TradeDetail ctx={ctx} t={shown} go={go} />
-      </TradeSheet>
+      </LegacyTradeSheet>
     );
 
   const tr0 = ctx.trades.filter((t) => !isHidden(ctx, t.source));

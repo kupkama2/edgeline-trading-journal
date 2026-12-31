@@ -23,6 +23,7 @@ import { silentChannels, type ChannelMap, type IntakeMeta } from "@shared/call-s
 import { CoachPicker, EventsStrip, JumpBar, WalkBar, useCallPage } from "@/components/call-sheet/chrome";
 import { fmtDay } from "@/components/call-sheet/bits";
 import { AddPost } from "@/components/call-sheet/add-post";
+import { ChevronDown, Search } from "lucide-react";
 
 const TABS = [
   { id: "pilot", label: "Pilot" },
@@ -196,14 +197,19 @@ export default function CallSheetPage() {
   const urlTab: TabId = TABS.some((t) => t.id === params?.tab) ? (params?.tab as TabId) : "pilot";
   const urlArg = params?.arg ? decodeURIComponent(params.arg) : null;
   // A trade opens over the page it was clicked on, so that page stays underneath it.
-  const tradeUrl = !focus && urlTab === "traders" && !!urlArg?.startsWith("trade:");
-  const tradeOpen = tradeUrl && sheet.ctx.trades.some((t) => t.id === urlArg?.slice(6));
+  const tradeUrl = urlTab === "traders" && !!urlArg?.startsWith("trade:");
+  const matched = tradeUrl && sheet.ctx.trades.some((t) => t.id === urlArg?.slice(6));
+  const tradeOpen = !focus && matched;
+  const tradePage = focus && matched;
   const under = useRef<{ tab: TabId; arg: string | null }>({ tab: "desk", arg: null });
   // A trade that is no longer on the sheet falls through to the traders page, which says so.
-  if (!tradeUrl || (!tradeOpen && !sheet.loading)) under.current = { tab: urlTab, arg: urlArg };
+  if (focus || !tradeUrl || (!tradeOpen && !sheet.loading)) under.current = { tab: urlTab, arg: urlArg };
   const { tab, arg } = under.current;
   const tracking = focus && tracked(tab);
   const tabs = useRef<HTMLDivElement>(null);
+  const toolsButton = useRef<HTMLButtonElement>(null);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  useEffect(() => setToolsOpen(false), [tab, arg]);
   const go = (t: TabId, a?: string | null) => navigate(`/calls/${t}${a ? `/${encodeURIComponent(a)}` : ""}`);
   const feed = sheet.data?.meta.feed as { lastRunAt?: string | number; lastChangeAt?: string | number } | undefined;
   const prices = sheet.prices;
@@ -230,13 +236,16 @@ export default function CallSheetPage() {
         const input = document.getElementById("calls-search");
         if (input) {
           e.preventDefault();
-          input.focus();
+          if (tradePage && !toolsOpen) {
+            setToolsOpen(true);
+            requestAnimationFrame(() => input.focus());
+          } else input.focus();
         }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [navigate, tab, visibleTabs]);
+  }, [navigate, tab, visibleTabs, tradePage, toolsOpen]);
   // The hourly reading should never be more than a couple of hours old: past that, say so plainly.
   // Intake timestamps also advance on idle polls and reader heartbeats.
   const intake = sheet.data?.meta.intake as IntakeMeta | undefined;
@@ -249,9 +258,14 @@ export default function CallSheetPage() {
   const quiet = intake ? silentChannels(intake, ((sheet.data?.meta.channels as { channels?: ChannelMap } | undefined)?.channels ?? {}), Date.now()) : [];
   const stale = readingLate(sheet.data?.meta, Date.now());
   const Section = { desk: DeskSection, symbols: SymbolsSection, coaches: CoachesSection, videos: VideosSection, traders: TradersSection, pilot: PilotSection, propr: ProprSection, hyperliquid: HlCoachSection, accounts: AccountsSection }[tab];
+  const sheetActions = <>
+    <AddPost sources={sheet.ctx.sources} />
+    {!tracking && <CopyIndicator />}
+  </>;
+  const health = !tracking && <IntakeHealth beat={Object.values(intake?.tabs ?? {}).map(t => t.seenAt).sort().at(-1)} />;
 
   return (
-    <div className="mx-auto w-full max-w-[1500px] space-y-4" data-testid="page-call-sheet">
+    <div className={`mx-auto w-full max-w-[1500px] ${tradePage ? "space-y-2" : "space-y-4"}`} data-testid="page-call-sheet">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h1 className="mr-auto">{tracking ? TABS.find((t) => t.id === tab)!.label : "Call sheet"}</h1>
         {/* When each half last ran, so a quiet page is told apart from a stopped one. */}
@@ -264,8 +278,13 @@ export default function CallSheetPage() {
           Prices {prices ? `${ago(prices.at)}${prices.failed.length ? ` (no feed: ${prices.failed.join(", ")})` : ""}` : prices === null ? "not read yet" : "…"}
         </p>
         {sheet.data?.copy && (tracking ? <CallAlertsSwitch /> : <RefreshNow copy={sheet.data.copy} />)}
-        <AddPost sources={sheet.ctx.sources} />
-        {!tracking && <CopyIndicator />}
+        {tradePage ? (
+          <button type="button" ref={toolsButton} aria-expanded={toolsOpen} aria-controls="trade-sheet-tools"
+            className="flex min-h-9 items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground aria-expanded:text-foreground"
+            onClick={() => setToolsOpen(!toolsOpen)}>
+            <Search size={14} /> Search &amp; tools <ChevronDown size={14} className={toolsOpen ? "rotate-180" : ""} />
+          </button>
+        ) : sheetActions}
         {intake?.counts && (intake.counts.new || intake.counts.failed || intake.counts.unassigned) ? (
           <p className="w-full text-[11px] text-muted-foreground sm:w-auto" data-testid="text-call-intake" title="Posts the intake holds: waiting to be read, failed after its tries, or from a channel with no coach mapped">
             intake: new {intake.counts.new ?? 0} · <span className={intake.counts.failed ? "text-loss" : ""}>failed {intake.counts.failed ?? 0}</span> · unassigned {intake.counts.unassigned ?? 0}
@@ -277,8 +296,23 @@ export default function CallSheetPage() {
             {quiet.length > 4 ? ` · +${quiet.length - 4}` : ""}
           </p>
         )}
-        {!tracking && <IntakeHealth beat={Object.values(intake?.tabs ?? {}).map(t => t.seenAt).sort().at(-1)} />}
+        {!tradePage && health}
       </header>
+      {/* Keep the search mounted for the / shortcut. A trade has its own date and symbol. */}
+      {tradePage && (
+        <div id="trade-sheet-tools" hidden={!toolsOpen} className="space-y-2 border-y border-border py-2"
+          onKeyDown={e => {
+            if (e.key !== "Escape" || e.defaultPrevented || e.nativeEvent.isComposing || (e.target as HTMLElement).closest('[role="dialog"]')) return;
+            e.preventDefault();
+            setToolsOpen(false);
+            toolsButton.current?.focus();
+          }}>
+          <JumpBar sheet={sheet} page={page} go={go} tab="traders" arg={arg} />
+          <div className="flex flex-wrap items-center gap-2 max-sm:[&_button]:min-h-9">{sheetActions}</div>
+          {/* Unmount on collapse so IntakeHealth stops any replay after its current post. */}
+          {toolsOpen && health}
+        </div>
+      )}
       {!tracking && <div ref={tabs} className="section-tabs relative" role="tablist" aria-label="Call sheet sections">
         {visibleTabs.map((t) => (
           <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} tabIndex={tab === t.id ? 0 : -1} onClick={() => go(t.id)} className="whitespace-nowrap" data-testid={`tab-calls-${t.id}`}>
@@ -308,7 +342,7 @@ export default function CallSheetPage() {
         </>
       ) : (
         <>
-          {!tracked(tab) && tab !== "videos" && <JumpBar sheet={sheet} page={page} go={go} tab={tab} arg={arg} />}
+          {!tradePage && !tracked(tab) && tab !== "videos" && <JumpBar sheet={sheet} page={page} go={go} tab={tab} arg={arg} />}
           {/* As on the old page: the day's events on the desk and the symbols; what is new, prices near a level and the running trades on the desk alone. */}
           {(tab === "desk" || tab === "symbols") && <EventsStrip sheet={sheet} page={page} />}
           {/* Who counts and who gives the day's levels: set where the coaches are. */}

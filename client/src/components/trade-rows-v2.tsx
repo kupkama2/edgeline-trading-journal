@@ -618,25 +618,27 @@ export function OpenTradeRowV2({
       </span>
 
       {/* The two that move. Same widths as a closed row's. */}
-      <span
-        className={`min-w-16 shrink-0 text-right font-mono text-sm font-bold tabular-nums max-sm:ml-auto max-sm:min-w-0 ${tone}`}
-        data-testid={`row-v2-standing-${t.id}`}
-      >
-        {fmtR(standing?.currentR)}
-      </span>
-      <span
-        className={`min-w-20 shrink-0 text-right font-mono text-xs tabular-nums max-sm:min-w-0 ${toneDim}`}
-        title={
-          standing == null || note == null
-            ? "No live price for this one — nothing is quoting it here"
-            : note.title
-        }
-        /* Not "row-v2-open-pnl": that prefix collides with the row's own
-           "row-v2-open-<id>", so a selector for open rows picked up their
-           money cells too. */
-        data-testid={`v2-open-pnl-${t.id}`}
-      >
-        {fmtMoney(part(standing?.pnl))}
+      <span className="contents max-sm:ml-auto max-sm:flex max-sm:max-w-full max-sm:flex-wrap max-sm:justify-end max-sm:gap-x-2">
+        <span
+          className={`min-w-16 shrink-0 text-right font-mono text-sm font-bold tabular-nums max-sm:min-w-0 ${tone}`}
+          data-testid={`row-v2-standing-${t.id}`}
+        >
+          {fmtR(standing?.currentR)}
+        </span>
+        <span
+          className={`min-w-20 shrink-0 text-right font-mono text-xs tabular-nums max-sm:min-w-0 ${toneDim}`}
+          title={
+            standing == null || note == null
+              ? "No live price for this one — nothing is quoting it here"
+              : note.title
+          }
+          /* Not "row-v2-open-pnl": that prefix collides with the row's own
+             "row-v2-open-<id>", so a selector for open rows picked up their
+             money cells too. */
+          data-testid={`v2-open-pnl-${t.id}`}
+        >
+          {fmtMoney(part(standing?.pnl))}
+        </span>
       </span>
     </div>
   );

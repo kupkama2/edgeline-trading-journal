@@ -374,7 +374,7 @@ export function TradeChart({
   const candles = replaying ? data.candles ?? NO_BARS : live;
 
   return (
-    <Card className="border-card-border bg-card p-4" data-testid="trade-chart">
+    <Card className="min-w-0 border-card-border bg-card p-2 sm:p-4" data-testid="trade-chart">
       <div className="mb-2 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
         <span className="font-mono text-foreground/80">{data.pair}</span>
         {/* Which book, because a perp and its spot pair are different prices
@@ -428,7 +428,7 @@ export function TradeChart({
         {tf === "auto" && data.interval && <span>{data.interval} candles</span>}
         {isFetching && <span data-testid="chart-refetching">…</span>}
 
-        <div className="ml-auto flex items-center gap-1" data-testid="chart-timeframes">
+        <div className="ml-auto flex flex-wrap items-center gap-1 max-sm:w-full sm:[&>button]:min-h-7 max-sm:[&>button]:min-h-8 max-sm:[&>button]:grow max-sm:[&>button]:px-1" data-testid="chart-timeframes">
           {TIMEFRAMES.map((f) => (
             <button
               key={f.id}
@@ -443,8 +443,8 @@ export function TradeChart({
           ))}
           {/* The trade as it was lived: bar by bar, pausing on each decision. Not for a scalp, which has no path of its own. */}
           {!trade.scalp && candles.length > 0 && !replaying && (
-            <button type="button" onClick={replay.start} className={`${pill(false)} ml-1 flex items-center gap-1`} data-testid="button-replay">
-              <Play className="h-2.5 w-2.5" /> Replay
+            <button type="button" onClick={replay.start} className={`${pill(false)} flex items-center justify-center gap-1 sm:ml-1`} data-testid="button-replay">
+              <Play className="hidden h-2.5 w-2.5 sm:block" /> Replay
             </button>
           )}
         </div>

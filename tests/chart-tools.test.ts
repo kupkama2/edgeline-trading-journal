@@ -1,7 +1,7 @@
 /** The drawing tools' own rules: what a drawn trade says, how a chart opens, what is remembered, whose tools the buttons work. */
 import { describe, expect, it } from "vitest";
 import { plainLabel } from "@/components/chart-drawings";
-import { addToolHost, firstToolHost } from "@/lib/favorites";
+import { addToolHost, barPosition, firstToolHost } from "@/lib/favorites";
 import { drawModeOf } from "@/lib/draw-tools";
 import { latestBars } from "@/lib/price-view";
 
@@ -42,6 +42,22 @@ describe("the magnet and keep drawing", () => {
 });
 
 describe("the undo buttons and the floating bar", () => {
+  it("places favourites below Market Read only when the two would overlap", () => {
+    const bar = { width: 285, height: 34 };
+    const chart = { width: 744, height: 500 };
+    expect(barPosition(chart, bar, null, true).y).toBeGreaterThan(105);
+    expect(barPosition(chart, bar, null, false).y).toBe(60);
+    expect(barPosition({ ...chart, width: 1000 }, bar, null, true).y).toBe(60);
+  });
+
+  it("fits the full bar after a resize and restores the preferred position when there is room", () => {
+    const bar = { width: 301, height: 38 };
+    const saved = { x: 490, y: 412 };
+    expect(barPosition({ width: 320, height: 340 }, bar, saved, true)).toEqual({ x: 19, y: 302 });
+    expect(barPosition({ width: 900, height: 520 }, bar, saved, true)).toEqual({ x: 490, y: 412 });
+    expect(barPosition({ width: 290, height: 340 }, bar, { x: 30, y: -40 }, false)).toEqual({ x: 0, y: 0 });
+  });
+
   const chart = () => ({ tool: () => null, setTool: () => {}, on: () => () => {} });
   it("work the chart the pointer was last on, and another when that one goes", () => {
     const [a, b] = [chart(), chart()];

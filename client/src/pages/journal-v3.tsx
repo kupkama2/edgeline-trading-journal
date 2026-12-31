@@ -212,12 +212,12 @@ export default function JournalV3() {
   }, [order, selected, next, navigate, focus, path]);
 
   const editTrade = (t: TradeWithTags) => navigate(`/trade/${t.id}/edit`);
-  const chip = (id: Show, label: string) => (
+  const listFilter = (id: Show, label: string) => (
     <button
       type="button"
       onClick={() => setShow(id)}
       aria-pressed={show === id}
-      className={`h-8 rounded-md border px-2.5 text-xs transition-colors ${show === id ? "border-primary/60 bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:text-foreground"}`}
+      className={`-mb-px min-h-10 border-b-2 px-1 text-xs font-medium transition-colors sm:px-2 ${show === id ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
       data-testid={`journal-show-${id}`}
     >
       {label}
@@ -226,45 +226,55 @@ export default function JournalV3() {
 
   const extraTools = (
     <>
-      <Button variant="ghost" size="sm" className="h-8 px-2 text-xs text-muted-foreground" onClick={() => setLoggingMissed(true)} data-testid="button-open-missed">
-        <EyeOff className="mr-1 h-3 w-3" />
-        Didn't take
+      <Button variant="ghost" size="sm" className="h-9 px-1.5 text-xs sm:h-8 sm:px-2 text-muted-foreground" onClick={() => setLoggingMissed(true)} aria-label="Log a missed trade" data-testid="button-open-missed">
+        <EyeOff className="hidden sm:block" />
+        Missed trade
       </Button>
-      <Button variant="ghost" size="sm" className="h-8 px-2 text-xs text-muted-foreground" onClick={() => setImporting(true)} data-testid="button-open-import">
-        <ClipboardPaste className="mr-1 h-3 w-3" />
+      <Button variant="ghost" size="sm" className="h-9 px-1.5 text-xs sm:h-8 sm:px-2 text-muted-foreground" onClick={() => setImporting(true)} data-testid="button-open-import">
+        <ClipboardPaste className="hidden sm:block" />
         Import
       </Button>
     </>
   );
+  const paneAction = "min-h-9 min-w-8 font-medium text-foreground underline-offset-2 hover:underline sm:min-h-8";
   const journalActions = selectedTrade && (
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            {/* The row of a pair stands for both legs; the chart and these actions are one leg's. */}
-            {(!focus || selectedTrade.pairId) && <h2 className="text-base font-bold">
-              {selectedTrade.symbol} <span className="font-normal text-muted-foreground">{selectedTrade.direction}</span>{" "}
-              <span className="text-[11px] font-normal text-muted-foreground">
-                {selectedTrade.status === "closed" ? (isReviewed(selectedTrade) ? "reviewed" : "not reviewed yet") : selectedTrade.status}
-              </span>
-            </h2>}
-            <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs [&>button]:min-h-8">
-              {!focus && <button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => focusRow(selectedTrade.id)} data-testid="pane-back">
-                ↑ Back to row
-              </button>}
-              {selectedTrade.status === "open" && (
-                <>
-                  <button type="button" className="text-sky-400 underline-offset-2 hover:underline" onClick={() => setFilling({ trade: selectedTrade, kind: "partial" })} data-testid="pane-take">
-                    Take partial
-                  </button>
-                  <button type="button" className="text-sky-400 underline-offset-2 hover:underline" onClick={() => editTrade(selectedTrade)} data-testid="pane-close">
-                    Close or edit
-                  </button>
-                </>
-              )}
-              {focus && selectedTrade.status === "closed" && <button type="button" className="mr-3 text-primary hover:underline" onClick={()=>editTrade(selectedTrade)}>Edit record</button>}
-              <Link href={`/trade/${selectedTrade.id}`} className="text-sky-400 underline-offset-2 hover:underline" data-testid="pane-open">
-                Open the trade
-              </Link>
-            </span>
-          </div>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* A pair shares a row but the actions here apply to the selected leg. */}
+      {(!focus || selectedTrade.pairId) && (
+        <h2 className="min-w-0 text-base font-bold [overflow-wrap:anywhere]">
+          {selectedTrade.symbol} <span className="font-normal text-muted-foreground">{selectedTrade.direction}</span>{" "}
+          <span className="text-[11px] font-normal text-muted-foreground">
+            {selectedTrade.status === "closed" ? (isReviewed(selectedTrade) ? "reviewed" : "not reviewed yet") : selectedTrade.status}
+          </span>
+        </h2>
+      )}
+      <div role="group" aria-label="Trade actions" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs max-sm:w-full">
+        {!focus && (
+          <button type="button" className="min-h-9 text-muted-foreground hover:text-foreground sm:min-h-8" onClick={() => focusRow(selectedTrade.id)} data-testid="pane-back">
+            ↑ Back to row
+          </button>
+        )}
+        {selectedTrade.status === "open" && (
+          <>
+            <button type="button" className={paneAction} aria-label="Take partial" onClick={() => setFilling({ trade: selectedTrade, kind: "partial" })} data-testid="pane-take">
+              Take<span className="hidden sm:inline"> partial</span>
+            </button>
+            <button type="button" className={paneAction} onClick={() => setFilling({ trade: selectedTrade, kind: "add" })} data-testid="pane-add">
+              Add
+            </button>
+            <button type="button" className={paneAction} onClick={() => editTrade(selectedTrade)} data-testid="pane-close">
+              Close or edit
+            </button>
+          </>
+        )}
+        {focus && selectedTrade.status === "closed" && (
+          <button type="button" className={paneAction} onClick={() => editTrade(selectedTrade)}>Edit record</button>
+        )}
+        <Link href={`/trade/${selectedTrade.id}`} className="ml-auto inline-flex min-h-9 items-center rounded-md border border-border px-2 font-medium hover:bg-secondary sm:min-h-8" data-testid="pane-open">
+          Open trade
+        </Link>
+      </div>
+    </div>
   );
   const detail = selectedTrade && (
     <Card
@@ -294,8 +304,8 @@ export default function JournalV3() {
             {unreviewed.length === 0 ? "All trades reviewed." : `${closed.length - unreviewed.length} of ${closed.length} reviewed`}
           </span>
           {next != null && (
-            <Button size="sm" variant="outline" className="h-8" onClick={goNext} data-testid="pane-next">
-              Next to review <span className="ml-2 font-mono text-[11px] text-muted-foreground">]</span>
+            <Button size="sm" variant="outline" className="h-9 sm:h-8" onClick={goNext} data-testid="pane-next">
+              Next to review <span className="ml-2 hidden font-mono text-[11px] text-muted-foreground sm:inline">]</span>
             </Button>
           )}
         </div>
@@ -309,21 +319,21 @@ export default function JournalV3() {
   );
 
   return (
-    <div className="space-y-4" data-testid="page-journal-v3">
+    <div className="space-y-3 sm:space-y-4" data-testid="page-journal-v3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-baseline gap-x-3">
           <h1 className="text-xl font-bold tracking-tight">Journal</h1>
-          {!focus && <span className="hidden font-mono text-[11px] text-muted-foreground md:inline">J K move · Enter opens · ] next to review · N full form</span>}
+          {!focus && <span className="hidden font-mono text-[11px] text-muted-foreground lg:inline">J K move · Enter opens · ] next to review · N full form</span>}
         </div>
         <div className="flex items-center gap-1">
-          <Button variant="ghost" size="sm" className={`h-8 px-2 text-xs ${filtered ? "text-primary" : "text-muted-foreground"}`} onClick={() => setFiltersOpen((x) => !x)} aria-expanded={filtersOpen} data-testid="button-toggle-filters">
-            <SlidersHorizontal className="mr-1 h-3 w-3" />
+          <Button variant="ghost" size="sm" className={`h-9 px-1.5 text-xs sm:h-8 sm:px-2 ${filtered ? "text-primary" : "text-muted-foreground"}`} onClick={() => setFiltersOpen((x) => !x)} aria-expanded={filtersOpen} data-testid="button-toggle-filters">
+            <SlidersHorizontal className="hidden sm:block" />
             {filtered ? "Filtered" : "Filter"}
           </Button>
           {focus ? (
             <>
-              <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" aria-expanded={tools} onClick={() => setTools(!tools)}>More</Button>
-              <Button size="sm" className="h-8 text-xs" aria-expanded={logging} onClick={() => setLogging(!logging)}>{logging ? "Hide form" : "+ Log trade"}</Button>
+              <Button variant="ghost" size="sm" className="h-9 px-1.5 text-xs sm:h-8 sm:px-2" aria-expanded={tools} onClick={() => setTools(!tools)}>More</Button>
+              <Button size="sm" className="h-9 px-2 text-xs sm:h-8 sm:px-3" aria-expanded={logging} onClick={() => setLogging(!logging)}>{logging ? "Hide form" : "+ Log trade"}</Button>
             </>
           ) : extraTools}
         </div>
@@ -338,7 +348,7 @@ export default function JournalV3() {
       {(!focus || tools) && <AttentionRow closed={closed} scoped={scoped} feeAccounts={feeAccounts} onOpen={editTrade} />}
 
       <div hidden={focus && !logging}>
-        {focus && <p className="mb-2 text-xs text-muted-foreground">Journal only · No order will be sent.</p>}
+        {focus && <p className="mb-2 text-xs text-muted-foreground">Record a filled trade. No order will be sent.</p>}
         <QuickEntryBar key={entryKey} onLogged={(id) => {
           if (focus) { setShow("all"); setLogging(false); }
           setPicked(id);
@@ -347,21 +357,17 @@ export default function JournalV3() {
 
       <div className="space-y-4">
       {/* ------------------------------- the list ------------------------------ */}
-      <div className="space-y-3" data-testid="journal-list">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {chip("all", focus ? "All trades" : "All")}
-          {(!focus || open.length > 0 || pending.length > 0 || show === "open") && chip("open", `Open ${open.length}`)}
-          {chip("unreviewed", `${focus ? "Needs review" : "Not reviewed"} ${unreviewed.length}`)}
-          <span className="ml-auto font-mono text-xs text-muted-foreground" data-testid="text-open-count">
-            {!focus && `${open.length} open`}
-            {exposure.trades > 0 && (
-              <>
-                {!focus && " · "}
-                {/* Amber, not the loss colour: what the stops would cost, not money lost. */}
-                <span className="font-semibold text-amber-500">{exposure.r.toFixed(2)}R</span> at risk
-              </>
-            )}
-          </span>
+      <div className="space-y-2" data-testid="journal-list">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border sm:gap-x-4">
+          {listFilter("all", "All")}
+          {(!focus || open.length > 0 || pending.length > 0 || show === "open") && listFilter("open", `Open ${open.length}`)}
+          {listFilter("unreviewed", `To review ${unreviewed.length}`)}
+          {exposure.trades > 0 && (
+            <span className="ml-auto whitespace-nowrap py-1 text-xs text-muted-foreground" data-testid="text-open-count">
+              {/* Amber marks risk. The selected list never changes total exposure. */}
+              <span className="font-mono font-semibold text-amber-500">{exposure.r.toFixed(2)}R</span> at risk
+            </span>
+          )}
         </div>
 
         {isLoading ? (
@@ -405,7 +411,7 @@ export default function JournalV3() {
 
             {show !== "unreviewed" && pending.length > 0 && (
               <div className="space-y-1.5">
-                {focus ? <button type="button" onClick={()=>setWaiting(!waiting)} aria-expanded={waiting} className="w-full rounded-md border px-3 py-2 text-left text-xs font-medium text-muted-foreground hover:bg-secondary">
+                {focus ? <button type="button" onClick={()=>setWaiting(!waiting)} aria-expanded={waiting} className="min-h-9 w-full rounded-md border px-3 py-2 text-left text-xs font-medium text-muted-foreground hover:bg-secondary">
                   {waiting ? "▾" : "▸"} Waiting to fill · {pending.length}
                 </button> : <p className="px-0.5 text-xs font-medium text-muted-foreground">Waiting to be filled · {pending.length}</p>}
                 <div className={focus ? "space-y-1.5" : "grid gap-2 [&>*]:min-w-0 md:grid-cols-2"}>
@@ -455,7 +461,7 @@ export default function JournalV3() {
               </div>
             ))}
             {show === "all" && !review.shut && days.length > DAY_PREVIEW && (
-              <button type="button" onClick={() => setAllDays((x) => !x)} className="text-xs text-muted-foreground underline-offset-2 transition-colors hover:text-foreground hover:underline" data-testid="button-show-all-closed">
+              <button type="button" onClick={() => setAllDays((x) => !x)} className="min-h-9 text-xs text-muted-foreground underline-offset-2 transition-colors hover:text-foreground hover:underline" data-testid="button-show-all-closed">
                 {allDays ? `Show only the last ${DAY_PREVIEW} days` : `Show all ${days.length} days`}
               </button>
             )}
