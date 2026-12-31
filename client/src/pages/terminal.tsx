@@ -1,4 +1,4 @@
-import { StudyButton, TerminalUtilities } from "@/components/terminal/chart-controls";
+import { TerminalUtilities } from "@/components/terminal/chart-controls";
 import { MarketStrip } from "@/components/terminal/market-strip";
 import { WatchlistDock } from "@/components/terminal/watchlist-dock";
 import { ChartSpline, ChartNoAxesCombined, ChartCandlestick } from "lucide-react";
@@ -134,7 +134,7 @@ const PANE_BAR = 28;
 /** Index futures, charted a quarter of an hour late from the Call Sheet's source: for reading the coaches' levels, not for execution. */
 const FUTURES = ["ES", "NQ", "YM"];
 
-/** Each indicator's plain icon on the chart's bar: inspect before changing visibility. */
+/** Each indicator's plain icon on the chart's bar: click to toggle, hover for its meaning. */
 const INDICATOR_ICONS: Record<string, LucideIcon> = {
   band: Waves,
   vol: BarChart3,
@@ -693,6 +693,8 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [coach.tickers, chartOnly, rules, hlNames, scanAdded, scanAt],
   );
+  const phoneBar = focusLayout && phone;
+  const [readOpen, setReadOpen] = useState(false);
   const [ind, setInd] = useState<Indicators>(readIndicators);
   const [pinnedLens, pinLens] = useState<Lens | null>(null);
   const [peek, setPeek] = useState<Lens | null>(null);
@@ -713,6 +715,7 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
   };
   const [hiddenTools, setHiddenTools] = useState<Partial<Indicators>>({});
   const flip = (k: keyof Indicators) => {
+    if (phoneBar && k === "read") setReadOpen(!ind.read);
     if (focusLayout && ind[k]) setHiddenTools(prev => ({...prev,[k]:true}));
     setInd((was) => {
       const next = { ...was, [k]: !was[k] };
@@ -726,6 +729,13 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
       }
       return next;
     });
+  };
+  // The phone's Read shortcut can fold the table without disabling the study.
+  // A favourite should reveal that folded table on the very first tap.
+  const readFolded = phoneBar && ind.read && !readOpen;
+  const toggleFavourite = (key: string) => {
+    if (key === "read" && readFolded) setReadOpen(true);
+    else flip(key as keyof Indicators);
   };
   // How far price normally travels today, from the day bars: only below the daily chart, where "today" is a stretch of bars.
   // Daily levels: opens and yesterday's value area, on UTC days, so not for the futures (their session is not a UTC day).
@@ -1417,9 +1427,7 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
   const listOpenRow = useSteady((m: ListMarket) => setSymbol(m.charted));
   const listFold = useSteady(() => foldList(false));
   const listUnfold = useSteady(() => foldList(true));
-  const [readOpen, setReadOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
-  const phoneBar = focusLayout && phone;
   const fullButton = (
     <button
       type="button"
@@ -1868,11 +1876,11 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
                     .filter(([k]) => ind[k] || DEFAULT_INDICATORS[k] || (focusLayout && (hiddenTools[k] || indStash?.[k])))
                     .map(([k, label, title]) => {
                       const Icon = INDICATOR_ICONS[k] ?? Activity;
-                      if (focusLayout) return <StudyButton key={k} testId={`terminal-ind-icon-${k}`} icon={Icon}
-                        label={label} description={title} on={ind[k]} toggle={() => flip(k)}/>;
                       return (
-                        <button key={k} type="button" onClick={() => flip(k)} aria-pressed={ind[k]} title={`${label}: ${title}${ind[k] ? "" : " (hidden)"}`} className={`rounded p-1 transition-colors ${ind[k] ? "text-foreground hover:bg-secondary" : "text-muted-foreground/40 hover:text-foreground"}`} data-testid={`terminal-ind-icon-${k}`}>
-                          <Icon className="h-3.5 w-3.5" />
+                        <button key={k} type="button" onClick={() => flip(k)} aria-pressed={ind[k]}
+                          aria-label={label} title={`${label}: ${title}`}
+                          className="chart-toggle size-7" data-testid={`terminal-ind-icon-${k}`}>
+                          <Icon size={15} aria-hidden />
                         </button>
                       );
                     })}
@@ -1972,8 +1980,8 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
               {candles.length > 0 && (
                 <FloatingBar
                   items={fav.list}
-                  indicators={shownIndicators.map(([k, label, title]) => ({ key: k, label, on: ind[k], description: focusLayout ? title : undefined }))}
-                  onIndicator={(k) => flip(k as keyof Indicators)}
+                  indicators={shownIndicators.map(([k, label]) => ({ key: k, label, on: k === "read" && readFolded ? false : ind[k] }))}
+                  onIndicator={toggleFavourite}
                   interval={interval}
                   onInterval={setInterval_}
                 />

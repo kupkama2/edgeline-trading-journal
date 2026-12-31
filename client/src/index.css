@@ -587,7 +587,7 @@ html[data-scoped] body::after {
     outline: 2px solid hsl(var(--ring));
   }
   @media (hover: hover) {
-    & main :is(button[aria-expanded], [role="button"], summary, button[aria-pressed="false"]):not(:disabled, .border-b-2, [class*="bg-primary"]):hover {
+    & main :is(button[aria-expanded], [role="button"], summary, button[aria-pressed="false"]):not(:disabled, .border-b-2, .chart-toggle, [class*="bg-primary"]):hover {
       background-color: hsl(var(--primary) / .10);
       color: hsl(var(--foreground));
     }
@@ -841,4 +841,19 @@ html[data-scoped] body::after {
     border-bottom: 2px solid hsl(var(--primary));
   }
   & input:focus-visible + span::after { border-bottom: 4px double currentColor; }
+}
+
+/* A visible study has a baseline. Leave its name and the candles unobstructed. */
+.chart-toggle {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  color: hsl(var(--muted-foreground));
+  &:hover, &[aria-pressed="true"] { color: hsl(var(--foreground)); }
+  &[aria-pressed="true"]::after {
+    content: "";
+    position: absolute;
+    inset: auto .375rem 0;
+    border-bottom: 2px solid hsl(var(--primary));
+  }
 }
