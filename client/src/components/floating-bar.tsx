@@ -7,6 +7,7 @@ import { GripVertical } from "lucide-react";
 import { TOOLS } from "@/lib/draw-tools";
 import { barPosition, useToolHost } from "@/lib/favorites";
 import { scopedKey } from "@/lib/scoped-storage";
+import { letGo } from "@/components/terminal/watchlist";
 
 const POS_KEY = () => scopedKey("edgeline.terminal.floating-bar.v1");
 
@@ -28,7 +29,7 @@ export function FloatingBar({
   onInterval,
 }: {
   items: string[];
-  indicators: { key: string; label: string; on: boolean }[];
+  indicators: { key: string; label: string; description?: string; on: boolean }[];
   onIndicator: (key: string) => void;
   interval: string;
   onInterval: (tf: string) => void;
@@ -42,14 +43,14 @@ export function FloatingBar({
 
   const [pos, setPos] = useState(readPos);
   const box = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ dx: number; dy: number; x: number; y: number } | null>(null);
+  const drag = useRef<{ dx: number; dy: number; x: number; y: number; moved?: boolean } | null>(null);
 
   const shown = items
     .map((id) => {
       const [kind, key] = [id.slice(0, id.indexOf(":")), id.slice(id.indexOf(":") + 1)];
       if (kind === "ind") {
         const ind = indicators.find((i) => i.key === key);
-        return ind && { id, kind, key, label: ind.label, on: ind.on };
+        return ind && { id, kind, key, label: ind.label, description: ind.description, on: ind.on };
       }
       if (kind === "tool") {
         const t = TOOLS.find((t) => t.kind === key);
@@ -96,6 +97,7 @@ export function FloatingBar({
     if (!d || !parent || !me) return;
     const { x, y } = barPosition(parent, me, { x: e.clientX - parent.left - d.dx, y: e.clientY - parent.top - d.dy }, readStarred);
     // Moved on the element itself while dragging: a render per pixel is what made it lag.
+    d.moved ||= x !== d.x || y !== d.y;
     d.x = x;
     d.y = y;
     box.current!.style.left = `${x}px`;
@@ -105,6 +107,8 @@ export function FloatingBar({
     const d = drag.current;
     if (!d) return;
     drag.current = null;
+    // A press without a move keeps no place: the bar may be squeezed just now, or never have been moved.
+    if (!d.moved) return;
     setPos({ x: d.x, y: d.y });
     try {
       localStorage.setItem(POS_KEY(), JSON.stringify({ x: d.x, y: d.y }));
@@ -138,13 +142,15 @@ export function FloatingBar({
           <button
             key={s.id}
             type="button"
-            onClick={() => {
+            onClick={(e) => {
+              // Space goes back to the watchlist after a click, not to this button.
+              if (e.detail) letGo();
               if (s.kind === "ind") onIndicator(s.key);
               else if (s.kind === "tool") host?.setTool(tool === s.key ? null : s.key);
               else onInterval(s.key);
             }}
             aria-label={s.label}
-            title={s.kind === "tool" ? s.label : undefined}
+            title={"description" in s ? s.description : s.kind === "tool" ? s.label : undefined}
             aria-pressed={s.on}
             className={`chart-toggle h-8 min-w-8 shrink-0 whitespace-nowrap px-1.5 text-xs font-medium max-sm:h-9 max-sm:min-w-9 ${s.kind === "tf" ? "font-mono" : ""}`}
             data-testid={`floating-${s.id.replace(":", "-")}`}

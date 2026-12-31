@@ -1877,7 +1877,7 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
                     .map(([k, label, title]) => {
                       const Icon = INDICATOR_ICONS[k] ?? Activity;
                       return (
-                        <button key={k} type="button" onClick={() => flip(k)} aria-pressed={ind[k]}
+                        <button key={k} type="button" onClick={(e) => { flip(k); if (e.detail) letGo(); }} aria-pressed={ind[k]}
                           aria-label={label} title={`${label}: ${title}`}
                           className="chart-toggle size-7" data-testid={`terminal-ind-icon-${k}`}>
                           <Icon size={15} aria-hidden />
@@ -1980,7 +1980,7 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
               {candles.length > 0 && (
                 <FloatingBar
                   items={fav.list}
-                  indicators={shownIndicators.map(([k, label]) => ({ key: k, label, on: k === "read" && readFolded ? false : ind[k] }))}
+                  indicators={shownIndicators.map(([k, label, title]) => ({ key: k, label, description: title, on: k === "read" && readFolded ? false : ind[k] }))}
                   onIndicator={toggleFavourite}
                   interval={interval}
                   onInterval={setInterval_}

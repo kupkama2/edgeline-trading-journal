@@ -959,7 +959,7 @@ export function TradeBody({
     : null;
 
   const reviewFlags = (
-    <div role="group" aria-label="Trade classification" className="flex min-w-0 flex-wrap items-center gap-1.5 max-sm:[&>button]:px-1.5 [@media(pointer:coarse)_and_(max-width:639px)]:[&>button>svg]:hidden">
+    <div role="group" aria-label="Trade classification" className={`flex min-w-0 flex-wrap items-center gap-1.5 max-sm:[&>button]:px-1.5 ${COARSE ? "max-sm:[&>button>svg]:hidden" : ""}`}>
       {/* The verdict on the entry, flippable here because this is where a
           trade gets looked at properly.  A word once there is a verdict, and always
           on a touch screen, which has no hover to say what an icon means. */}
