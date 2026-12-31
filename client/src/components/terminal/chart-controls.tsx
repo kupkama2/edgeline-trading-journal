@@ -1,8 +1,6 @@
 import { useState } from "react";
-import { Portal } from "@radix-ui/react-tooltip";
-import { Bell, Eye, EyeOff, Keyboard, type LucideIcon } from "lucide-react";
+import { Bell, Keyboard } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { shortcutList } from "@/lib/chart-keys";
 import { useRules } from "@/lib/terminal-rules";
 import type { AlertFeed } from "@shared/telegram-text";
@@ -10,33 +8,6 @@ import { usePriceAlerts } from "@/lib/terminal-hl";
 import { num } from "@/components/trade-shared";
 
 const tool = "rounded p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-primary";
-export function StudyButton({ label, description, on, toggle, icon: Icon, testId }: {
-  label: string; description: string; on: boolean; toggle: () => void; icon?: LucideIcon; testId: string;
-}) {
-  const EyeIcon = on ? EyeOff : Eye;
-  const detail = <><strong className="font-medium">{label}</strong>
-    <p className="mt-1 text-muted-foreground">{description}</p></>;
-  return <Popover>
-    <Tooltip delayDuration={100}>
-      <TooltipTrigger asChild>
-        <PopoverTrigger asChild>
-          <button type="button" aria-label={label + (on ? " · shown" : " · hidden")} data-testid={testId}
-            className={tool+" relative text-[11px] "+(on ? "text-foreground" : "opacity-60 hover:opacity-100")}>
-            {Icon ? <Icon size={15}/> : label}
-            {!on && <span aria-hidden className="absolute inset-x-0 top-1/2 -rotate-45 border-t border-current"/>}
-          </button>
-        </PopoverTrigger>
-      </TooltipTrigger>
-      <Portal><TooltipContent side="bottom" className="max-w-60 text-xs">{detail}</TooltipContent></Portal>
-    </Tooltip>
-    <PopoverContent className="w-60 p-3 text-xs">
-      {detail}
-      <button type="button" className="mt-2 flex w-full items-center gap-2 rounded bg-secondary px-2 py-1.5 hover:text-primary" onClick={toggle}>
-        <EyeIcon size={14}/>{on ? "Hide" : "Show"} {label}
-      </button>
-    </PopoverContent>
-  </Popover>;
-}
 
 function AlertList({ choose, current }: { choose: (coin: string, feed: AlertFeed) => void; current: string | null }) {
   const prices = usePriceAlerts(), rules = useRules();

@@ -51,6 +51,21 @@ export function useFavourites(): { list: string[]; has: (id: string) => boolean;
   };
 }
 
+type Size = { width: number; height: number };
+
+/** A saved position always wins. Otherwise leave space for the drawing panel,
+ * and for the compact Market Read table (336px wide, 84px from the right).
+ * Reserve it while starred so toggling it never moves the button. */
+export function barPosition(chart: Size, bar: Size, saved: { x: number; y: number } | null, readStarred: boolean) {
+  const x = saved?.x ?? 56;
+  const room = chart.width - x - bar.width;
+  const y = saved?.y ?? (readStarred && room < 336 + 84 + 8 ? 116 : 60);
+  return {
+    x: Math.max(0, Math.min(chart.width - bar.width, x)),
+    y: Math.max(0, Math.min(chart.height - bar.height, y)),
+  };
+}
+
 /* The drawing manager on screen, for the floating bar's tools. */
 type ToolHost = { tool: () => string | null; setTool: (k: any) => void; on: (ev: "tool", f: (k: string | null) => void) => () => void; undo?: () => void; redo?: () => void };
 /* Every chart with drawings on the page; the first is the one last under the pointer, else the first opened. */

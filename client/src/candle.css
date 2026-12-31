@@ -81,7 +81,7 @@
   & [data-layout="focus"] > aside nav a[aria-current="page"] { box-shadow: inset 3px 0 hsl(var(--foreground)); }
   & :is([role="tab"], button)[aria-selected="true"]:not(.bg-primary),
   & [role="radio"][aria-checked="true"]:not(.bg-primary),
-  & button[aria-pressed="true"]:not(.w-full, .block, .bg-primary, :has(> svg:only-child)) {
+  & button[aria-pressed="true"]:not(.chart-toggle, .w-full, .block, .bg-primary, :has(> svg:only-child)) {
     /* What stands on the light keeps its meaning in a darker shade: money, sides, small print. */
     --muted-foreground: 40 4% 34%;
     --link: 224 90% 46%;
@@ -103,7 +103,7 @@
     --bear: var(--loss);
   }
   /* A tool that is on, an icon alone, stays quiet and keeps its own colour: it sits over the chart or in a row. */
-  & button[aria-pressed="true"]:has(> svg:only-child) {
+  & button[aria-pressed="true"]:not(.chart-toggle):has(> svg:only-child) {
     background: hsl(var(--foreground) / .16);
     border-color: transparent;
   }
