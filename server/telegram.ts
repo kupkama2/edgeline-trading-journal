@@ -13,6 +13,9 @@ import { priceAlerts, trades } from "@shared/schema";
 import { TF_MS, alertHit, alertSide, alertText, closeHit, closedText, openedText, wickHit, type AlertCloseTf, type AlertFeed, type ToldTrade } from "@shared/telegram-text";
 import type { CandleDoc } from "@shared/call-sheet";
 import { cut } from "@shared/propr-told";
+import { alertPng, chartRow, planLines, tfSince, LINE, type AlertChart } from "./alert-chart";
+import { parsePricePair } from "@shared/price-pair";
+import { parseTerminalRef } from "@shared/terminal";
 import { accounts, db, onTradeTold } from "./storage";
 import { fetchAllMids, readHlCandles } from "./hyperliquid";
 import { fetchPerpPrice } from "./binance";
@@ -22,8 +25,8 @@ const TOKEN = process.env.TELEGRAM_BOT_TOKEN?.trim() || "";
 const CHAT = process.env.TELEGRAM_CHAT_ID?.trim() || "";
 export const telegramOn = (): boolean => !!TOKEN && !!CHAT;
 
-/** Rows of buttons under a message; a button says `callback_data` back when it is pressed. */
-export type Buttons = { text: string; callback_data: string }[][];
+/** Rows of buttons under a message; a button says `callback_data` back when it is pressed, or opens its `url`. */
+export type Buttons = ({ text: string; callback_data: string } | { text: string; url: string })[][];
 
 /** Everything one message may take, tries and pauses together: the stop guard and the rules wait for it. */
 const SEND_WITHIN_MS = 8_000;
@@ -33,12 +36,15 @@ const AGAIN_AFTER_MS = [500, 1_500, 3_000];
 /**
  * Sends one message. A connection that failed is tried again within the same eight seconds; an answer from
  * Telegram, whatever it says, is final. A connection lost after Telegram took the message sends it twice, which
- * is better than a stop or a fill never told. `sent` is given the message's number, to add to it later.
+ * is better than a stop or a fill never told. `sent` is given the message's number, to add to it later. `chart` is
+ * the market it is about: a link under the words, and its picture put into the same message once they are out.
  */
-export async function sendTelegram(text: string, more: { html?: boolean; buttons?: Buttons; sent?: (id: number) => void } = {}): Promise<boolean> {
+export async function sendTelegram(text: string, more: { html?: boolean; buttons?: Buttons; sent?: (id: number) => void; chart?: AlertChart } = {}): Promise<boolean> {
   if (!telegramOn()) return false;
   const until = Date.now() + SEND_WITHIN_MS;
-  const body = JSON.stringify({ chat_id: CHAT, text: more.html ? cut(text) : text.slice(0, 3500), disable_web_page_preview: true, ...(more.html ? { parse_mode: "HTML" } : {}), ...(more.buttons ? { reply_markup: { inline_keyboard: more.buttons } } : {}) });
+  const buttons: Buttons = [...(more.chart ? chartRow(more.chart) : []), ...(more.buttons ?? [])];
+  const bodyWith = (buttons: Buttons) => JSON.stringify({ chat_id: CHAT, text: more.html ? cut(text) : text.slice(0, 3500), disable_web_page_preview: true, ...(more.html ? { parse_mode: "HTML" } : {}), ...(buttons.length ? { reply_markup: { inline_keyboard: buttons } } : {}) });
+  let body = bodyWith(buttons);
   for (let tries = 0; ; tries++) {
     try {
       const res = await undiciFetch(`https://api.telegram.org/bot${TOKEN}/sendMessage`, {
@@ -48,10 +54,17 @@ export async function sendTelegram(text: string, more: { html?: boolean; buttons
         signal: AbortSignal.timeout(Math.max(1, until - Date.now())),
       });
       if (!res.ok) console.error(`[telegram] HTTP ${res.status}: ${(await res.text().catch(() => "")).slice(0, 200)}`);
-      if (res.ok && more.sent) {
+      // A link Telegram will not have must not cost the words: once more without it.
+      const plain = buttons.map((row) => row.filter((b) => !("url" in b))).filter((row) => row.length);
+      if (res.status === 400 && body !== bodyWith(plain)) {
+        body = bodyWith(plain);
+        continue;
+      }
+      if (res.ok && (more.sent || more.chart)) {
         // It is sent whatever becomes of this: an answer cut short only means nothing is added to it.
         const id = Number(((await res.json().catch(() => null)) as any)?.result?.message_id);
-        if (id > 0) more.sent(id);
+        if (id > 0) more.sent?.(id);
+        if (id > 0 && more.chart) void addPicture(id, text, more.chart, JSON.parse(body).reply_markup).catch((err) => console.error("[telegram] chart:", String(err?.message ?? err).slice(0, 200)));
       }
       return res.ok;
     } catch (err: any) {
@@ -65,6 +78,15 @@ export async function sendTelegram(text: string, more: { html?: boolean; buttons
       return false;
     }
   }
+}
+
+/** The most Telegram takes under a picture. */
+const CAPTION = 1024;
+/** The picture into a message already sent, which does not sound again. Without one, or with too many words for it, the words and the link stand. */
+async function addPicture(id: number, text: string, chart: AlertChart, reply_markup: unknown): Promise<void> {
+  if (text.length > CAPTION) return;
+  const photo = await alertPng(chart);
+  if (photo) await telegramForm("editMessageMedia", { message_id: id, media: { type: "photo", media: "attach://photo", caption: text }, ...(reply_markup ? { reply_markup } : {}) }, { photo });
 }
 
 /** A request that carries pictures: the rest of its fields beside them, objects as JSON. Throws when Telegram says no. */
@@ -90,16 +112,32 @@ async function ownerId(): Promise<number | null | undefined> {
 }
 
 /** A message for the owner about something of theirs (a Terminal rule that fired); others' are not told: the chat is the owner's. */
-export async function tellOwner(userId: number, text: string): Promise<boolean> {
+export async function tellOwner(userId: number, text: string, chart?: AlertChart): Promise<boolean> {
   if (!telegramOn() || (await ownerId()) !== userId) return false;
-  return sendTelegram(text);
+  return sendTelegram(text, { chart });
 }
 
 /** A trade of the owner's that just opened or just ended. Called from the one place trades are written. */
-export function tellTrade(userId: number, what: "opened" | "closed", t: ToldTrade & { id?: number; symbol: string; paper?: boolean | null }): void {
+type Told = ToldTrade & { id?: number; symbol: string; paper?: boolean | null; pricePair?: string | null; terminal?: string | null; externalId?: string | null; entryTime?: string | null };
+/** The journal's trade on its chart; none for one whose market is not known to be charted here (a stock, a contract). */
+export function journalChart(t: Told): AlertChart | undefined {
+  // The tracker's own note of where it trades, else the pair its prices are from; Hyperliquid's main book has no pair written down.
+  const ref = parseTerminalRef(t.terminal ?? null);
+  const pair = parsePricePair(t.pricePair);
+  const on = ref ?? (pair && (pair.venue === "hyperliquid" || pair.market === "futures") ? pair : /^hl(-order)?:/.test(t.externalId ?? "") ? { venue: "hyperliquid", symbol: t.symbol } : null);
+  if (!on) return undefined;
+  const began = Date.parse(t.entryTime ?? "") || null;
+  return {
+    coin: on.symbol,
+    feed: on.venue === "hyperliquid" ? "hyperliquid" : "binance",
+    draw: () => ({ lines: planLines({ entry: t.entryPrice, stop: t.initialStop, target: t.initialTarget }), since: began, entryAt: began }),
+  };
+}
+export function tellTrade(userId: number, what: "opened" | "closed", t: Told): void {
   if (!telegramOn() || t.paper) return;
+  const chart = journalChart(t);
   void ownerId().then((id) => {
-    if (id === userId) void sendTelegram(what === "opened" ? openedText(t) : closedText(t), t.id ? { buttons: [[{ text: `📈 ${t.symbol}`, callback_data: `g:${t.id}` }]] } : {});
+    if (id === userId) void sendTelegram(what === "opened" ? openedText(t) : closedText(t), chart ? { chart } : t.id ? { buttons: [[{ text: `📈 ${t.symbol}`, callback_data: `g:${t.id}` }]] } : {});
   });
 }
 
@@ -253,7 +291,14 @@ export async function checkAlerts(now = Date.now()): Promise<void> {
       if (at == null) continue;
       await db.update(priceAlerts).set({ firedAt: new Date(now).toISOString() }).where(eq(priceAlerts.id, a.id));
       // The chat is the owner's: another member's alert is marked reached, never sent there.
-      await tellOwner(a.userId, alertText({ id: a.id, coin: a.coin, price: a.price, side, text: a.text, closeTf: a.closeTf, feed: a.feed }, Number.isFinite(mid) ? mid : at));
+      const last = Number.isFinite(mid) ? mid : at;
+      const chart: AlertChart = {
+        coin: a.coin,
+        feed: a.feed as AlertFeed,
+        // Back to where it was set, so what it was set on is on the picture; one that waits for a close, in its own candles.
+        draw: () => ({ tf: a.closeTf && a.closeTf in TF_MS ? (a.closeTf as AlertCloseTf) : tfSince(Date.parse(a.createdAt) || null, now), lines: [{ price: a.price, color: LINE.alert, label: a.text.trim().replace(/[–—]/g, "-").slice(0, 24).trim() || "ALERT" }], now: last }),
+      };
+      await tellOwner(a.userId, alertText({ id: a.id, coin: a.coin, price: a.price, side, text: a.text, closeTf: a.closeTf, feed: a.feed }, last), chart);
     }
   } catch (err: any) {
     console.error("[alerts]", String(err?.message ?? err).slice(0, 200));

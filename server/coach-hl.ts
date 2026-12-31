@@ -41,12 +41,14 @@ import { otherReader } from "./propr-other";
 import { open as unseal } from "./secrets";
 import { accounts, callSheetStore, storageFor } from "./storage";
 import { sendTelegram } from "./telegram";
+import { planLines, type AlertChart } from "./alert-chart";
+import { marketChart, tradeOn } from "./propr-told";
 
 const LOCK = 7_205_513;
 export const coachHlOn = () => process.env.COACH_HL !== "off";
 const said = (err: unknown) => String((err as Error)?.message ?? err).slice(0, 200);
 const usd = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(n).toFixed(2)}`;
-const tell = (text: string): void => void sendTelegram(`Hyperliquid coaches: ${text}`).catch(() => false);
+const tell = (text: string, chart?: AlertChart): void => void sendTelegram(`Hyperliquid coaches: ${text}`, { chart }).catch(() => false);
 const same = (a: number, b: number) => Math.abs(a - b) <= Math.abs(b) * 1e-9;
 
 /* --------------------------------- the record -------------------------------- */
@@ -238,8 +240,8 @@ function settle(x: Ctx, t: HlTrade, ok: boolean, why = ""): void {
     if (!ok) {
       const how = /immediately match|iocCancel/i.test(why) ? UNFILLED : `refused: ${why}`;
       Object.assign(t, { state: "done", how, closedAt: now, pnl: 0 });
-      if (how !== UNFILLED) tell(`${name} was refused: ${why}`);
-    } else if (t.hl.full) tell(`${name} goes out at ${usd(t.ticket.risk)} risk, not ${usd(t.hl.full)}: the money in Coaches covers no more.`);
+      if (how !== UNFILLED) tell(`${name} was refused: ${why}`, marketChart(t));
+    } else if (t.hl.full) tell(`${name} goes out at ${usd(t.ticket.risk)} risk, not ${usd(t.hl.full)}: the money in Coaches covers no more.`, marketChart(t));
     return;
   }
   if (op.kind === "part") {
@@ -248,7 +250,7 @@ function settle(x: Ctx, t: HlTrade, ok: boolean, why = ""): void {
     if (why === NEVER) t.rungs = t.rungs?.filter((r) => r.id !== op.cloid);
     else {
       (t.hl.parts ??= {})[op.cloid] = { filled: false, cum: 0 };
-      tell(`${name}: one of the orders in the zone was refused (${why}). The rest stands.`);
+      tell(`${name}: one of the orders in the zone was refused (${why}). The rest stands.`, marketChart(t));
     }
     return;
   }
@@ -267,10 +269,10 @@ function settle(x: Ctx, t: HlTrade, ok: boolean, why = ""): void {
         const { stop: _, ...rest } = t.mine;
         t.mine = rest;
       }
-      tell(`${name}: Hyperliquid refused a stop at ${hlWire(op.price!)} (${why}). It stays at ${hlWire(t.stop)}.`);
+      tell(`${name}: Hyperliquid refused a stop at ${hlWire(op.price!)} (${why}). It stays at ${hlWire(t.stop)}.`, marketChart(t));
       return;
     }
-    if (no === 1) tell(`${name}: its stop was refused (${why}). Trying again.`);
+    if (no === 1) tell(`${name}: its stop was refused (${why}). Trying again.`, marketChart(t));
     // Three times, and nothing holds it: it is closed.
     if (no >= 3) t.how = "its stop was refused";
   } else if (op.kind === "target") {
@@ -278,19 +280,19 @@ function settle(x: Ctx, t: HlTrade, ok: boolean, why = ""): void {
     else if (no >= 3) {
       t.hl.tpNo = op.price;
       t.hl.no!.target = 0;
-      tell(`${name}: Hyperliquid refused the target at ${hlWire(op.price!)}. Its stop stays.`);
+      tell(`${name}: Hyperliquid refused the target at ${hlWire(op.price!)}. Its stop stays.`, marketChart(t));
     }
   } else if (op.kind === "reduce") {
     if (ok || no >= FIRST_TRIES) {
       t.took.push(op.at!);
       t.tookAt = now;
       if (ok && op.even != null) t.even = op.even;
-      if (!ok) tell(`${name}: a part could not be taken off (${why}). All of it stays on.`);
+      if (!ok) tell(`${name}: a part could not be taken off (${why}). All of it stays on.`, marketChart(t));
       t.hl.no!.reduce = 0;
     }
   } else if (op.kind === "close") {
     if (ok) t.closeSent = { at: now };
-    else if (no === 3) tell(`${name}: it cannot be closed (${why}). Close it by hand in Hyperliquid, sub-account Coaches.`);
+    else if (no === 3) tell(`${name}: it cannot be closed (${why}). Close it by hand in Hyperliquid, sub-account Coaches.`, marketChart(t));
   }
 }
 
@@ -419,7 +421,7 @@ async function follow(x: Ctx, t: HlTrade, his: CoachTrade | null, call: CoachTra
     if (cum > 0) added++;
   }
   if (t.rungs) {
-    if (added > (t.added ?? 0) && t.state === "open") tell(`${name} added to, ${added + 1} of ${t.ticket.rungs!.length + 1} parts in`);
+    if (added > (t.added ?? 0) && t.state === "open") tell(`${name} added to, ${added + 1} of ${t.ticket.rungs!.length + 1} parts in`, tradeOn(t));
     t.added = Math.max(t.added ?? 0, added);
   }
   let pos = x.acct.positions.find((p) => p.base === coin && p.positionSide === side) ?? null;
@@ -429,7 +431,7 @@ async function follow(x: Ctx, t: HlTrade, his: CoachTrade | null, call: CoachTra
     if (got && got.cum > 0) entry = { ...entry, cumulativeQuantity: String(got.cum), status: got.cum >= got.size * (1 - 1e-9) ? "filled" : entry.status };
     else {
       pos = null;
-      if (!t.how) tell(`${name}: a position is on in Coaches that no coach's order made. His order is taken back.`);
+      if (!t.how) tell(`${name}: a position is on in Coaches that no coach's order made. His order is taken back.`, marketChart(t));
       t.how = FOREIGN;
     }
   }
@@ -466,7 +468,7 @@ async function follow(x: Ctx, t: HlTrade, his: CoachTrade | null, call: CoachTra
     delete t.quit;
     delete t.how;
     t.noMore = true;
-    tell(`${name} filled before it could be cancelled. It is on, with its stop.`);
+    tell(`${name} filled before it could be cancelled. It is on, with its stop.`, marketChart(t));
   }
   if (t.quit && t.state === "open") t.how ??= QUIT;
   if (t.state === "resting" && pos && KEPT_IF_FILLED.includes(t.how ?? "")) delete t.how;
@@ -538,7 +540,7 @@ async function follow(x: Ctx, t: HlTrade, his: CoachTrade | null, call: CoachTra
       await cancelAll(x, asset, oids(s.orders));
     } else if (s.do === "opened") {
       Object.assign(t, { state: "open", filledAt: now, positionId: coin, how: t.quit ? QUIT : undefined, qty: qty || undefined, fill: num(pos?.entryPrice) || undefined });
-      tell(`${name} filled at ${hlWire(Number((t.fill ?? t.ticket.entry).toPrecision(6)))}, stop ${hlWire(t.stop)}`);
+      tell(`${name} filled at ${hlWire(Number((t.fill ?? t.ticket.entry).toPrecision(6)))}, stop ${hlWire(t.stop)}`, tradeOn(t));
       if (t.quit) return void (await save(doc));
     } else if (s.do === "stop") {
       // One that covers only some of it is none for the rest.
@@ -579,7 +581,7 @@ async function follow(x: Ctx, t: HlTrade, his: CoachTrade | null, call: CoachTra
         pnl = Math.round(fills.reduce((v, f) => v + f.closedPnl - f.fee, 0) * 100) / 100;
       }
       Object.assign(t, { state: "done", how: s.how, closedAt: now, pnl });
-      if (t.filledAt) tell(`${name} closed, ${usd(pnl)}${s.how === "stop or target" ? "" : ` (${s.how})`}`);
+      if (t.filledAt) tell(`${name} closed, ${usd(pnl)}${s.how === "stop or target" ? "" : ` (${s.how})`}`, tradeOn(t));
     }
   }
   if (out || !pos || t.state !== "open" || t.how || t.hl.op) return;
@@ -797,14 +799,14 @@ async function pass(now: number, force?: Forced): Promise<void> {
         // One trade's trouble must not leave the others unwatched.
         console.error(`[coach-hl] ${t.ticket.coin}: ${said(err)}`);
         await holds();
-        if ((t.hl.blind = (t.hl.blind ?? 0) + 1) === 15) tell(`${t.ticket.coin} ${t.ticket.side} could not be looked after for five minutes (${said(err)}). Its stop on the book stays.`);
+        if ((t.hl.blind = (t.hl.blind ?? 0) + 1) === 15) tell(`${t.ticket.coin} ${t.ticket.side} could not be looked after for five minutes (${said(err)}). Its stop on the book stays.`, marketChart(t));
       }
     }
     await keep();
   }
   // Taken back for a reason that passes: the call is looked at afresh.
   // A refusal was told as it came.
-  for (const t of putBack(doc, (t) => AGAIN.includes(t.how ?? ""))) if (!t.how?.startsWith("refused: ")) tell(`${t.ticket.coin} ${t.ticket.side}, sent by you, is off: ${t.how}`);
+  for (const t of putBack(doc, (t) => AGAIN.includes(t.how ?? ""))) if (!t.how?.startsWith("refused: ")) tell(`${t.ticket.coin} ${t.ticket.side}, sent by you, is off: ${t.how}`, marketChart(t));
   const back = doc.trades.filter((t) => t.state === "done" && !t.forced && !t.filledAt && !t.quit && AGAIN.includes(t.how ?? ""));
   for (const t of back) if (t.how === UNFILLED) (doc.unfilled ??= {})[t.id] = (doc.unfilled[t.id] ?? 0) + 1;
   if (back.length) {
@@ -961,8 +963,10 @@ async function take(x: Ctx, calls: Map<string, CoachTrade>, mid: (coin: string) 
           const least = hlMissing(equity, held, { ...asks(ticket), notional: wholeOf(ticket) * half, risk: ticket.risk * half });
           wait(`needs $${missing} more in Coaches${least && least < missing ? `, $${least} for half` : ""}`);
           if (!force && !doc.short?.includes(his.id)) {
+            const lines = planLines(ticket);
+            const planned = () => ({ lines });
             doc.short = [his.id, ...(doc.short ?? [])].slice(0, 50);
-            tell(`${ticket.coin} ${ticket.side} waits: it needs $${missing} more in the sub-account Coaches${least && least < missing ? `, or $${least} for half of it` : ""}.`);
+            tell(`${ticket.coin} ${ticket.side} waits: it needs $${missing} more in the sub-account Coaches${least && least < missing ? `, or $${least} for half of it` : ""}.`, { coin: ticket.coin, draw: planned });
           }
           continue;
         }

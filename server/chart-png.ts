@@ -180,7 +180,7 @@ export interface PngBox {
   waiting?: boolean;
 }
 
-export function tradeChartPng(p: { title: string; candles: PngCandle[]; lines: PngLine[]; boxes?: PngBox[]; entryAt?: number | null; width?: number; height?: number }): Buffer {
+export function tradeChartPng(p: { title: string; candles: PngCandle[]; lines: PngLine[]; boxes?: PngBox[]; entryAt?: number | null; /** The price now, as a faint line of its own. */ now?: number | null; width?: number; height?: number }): Buffer {
   const W = p.width ?? 960;
   const H = p.height ?? 540;
   const bg = rgb("#0f121a");
@@ -197,7 +197,8 @@ export function tradeChartPng(p: { title: string; candles: PngCandle[]; lines: P
   c.text(p.title, left, 12, rgb("#e5e7eb"), 2);
 
   const bars = p.candles.slice(-140);
-  const prices = [...bars.flatMap((b) => [b.h, b.l]), ...p.lines.map((l) => l.price)].filter((x) => Number.isFinite(x) && x > 0);
+  const lines: PngLine[] = p.now != null && p.now > 0 ? [...p.lines, { price: p.now, color: "#8b93a7", label: "", dashed: true }] : p.lines;
+  const prices = [...bars.flatMap((b) => [b.h, b.l]), ...lines.map((l) => l.price)].filter((x) => Number.isFinite(x) && x > 0);
   if (!prices.length) {
     c.text("NO PRICES", left, H / 2, dim, 3);
     return png(c);
@@ -214,8 +215,8 @@ export function tradeChartPng(p: { title: string; candles: PngCandle[]; lines: P
   const step = niceStep((hi - lo) / 6);
   for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
     c.hline(left, right, Math.round(y(v)), grid);
-    // Not under one of the trade's own prices.
-    if (!p.lines.some((l) => Math.abs(y(l.price) - y(v)) < 18)) c.text(fmtPx(v), right + 8, Math.round(y(v)) - 7, dim, 2);
+    // Not under one of the trade's own prices, nor where the second of two close ones is moved down to.
+    if (!lines.some((l) => Math.abs(y(l.price) - y(v)) < (lines.some((o) => o !== l && Math.abs(y(o.price) - y(l.price)) < 18) ? 36 : 18))) c.text(fmtPx(v), right + 8, Math.round(y(v)) - 7, dim, 2);
   }
 
   const n = Math.max(bars.length, 1);
@@ -249,7 +250,7 @@ export function tradeChartPng(p: { title: string; candles: PngCandle[]; lines: P
   const placed: number[] = [];
   // The names over the lines: one too near another already drawn goes to its left.
   const named: { y: number; x0: number }[] = [];
-  for (const l of [...p.lines].sort((a, b) => b.price - a.price)) {
+  for (const l of [...lines].sort((a, b) => b.price - a.price)) {
     const col = rgb(l.color);
     const yy = Math.round(y(l.price));
     c.hline(left, right, yy, col, l.dashed ? 6 : 0, 2);
@@ -267,6 +268,12 @@ export function tradeChartPng(p: { title: string; candles: PngCandle[]; lines: P
       c.text(l.label, x1 - w - 3, yy - 16, col, 2);
       named.push({ y: yy, x0: x1 - w - 6 });
     }
+  }
+  // The price now is named at the left: at the right its name would cover the very candles it is about.
+  if (p.now != null && p.now > 0) {
+    const yy = Math.round(y(p.now));
+    c.rect(left, yy - 18, left + textWidth("NOW", 2) + 4, yy - 3, bg, 0.75);
+    c.text("NOW", left + 2, yy - 16, dim, 2);
   }
   return png(c);
 }

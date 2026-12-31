@@ -43,6 +43,7 @@ import { LoadBar } from "@/components/load-bar";
 import { FoldedWatchlist, Watchlist, letGo, useWatchlistKeys } from "@/components/terminal/watchlist";
 import { useLayout } from "@/lib/layout";
 import { useLocation, useRoute } from "wouter";
+import { marketAsked } from "@shared/chart-link";
 import { CoachPanel, LevelCard, useMaValues } from "@/components/coach-chart";
 import { linkNames, readLine as readSaid } from "@shared/plan-links";
 import { positionOf, setupFacts, setupProblems, type CheckLevel, type CheckSetup } from "@shared/setup-facts";
@@ -456,19 +457,21 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
   const fav = useFavourites();
   // Opened on a market from the Call Sheet (/terminal/BTC): the Binance perpetual when this account has it, else the name as given.
   const routed = initialMarket ?? fromBook;
-  const asked = routed?.symbol ? decodeURIComponent(routed.symbol).toUpperCase() : null;
-  const took = useRef<string | null>(was ? `${asked}|${rules.length}` : null);
+  // A link from Telegram says whose prices it means (/terminal/BTC@hyperliquid): opened as named.
+  const { symbol: asked, exact } = routed?.symbol ? marketAsked(decodeURIComponent(routed.symbol)) : { symbol: null, exact: false };
+  const askedAs = exact ? `${asked}@` : asked;
+  const took = useRef<string | null>(was ? `${askedAs}|${rules.length}` : null);
   useEffect(() => {
     // Back at the plain address: the same market asked for again is news.
     if (!asked) took.current = null;
-    if (!asked || took.current === `${asked}|${rules.length}`) return;
+    if (!asked || took.current === `${askedAs}|${rules.length}`) return;
     // The list of markets came later: only the name asked for is made whole, not a market picked since.
-    const seen = took.current?.startsWith(`${asked}|`);
-    took.current = `${asked}|${rules.length}`;
+    const seen = took.current?.startsWith(`${askedAs}|`);
+    took.current = `${askedAs}|${rules.length}`;
     if (seen && symbol !== asked) return;
-    setSymbol(!chartOnly && rules.some((r) => r.symbol === `${asked}USDT`) ? `${asked}USDT` : asked);
+    setSymbol(!exact && !chartOnly && rules.some((r) => r.symbol === `${asked}USDT`) ? `${asked}USDT` : asked);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [asked, rules, chartOnly]);
+  }, [asked, askedAs, exact, rules, chartOnly]);
   // Picked in the search while its address is already open: the address does not change, the market does.
   useEffect(() => {
     const on = (e: Event) => {

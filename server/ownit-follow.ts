@@ -5,12 +5,13 @@
  */
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
-import { emptyFollow, followNext, followResult, followQuiet, pageOf, running, type OwnitLive, type OwnitSnap } from "@shared/ownit-follow";
+import { emptyFollow, newsOf, followNext, followResult, followQuiet, pageOf, running, type OwnitLive, type OwnitSnap } from "@shared/ownit-follow";
 import { seeOwn } from "@shared/ownit-own";
 import { sql } from "./db";
 import { readLive } from "./propr-live";
 import { callSheetStore } from "./storage";
 import { sendTelegram } from "./telegram";
+import { planLines, type AlertChart } from "./alert-chart";
 
 /** Its own: 7_205_512 is the Propr sender's, 7_205_513 the Hyperliquid coaches'. */
 const LOCK = 7_205_514;
@@ -25,6 +26,11 @@ export async function readFollow(): Promise<OwnitLive> {
   if (!Array.isArray(d.trades)) throw new Error("meta/ownitLive is not readable");
   return d;
 }
+/** The market a piece of news is about, with where its trade got in: its stop is not drawn, the news may be that it is not there. */
+function chartOf(d: OwnitLive, news: string): AlertChart | undefined {
+  const t = newsOf(d, news);
+  return t && { coin: t.coin, draw: () => ({ lines: planLines({ entry: t.fill ?? t.entry }), since: t.at }) };
+}
 /** Work that has the lock, or had it until its connection dropped, has not ended. */
 let underWay = false;
 /** Read, change and save it as the only one doing so. Null when another is at it. */
@@ -38,7 +44,7 @@ async function change<T>(fn: (d: OwnitLive) => Promise<T> | T, needed: (got: T) 
     const news = [...(d.halted && d.halted !== halted ? [`switched off, ${d.halted}`] : []), ...(d.news ?? [])];
     d.news = undefined;
     await callSheetStore.set("meta", "ownitLive", JSON.stringify(d), new Date().toISOString());
-    for (const x of news) void sendTelegram(`Ownit: ${x}`).catch(() => false);
+    for (const x of news) void sendTelegram(`Ownit: ${x}`, { chart: chartOf(d, x) }).catch(() => false);
     return { out };
   };
   let mine: Promise<{ out: T }> | null = null;
