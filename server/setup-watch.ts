@@ -41,6 +41,7 @@ import { splitHlAsset } from "@shared/hyperliquid";
 import { db, storageFor } from "./storage";
 import { fetchAllMids, readHlCandles } from "./hyperliquid";
 import { tellOwner, telegramOn } from "./telegram";
+import { planLines, type AlertChart } from "./alert-chart";
 import { hlMarket } from "./hl-trade";
 import { extremeSince } from "./terminal-rules";
 import { said as saidIn } from "./words";
@@ -133,10 +134,11 @@ async function passOne(w: Watch, read: { t: number; h: number; l: number }[], mi
     .where(and(eq(setupWatches.id, w.id), eq(setupWatches.status, "live")))
     .returning({ id: setupWatches.id });
   if (!done.length) return;
+  const chart: AlertChart = { coin: w.coin, draw: () => ({ lines: planLines(state), since: state.touchedAt ?? (Date.parse(w.createdAt) || null), entryAt: state.touchedAt, now: mid }) };
   for (const e of out.events) {
-    if (e.kind === "near") await tellOwner(w.userId, nearText(w.coin, w.params, state, e.dist, mid));
-    else if (e.kind === "touched") await tellOwner(w.userId, touchText(w.coin, w.params, e.price));
-    else if (e.kind === "won" || e.kind === "lost" || e.kind === "closed") await tellOwner(w.userId, resultText(w.coin, w.params, state));
+    if (e.kind === "near") await tellOwner(w.userId, nearText(w.coin, w.params, state, e.dist, mid), chart);
+    else if (e.kind === "touched") await tellOwner(w.userId, touchText(w.coin, w.params, e.price), chart);
+    else if (e.kind === "won" || e.kind === "lost" || e.kind === "closed") await tellOwner(w.userId, resultText(w.coin, w.params, state), chart);
   }
 }
 

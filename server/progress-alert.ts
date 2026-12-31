@@ -6,6 +6,7 @@
  */
 import type { DatabaseStorage } from "./storage";
 import { tellOwner } from "./telegram";
+import { planLines } from "./alert-chart";
 import { fmtPrice } from "./words";
 
 export type Milestone = "1r" | "tp90";
@@ -70,6 +71,6 @@ export async function alertProgress(s: DatabaseStorage, account: string, userId:
       continue;
     }
     for (const m of news) done.add(m);
-    await tellOwner(userId, text).catch(() => false);
+    await tellOwner(userId, text, { coin: t.coin, draw: () => ({ lines: planLines({ entry: t.entry, target: t.target }), now: mid }) }).catch(() => false);
   }
 }
