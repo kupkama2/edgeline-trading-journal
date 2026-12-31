@@ -1871,7 +1871,7 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
                   </PopoverContent>
                 </Popover>
                 {/* Inline shortcuts duplicate the menu. Show them only when the chart column has room. */}
-                {!narrow && <div className={focusLayout ? "hidden min-w-0 flex-wrap items-center gap-0.5 [@container_(min-width:68rem)]:flex" : "contents"}>
+                {!narrow && <div className={focusLayout ? "hidden min-w-0 flex-wrap items-center gap-0.5 [@container_(min-width:54rem)]:flex" : "contents"}>
                   {shownIndicators
                     .filter(([k]) => ind[k] || DEFAULT_INDICATORS[k] || (focusLayout && (hiddenTools[k] || indStash?.[k])))
                     .map(([k, label, title]) => {

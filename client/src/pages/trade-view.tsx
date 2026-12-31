@@ -617,7 +617,7 @@ function TradeSheet({ id, under, isNew, editing }: {
           /* Narrower while a form is open: four columns of prices at the
              reading width made every box twice the width of its number. */
           /* On a phone, the whole screen: a card a few pixels short of it only showed the page underneath at its edges. */
-          className={`content-start ${isNew || editing ? "max-h-[90vh] max-w-3xl" : "max-h-[94dvh] max-w-6xl"} ${editing ? "pb-0" : ""} ${PHONE_SHEET}`}
+          className={`content-start ${isNew || editing ? "max-h-[90vh] max-w-3xl" : "max-h-[94dvh] max-w-6xl focus:outline-none"} ${editing ? "pb-0" : ""} ${PHONE_SHEET}`}
           onOpenAutoFocus={(e) => {
             // Reading a trade should not put Enter on a position or review action.
             if (isNew || editing || !(e.target instanceof HTMLElement)) return;
@@ -959,9 +959,10 @@ export function TradeBody({
     : null;
 
   const reviewFlags = (
-    <div role="group" aria-label="Trade classification" className="flex min-w-0 flex-wrap items-center gap-1.5 max-sm:[&>button]:px-1.5 max-sm:[&>button>svg]:hidden">
+    <div role="group" aria-label="Trade classification" className="flex min-w-0 flex-wrap items-center gap-1.5 max-sm:[&>button]:px-1.5 [@media(pointer:coarse)_and_(max-width:639px)]:[&>button>svg]:hidden">
       {/* The verdict on the entry, flippable here because this is where a
-          trade gets looked at properly. */}
+          trade gets looked at properly.  A word once there is a verdict, and always
+          on a touch screen, which has no hover to say what an icon means. */}
       <button
         type="button"
         onClick={() => updateTrade.mutate({ id: trade.id, trade: { tilt: !trade.tilt } }, { onError: failed("Tilt") })}
@@ -980,7 +981,7 @@ export function TradeBody({
         data-testid="button-view-tilt"
       >
         <Skull className="h-3 w-3" />
-        Tilt
+        {(trade.tilt || COARSE) && "Tilt"}
       </button>
       {/* The other verdict, on the execution rather than the idea. */}
       {!trade.tilt && (
@@ -1004,7 +1005,7 @@ export function TradeBody({
           data-testid="button-view-well"
         >
           <Star className={`h-3 w-3 ${trade.wellTraded ? "fill-current" : ""}`} />
-          Traded well
+          {(trade.wellTraded || COARSE) && "Traded well"}
         </button>
       )}
       <button
@@ -1027,7 +1028,7 @@ export function TradeBody({
         data-testid="button-view-poorly"
       >
         <ThumbsDown className={`h-3 w-3 ${trade.tradedPoorly ? "fill-current" : ""}`} />
-        Traded poorly
+        {(trade.tradedPoorly || COARSE) && "Traded poorly"}
       </button>
       {/*
         Scalp, after the fact.
@@ -1074,7 +1075,7 @@ export function TradeBody({
           data-testid="button-view-scalp"
         >
           <Zap className="h-3 w-3" />
-          Scalp
+          {(trade.scalp || COARSE) && "Scalp"}
         </button>
       )}
       {/*
