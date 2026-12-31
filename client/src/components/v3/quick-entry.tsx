@@ -27,7 +27,7 @@ import { quickDraft, quickEntry, quickPreview, sideOf, unitFor, type QuickInput,
  */
 const ACCOUNT_KEY = "edgeline.lastAccount";
 const EMPTY: QuickInput = { symbol: "", direction: "long", directionPicked: false, entry: "", stop: "", target: "", size: "", unit: null, entryType: null };
-const BOX = "h-10 font-mono text-sm";
+const BOX = "h-10 font-mono text-base sm:text-sm";
 
 export function QuickEntryBar({ onLogged }: { onLogged?: (id: number) => void }) {
   const focus = useLayout().version === "v5";
@@ -100,7 +100,7 @@ export function QuickEntryBar({ onLogged }: { onLogged?: (id: number) => void })
   };
 
   const field = (label: string, key: "entry" | "stop" | "target" | "size", testId: string) => (
-    <label className="flex min-w-[5.5rem] flex-1 flex-col gap-1 text-[11px] text-muted-foreground">
+    <label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
       {label}
       <Input value={v[key]} onChange={(e) => set({ [key]: e.target.value } as Partial<QuickInput>)} inputMode="decimal" autoComplete="off" className={BOX} data-testid={testId} />
     </label>
@@ -122,13 +122,13 @@ export function QuickEntryBar({ onLogged }: { onLogged?: (id: number) => void })
       }}
       data-testid="quick-entry"
     >
-      <div className="grid grid-cols-2 items-end gap-2 sm:flex sm:flex-wrap max-sm:[&>*]:min-w-0">
-        <label className="flex min-w-[6rem] flex-1 flex-col gap-1 text-[11px] text-muted-foreground">
+      <div className="grid grid-cols-2 items-end gap-2 sm:grid-cols-3 lg:grid-cols-[1fr_1.2fr_1fr_1fr_1fr_1.5fr]">
+        <label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
           Symbol
           <Input ref={symbolRef} value={v.symbol} onChange={(e) => set({ symbol: e.target.value.toUpperCase() })} autoComplete="off" spellCheck={false} className={BOX} data-testid="quick-symbol" />
         </label>
-        <div className="flex min-w-[8rem] flex-1 flex-col gap-1 text-[11px] text-muted-foreground">
-          <span>Side{!v.directionPicked && preview ? focus ? " · auto" : " · auto" : ""}</span>
+        <div className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+          <span>Side{!v.directionPicked && preview ? " · auto" : ""}</span>
           <div className="flex gap-1" role="group" aria-label="Side">
             {(["long", "short"] as const).map((d) => (
               <button key={d} type="button" aria-pressed={side === d} onClick={() => set({ direction: d, directionPicked: true })} className={pill(side === d)} data-testid={`quick-side-${d}`}>
@@ -140,13 +140,13 @@ export function QuickEntryBar({ onLogged }: { onLogged?: (id: number) => void })
         {field("Entry", "entry", "quick-entry-price")}
         {field("Stop", "stop", "quick-stop")}
         {field("Target", "target", "quick-target")}
-        <div className="flex min-w-[10rem] flex-[1.4] flex-col gap-1 text-[11px] text-muted-foreground">
+        <div className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
           <label htmlFor="quick-size-box">{focus ? "Size" : "Size, in " + unit.label(unitNow)}</label>
           <div className="flex gap-1">
             <Input id="quick-size-box" value={v.size} onChange={(e) => set({ size: e.target.value })} inputMode="decimal" autoComplete="off" className={`${BOX} min-w-0 flex-1`} data-testid="quick-size" />
             {/* The unit is never a guess left unsaid: it is on the button, and one press away from the other. */}
             {unit.fixed ? (
-              <span className="flex h-10 items-center rounded-md border border-border px-2 text-xs text-muted-foreground" data-testid="quick-unit">
+              <span className="flex h-10 items-center rounded-md border border-border px-1 text-xs text-muted-foreground sm:px-2" data-testid="quick-unit">
                 {unit.label(unitNow)}
               </span>
             ) : (
@@ -154,7 +154,7 @@ export function QuickEntryBar({ onLogged }: { onLogged?: (id: number) => void })
                 type="button"
                 onClick={() => set({ unit: unitNow === "quote" ? "base" : "quote" })}
                 title="The unit the size is typed in. Press to switch."
-                className="h-10 rounded-md border border-border px-2 text-xs text-foreground transition-colors hover:border-primary/40"
+                className="min-h-10 max-w-[48%] rounded-md border border-border px-1 text-xs text-foreground transition-colors [overflow-wrap:anywhere] hover:border-primary/40 sm:px-2"
                 data-testid="quick-unit"
               >
                 {unit.label(unitNow)}
@@ -163,15 +163,15 @@ export function QuickEntryBar({ onLogged }: { onLogged?: (id: number) => void })
           </div>
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 max-sm:justify-between">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="flex gap-1" role="group" aria-label="Entry type">
           {(["limit", "market"] as const).map((k) => (
-            <button key={k} type="button" aria-pressed={v.entryType === k} onClick={() => set({ entryType: v.entryType === k ? null : k })} className={`${pill(v.entryType === k)} h-8 flex-none px-2.5`} data-testid={`quick-type-${k}`}>
+            <button key={k} type="button" aria-pressed={v.entryType === k} onClick={() => set({ entryType: v.entryType === k ? null : k })} className={`${pill(v.entryType === k)} flex-none sm:h-8`} data-testid={`quick-type-${k}`}>
               {k}
             </button>
           ))}
         </div>
-        <span className="min-w-0 text-xs max-sm:order-last max-sm:w-full sm:flex-1" role="status" data-testid="quick-said">
+        <span className="min-w-0 flex-1 text-xs" role="status" data-testid="quick-said">
           {said ? (
             <span className="text-amber-500">{said}</span>
           ) : answer.kind === "handoff" && typedAnything ? (
@@ -192,15 +192,19 @@ export function QuickEntryBar({ onLogged }: { onLogged?: (id: number) => void })
               )}
             </span>
           ) : (
-            <span className="text-muted-foreground">{focus ? "Record a filled trade. No order is sent." : <>Journal only. <span className="hidden sm:inline">Ctrl + Enter to log.</span></>}</span>
+            <span className="text-muted-foreground">{!focus && "Journal only. "}<span className="hidden sm:inline">Ctrl + Enter to log.</span></span>
           )}
         </span>
-        {!(focus && answer.kind === "handoff" && typedAnything) && <button type="button" onClick={toFullForm} className="text-xs text-sky-400 underline-offset-2 hover:underline" data-testid="quick-full">
-          Full form
-        </button>}
-        <Button type="submit" size="sm" className="h-9" disabled={create.isPending} data-testid="quick-log">
-          {create.isPending ? "Logging…" : answer.kind === "handoff" && typedAnything ? "Continue in the full form" : focus ? "Save to journal" : "Log trade"}
-        </Button>
+        <div className="ml-auto flex items-center justify-end gap-3 max-sm:w-full">
+          {!(answer.kind === "handoff" && typedAnything) && (
+            <button type="button" onClick={toFullForm} className="min-h-9 px-1 text-xs font-medium underline-offset-2 hover:underline" data-testid="quick-full">
+              Full form
+            </button>
+          )}
+          <Button type="submit" size="sm" className="h-10 max-sm:flex-1 sm:h-9" disabled={create.isPending} data-testid="quick-log">
+            {create.isPending ? "Logging…" : answer.kind === "handoff" && typedAnything ? "Continue in the full form" : focus ? "Save to journal" : "Log trade"}
+          </Button>
+        </div>
       </div>
     </form>
   );

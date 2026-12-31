@@ -50,6 +50,50 @@ function PlaceLink({ p, active, wide, hidden }: { p: Place; active: boolean; wid
   );
 }
 
+/** Keep custom pins in order. A whole page of tabs fits between the edges.
+ * The arrow is a tap alternative to swiping the strip. */
+function PhonePins({ pins, current }: { pins: Place[]; current: string | null }) {
+  const rail = useRef<HTMLElement>(null);
+  const [back, setBack] = useState(false);
+  useEffect(() => {
+    const nav = rail.current;
+    if (!nav) return;
+    const edge = () => setBack(nav.scrollLeft + nav.clientWidth >= nav.scrollWidth - 1);
+    const reveal = () => {
+      const pin = nav.querySelector<HTMLElement>('[aria-current="page"]');
+      if (pin && (pin.offsetLeft < nav.scrollLeft || pin.offsetLeft + pin.offsetWidth > nav.scrollLeft + nav.clientWidth)) {
+        nav.scrollLeft = pin.offsetLeft - (nav.clientWidth - pin.offsetWidth) / 2;
+      }
+      edge();
+    };
+    const observer = new ResizeObserver(reveal);
+    observer.observe(nav);
+    nav.addEventListener("scroll", edge, { passive: true });
+    reveal();
+    return () => { observer.disconnect(); nav.removeEventListener("scroll", edge); };
+  }, [pins, current]);
+  return (
+    <div className="phone-pins flex border-t border-border lg:hidden">
+      <nav aria-label="Trading" data-phone-pins ref={rail} className="page-links relative flex min-w-0 flex-1 snap-x snap-mandatory overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {pins.map(p => (
+          <Link key={p.href} href={p.href} aria-label={p.label} aria-current={current === p.href ? "page" : undefined}
+            className="flex shrink-0 grow snap-start items-center justify-center whitespace-nowrap font-medium text-muted-foreground hover:text-foreground">
+            {p.href === "/terminal" ? p.label : p.short ?? p.label}
+          </Link>
+        ))}
+      </nav>
+      <button type="button" className="grid w-9 shrink-0 place-items-center border-l border-border text-muted-foreground hover:text-foreground"
+        aria-label={back ? "First pinned pages" : "More pinned pages"}
+        onClick={() => {
+          const nav = rail.current;
+          if (nav) nav.scrollTo({ left: back ? 0 : nav.scrollLeft + nav.clientWidth });
+        }}>
+        {back ? <ChevronLeft size={16}/> : <ChevronRight size={16}/>}
+      </button>
+    </div>
+  );
+}
+
 /** Where the keyboard is being typed into something: no shortcut may fire. */
 function typing(e: KeyboardEvent): boolean {
   const el = e.target as HTMLElement | null;
@@ -200,7 +244,7 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
   const header = useRef<HTMLElement>(null);
   // Reveal the current destination in a scrollable strip without scrolling the page.
   useEffect(() => {
-    header.current?.querySelectorAll<HTMLElement>("nav [aria-current=page]").forEach(link => {
+    header.current?.querySelectorAll<HTMLElement>("nav:not([data-phone-pins]) [aria-current=page]").forEach(link => {
       const strip = link.closest("nav");
       if (!strip || strip.clientWidth === 0 || strip.scrollWidth <= strip.clientWidth) return;
       const item = link.getBoundingClientRect();
@@ -277,18 +321,12 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
   // Going somewhere closes it.
   useEffect(closeRail, [location, dock]);
   // On a phone the places run off the side: the one you are on is brought into view.
-  const strips = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const nav = strips.current;
-    const on = nav?.querySelector<HTMLElement>('[aria-current="page"]');
-    if (nav && on) nav.scrollLeft = on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2;
-  }, [location]);
   const flat = groups.flatMap((g) => g.places);
 
   return (
     <div className={`min-h-screen bg-background text-foreground ${dock ? "pl-[218px]" : ""}`} data-layout={focus ? "focus" : undefined} data-testid="shell-v3" data-docked={dock ? "1" : undefined}>
       <header ref={header} className="masthead pt-safe px-safe sticky top-0 z-30 border-b border-border bg-background">
-        <div className={`flex items-center gap-1 px-2 py-1.5 md:px-4 ${focus ? "max-sm:flex-wrap" : "max-lg:flex-wrap"}`}>
+        <div className={`flex items-center gap-1 px-2 py-1.5 md:px-4 ${focus ? "max-sm:flex-wrap max-sm:gap-x-0.5 max-sm:py-1 max-sm:px-1" : "max-lg:flex-wrap"}`}>
           {focus ? (
             <>
               {!dock && (
@@ -297,7 +335,7 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
                 </button>
               )}
               {!dock && (
-                <Link href="/" aria-label="Edgeline home" className="mr-2 flex shrink-0 items-center gap-2">
+                <Link href="/" aria-label="Edgeline home" className="flex shrink-0 items-center gap-2 sm:mr-2">
                   <Logo className="size-[22px] text-primary" />
                   <Wordmark className="hidden w-[82px] min-[1160px]:block" />
                 </Link>
@@ -393,13 +431,13 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
               Done
             </button>
           )}
-          {/* The clocks and the bell stay on the top line; a phone gives them a line of their own. */}
+          {/* Wrap the status controls only when event and portfolio alerts need the extra width. */}
           {focus && (
-            <span className={`flex shrink-0 items-center gap-1.5 max-sm:order-last max-sm:w-full max-sm:px-1 sm:ml-auto ${trading ? "lg:ml-0" : ""}`} data-testid="v3-strip">
+            <span className={`ml-auto flex flex-wrap items-center justify-center gap-1.5 max-sm:gap-1 sm:shrink-0 ${trading ? "lg:ml-0" : ""}`} data-testid="v3-strip">
               {strip}
             </span>
           )}
-          <span className={`flex shrink-0 items-center gap-1.5 max-[360px]:gap-0 ${focus ? "max-sm:ml-auto" : "ml-auto"}`} data-testid="v3-strip-foot">
+          <span className={`flex shrink-0 items-center gap-1.5 max-[360px]:gap-0 ${focus ? "max-sm:ml-auto max-sm:[&>div]:gap-0" : "ml-auto"}`} data-testid="v3-strip-foot">
             {!focus && (
             <button type="button" onClick={() => setJump(true)} className="flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground" title="Search · ⌘K / Ctrl K" aria-label="Search" data-testid="v3-jump">
               <Search className="h-4 w-4" />
@@ -408,15 +446,7 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
             {foot}
           </span>
         </div>
-        {trading && main.length > 0 && (
-          <nav aria-label="Trading" ref={strips} className="page-links flex gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>a]:grow [&>a]:text-center [&>a]:shrink-0 whitespace-nowrap border-t border-border py-1 lg:hidden">
-            {main.map((p) => (
-              <Link key={p.href} href={p.href} aria-label={p.label} aria-current={currentPin === p.href ? "page" : undefined} className={`rounded-md px-1.5 py-2 text-xs font-medium ${currentPin === p.href ? "bg-secondary text-foreground" : "text-muted-foreground"}`}>
-                {p.href === "/terminal" ? p.label : p.short ?? p.label}
-              </Link>
-            ))}
-          </nav>
-        )}
+        {trading && !wide && main.length > 0 && <PhonePins pins={main} current={currentPin}/>}
         {notices && <div className="flex flex-wrap gap-2 px-4 pb-2 empty:hidden">{notices}</div>}
         {!focus && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/50 px-3 py-1 md:px-5" data-testid="v3-strip">
@@ -537,7 +567,7 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
         </div>
       </aside>
 
-      <main className={terminal ? "p-2 max-sm:pb-24 md:px-4" : `mx-auto ${focus ? "max-w-[1240px]" : dock ? "max-w-6xl" : "max-w-5xl"} px-3 py-5 max-sm:pb-24 md:px-6 md:py-6`}>{children}</main>
+      <main className={terminal ? "p-2 max-sm:pb-24 md:px-4" : `mx-auto ${focus ? "max-w-[1240px] max-md:pt-3" : dock ? "max-w-6xl" : "max-w-5xl"} px-3 py-5 max-sm:pb-24 md:px-6 md:py-6`}>{children}</main>
 
       {/* The jump list and its search library load on the first Ctrl K, not with every page. */}
       {jump && (

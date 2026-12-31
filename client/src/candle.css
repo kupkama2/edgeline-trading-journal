@@ -102,8 +102,6 @@
     --bull: var(--gain);
     --bear: var(--loss);
   }
-  /* Home's accounts are tabs: the underline says which one is on. */
-  & [data-testid="trading-home"] button.border-b-2[aria-pressed="true"] { background: none; color: hsl(var(--foreground)); }
   /* A tool that is on, an icon alone, stays quiet and keeps its own colour: it sits over the chart or in a row. */
   & button[aria-pressed="true"]:has(> svg:only-child) {
     background: hsl(var(--foreground) / .16);

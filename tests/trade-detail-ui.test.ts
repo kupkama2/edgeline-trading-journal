@@ -10,7 +10,7 @@ import { queryClient } from "@/lib/queryClient";
 const noop = () => {};
 const display = (fields: Parameters<typeof trade>[0]) => renderToStaticMarkup(
   createElement(QueryClientProvider, { client: queryClient }, createElement(TradeBody, {
-    trade: trade(fields), onEdit: noop, onCloseTrade: noop, onResolve: noop, onFill: noop, onDeleted: noop,
+    trade: trade(fields), onEdit: noop, onResolve: noop, onFill: noop, onDeleted: noop,
   })),
 );
 
@@ -37,6 +37,19 @@ it("distinguishes an open trade without a quote from a closed result", () => {
   expect(open).toContain("record a partial fill");
   expect(open).not.toContain("One entry, one exit");
   expect(display({ status: "closed" })).toContain('data-testid="view-pnl">+$20');
+});
+
+it("offers one way into the editor and only offers fill actions on an open position", () => {
+  const open = display({ status: "open", exitTime: null, exitPrice: null });
+  expect(open).toContain("Close or edit");
+  expect(open).not.toContain('data-testid="button-view-edit"');
+  expect(open).toContain('data-testid="button-view-add"');
+  expect(open).toContain('data-testid="button-view-partial"');
+  for (const status of ["pending", "closed"] as const) {
+    const html = display({ status });
+    expect(html).toContain('data-testid="button-view-edit"');
+    expect(html).not.toMatch(/Close or edit|button-view-add|button-view-partial/);
+  }
 });
 
 it("only the top trade gets a pasted screenshot, even when both are mounted", () => {

@@ -401,7 +401,7 @@ function Fig({
             e.stopPropagation();
           }}
           onBlur={() => void commit("blur")}
-          className="w-full rounded border border-primary/50 bg-transparent px-1 py-0.5 font-mono text-sm outline-none"
+          className="w-full rounded border border-primary/50 bg-transparent px-1 py-0.5 font-mono text-base outline-none sm:text-sm"
           data-testid={`inline-${edit?.field}`}
         />
       ) : (
@@ -617,7 +617,13 @@ function TradeSheet({ id, under, isNew, editing }: {
           /* Narrower while a form is open: four columns of prices at the
              reading width made every box twice the width of its number. */
           /* On a phone, the whole screen: a card a few pixels short of it only showed the page underneath at its edges. */
-          className={`max-h-[90vh] content-start ${isNew || editing ? "max-w-3xl" : "max-w-5xl"} ${editing ? "pb-0" : ""} ${PHONE_SHEET}`}
+          className={`content-start ${isNew || editing ? "max-h-[90vh] max-w-3xl" : "max-h-[94dvh] max-w-6xl"} ${editing ? "pb-0" : ""} ${PHONE_SHEET}`}
+          onOpenAutoFocus={(e) => {
+            // Reading a trade should not put Enter on a position or review action.
+            if (isNew || editing || !(e.target instanceof HTMLElement)) return;
+            e.preventDefault();
+            e.target.focus({ preventScroll: true });
+          }}
           onInteractOutside={(e) => innerOpen && e.preventDefault()}
           /* Always declined here; the listener below owns Escape. Sharing the
              key with the primitive lost a race: closing a stacked dialog
@@ -709,7 +715,6 @@ function TradeSheet({ id, under, isNew, editing }: {
               <TradeBody
                 trade={trade}
                 onEdit={() => setEditing(true)}
-                onCloseTrade={() => setEditing(true)}
                 onResolve={() => setResolving(true)}
                 onFill={setFilling}
                 onDeleted={close}
@@ -744,7 +749,6 @@ function TradeSheet({ id, under, isNew, editing }: {
 export function TradeBody({
   trade,
   onEdit,
-  onCloseTrade,
   onResolve,
   onFill,
   onDeleted,
@@ -752,7 +756,6 @@ export function TradeBody({
 }: {
   trade: TradeWithTags;
   onEdit: () => void;
-  onCloseTrade: () => void;
   onResolve: () => void;
   onFill: (kind: "add" | "partial") => void;
   onDeleted: () => void;
@@ -767,7 +770,7 @@ export function TradeBody({
    */
   onDismiss?: () => void;
 }) {
-  const chartFirst = useLayout().version === "v5";
+  const chartFirst = useLayout().version === "v5" || trade.status === "open" || trade.status === "pending";
   const { toast } = useToast();
   const deleteFill = useDeleteFill();
   const deleteTrade = useDeleteTrade();
@@ -955,6 +958,157 @@ export function TradeBody({
     ? Math.abs(trade.initialTarget - trade.entryPrice) / m.risk
     : null;
 
+  const reviewFlags = (
+    <div role="group" aria-label="Trade classification" className="flex min-w-0 flex-wrap items-center gap-1.5 max-sm:[&>button]:px-1.5 max-sm:[&>button>svg]:hidden">
+      {/* The verdict on the entry, flippable here because this is where a
+          trade gets looked at properly. */}
+      <button
+        type="button"
+        onClick={() => updateTrade.mutate({ id: trade.id, trade: { tilt: !trade.tilt } }, { onError: failed("Tilt") })}
+        aria-pressed={trade.tilt}
+        title={
+          trade.tilt
+            ? "In the tilt book — click to put it back in the plan"
+            : "Mark as tilt: it should not have been taken"
+        }
+        className={`flex shrink-0 items-center gap-1 rounded-md border min-h-9 px-2 text-xs sm:min-h-8 transition-colors ${
+          trade.tilt
+            ? "border-primary/50 bg-primary/10 text-primary"
+            : "border-border text-muted-foreground hover:border-primary/50 hover:text-primary"
+        }`}
+        aria-label="Tilt"
+        data-testid="button-view-tilt"
+      >
+        <Skull className="h-3 w-3" />
+        Tilt
+      </button>
+      {/* The other verdict, on the execution rather than the idea. */}
+      {!trade.tilt && (
+        <button
+          type="button"
+          onClick={() =>
+            updateTrade.mutate({ id: trade.id, trade: { wellTraded: !trade.wellTraded } }, { onError: failed("Traded well") })
+          }
+          aria-pressed={trade.wellTraded === true}
+          title={
+            trade.wellTraded
+              ? "Traded well — click to take it back"
+              : "Mark as traded well: waited for it, sized it, left it alone. Whatever it paid."
+          }
+          className={`flex shrink-0 items-center gap-1 rounded-md border min-h-9 px-2 text-xs sm:min-h-8 transition-colors ${
+            trade.wellTraded
+              ? "border-amber-500/50 bg-amber-500/10 text-amber-400"
+              : "border-border text-muted-foreground hover:border-amber-500/50 hover:text-amber-400"
+          }`}
+          aria-label="Traded well"
+          data-testid="button-view-well"
+        >
+          <Star className={`h-3 w-3 ${trade.wellTraded ? "fill-current" : ""}`} />
+          Traded well
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={() =>
+          updateTrade.mutate({ id: trade.id, trade: { tradedPoorly: !trade.tradedPoorly } }, { onError: failed("Traded poorly") })
+        }
+        aria-pressed={trade.tradedPoorly === true}
+        title={
+          trade.tradedPoorly
+            ? "Traded poorly — click to take it back"
+            : "Mark as traded poorly: chased it, sized it wrong, managed it badly. Whatever it paid."
+        }
+        className={`flex shrink-0 items-center gap-1 rounded-md border min-h-9 px-2 text-xs sm:min-h-8 transition-colors ${
+          trade.tradedPoorly
+            ? "border-orange-500/50 bg-orange-500/10 text-orange-400"
+            : "border-border text-muted-foreground hover:border-orange-500/50 hover:text-orange-400"
+        }`}
+        aria-label="Traded poorly"
+        data-testid="button-view-poorly"
+      >
+        <ThumbsDown className={`h-3 w-3 ${trade.tradedPoorly ? "fill-current" : ""}`} />
+        Traded poorly
+      </button>
+      {/*
+        Scalp, after the fact.
+        A scalp is a way of RECORDING a trade, not a kind of trade, so which
+        one a row is was only ever decidable at the moment it was logged —
+        and the one place it changed by itself was the promotion, which
+        quietly takes the flag off a scalp the moment you give it a full set
+        of prices. That is the right default and it is also why a trade you
+        think of as a scalp can end up without the mark.
+
+        Going the other way needs a result to go on, since a scalp's figures
+        come from a typed number rather than from prices: the P&L and the
+        risk the trade already computed are written into the row as it is
+        marked. Nothing is lost — the prices stay — so unmarking puts the
+        trade straight back to reading from them.
+      */}
+      {trade.status === "closed" && (
+        <button
+          type="button"
+          onClick={() =>
+            updateTrade.mutate({
+              id: trade.id,
+              trade: trade.scalp
+                ? ({ scalp: false, netPnl: null, riskAmount: null } as any)
+                : ({
+                    scalp: true,
+                    netPnl: m.actualPnL ?? 0,
+                    riskAmount: m.riskDollars > 0 ? m.riskDollars : null,
+                  } as any),
+            }, { onError: failed("Scalp mark") })
+          }
+          aria-pressed={trade.scalp === true}
+          title={
+            trade.scalp
+              ? "Logged as a scalp — click to read it from its prices instead"
+              : "Treat this as a scalp: a result rather than a set of prices"
+          }
+          className={`flex shrink-0 items-center gap-1 rounded-md border min-h-9 px-2 text-xs sm:min-h-8 transition-colors ${
+            trade.scalp
+              ? "border-amber-500/40 bg-amber-500/10 text-amber-400"
+              : "border-border text-muted-foreground hover:border-amber-500/40 hover:text-amber-400"
+          }`}
+          aria-label="Scalp"
+          data-testid="button-view-scalp"
+        >
+          <Zap className="h-3 w-3" />
+          Scalp
+        </button>
+      )}
+      {/*
+        How it was entered. Filled in by the venue's fills or the terminal's
+        order where there is one; a click cycles it (limit, market, unset)
+        for a trade nothing could read it from, or to correct one.
+      */}
+      <button
+        type="button"
+        onClick={() => {
+          const next = trade.entryType === "limit" ? "market" : trade.entryType === "market" ? null : "limit";
+          updateTrade.mutate({ id: trade.id, trade: { entryType: next } as any }, { onError: failed("Entry type") });
+        }}
+        title={
+          trade.entryType === "limit"
+            ? "Entered with a limit that rested on the book. Click for market."
+            : trade.entryType === "market"
+              ? "Entered at market: took liquidity (a market order, a stop, or a limit through the book). Click to clear."
+              : "How was it entered? Click to mark it a limit entry; again for market."
+        }
+        className={`flex shrink-0 items-center gap-1 rounded-md border min-h-9 px-2 text-xs sm:min-h-8 transition-colors ${
+          trade.entryType === "limit"
+            ? "border-sky-500/50 bg-sky-500/10 text-sky-400"
+            : trade.entryType === "market"
+              ? "border-violet-500/50 bg-violet-500/10 text-violet-400"
+              : "border-dashed border-border text-muted-foreground hover:text-foreground"
+        }`}
+        data-testid="button-view-entry-type"
+      >
+        {trade.entryType === "limit" ? "Limit entry" : trade.entryType === "market" ? "Market entry" : "Entry type?"}
+      </button>
+    </div>
+  );
+
   const chart = (
     <>
       <PairPicker trade={trade} />
@@ -996,7 +1150,7 @@ export function TradeBody({
   );
 
   return (
-    <div className="min-w-0 space-y-4" data-testid={`page-trade-${trade.id}`}>
+    <div className="min-w-0 space-y-3" data-testid={`page-trade-${trade.id}`}>
       {/* ------------------------------ header ------------------------------ */}
       {/*
         One header, and where there is no window around it, the one that
@@ -1005,316 +1159,106 @@ export function TradeBody({
         stacked above this one only repeated the ticker.
       */}
       <div
-        className={`flex flex-wrap items-center gap-2 ${
+        className={`flex min-w-0 flex-wrap items-center gap-2 ${
           onDismiss
             ? "sticky top-14 z-20 -mx-3 -mt-3 border-b border-border bg-card px-3 py-2 sm:-mx-4 sm:-mt-4 sm:px-4"
-            : "pr-8"
+            : "sm:pr-8"
         }`}
         data-testid={`trade-header-${trade.id}`}
       >
-        <span
-          className={`flex h-7 shrink-0 items-center justify-center gap-1 rounded px-2 text-[11px] font-semibold uppercase ${
-            trade.direction === "long"
-              ? "bg-gain/15 text-gain"
-              : "bg-loss/15 text-loss"
-          }`}
-        >
-          {trade.direction === "long" ? (
-            <ArrowUpRight className="h-4 w-4" />
-          ) : (
-            <ArrowDownRight className="h-4 w-4" />
-          )}
-          {trade.direction}
-        </span>
-        <h1 className="min-w-0 font-display text-2xl font-semibold leading-tight [overflow-wrap:anywhere]"><SymbolIcon symbol={trade.symbol} size={20} />{trade.symbol}</h1>
-        <span className="border-l border-border pl-2 text-xs font-medium capitalize text-muted-foreground">
-          {trade.status}
-        </span>
-        {trade.account && (
-          <span className="max-w-full text-xs text-muted-foreground [overflow-wrap:anywhere]">{trade.account}</span>
-        )}
-        <StyleChip styleId={trade.styleId} />
-        <CoachLinks journalIds={[trade.id]}/>
-        {/* The verdict on the entry, flippable here because this is where a
-            trade gets looked at properly. */}
-        <button
-          type="button"
-          onClick={() => updateTrade.mutate({ id: trade.id, trade: { tilt: !trade.tilt } }, { onError: failed("Tilt") })}
-          aria-pressed={trade.tilt}
-          title={
-            trade.tilt
-              ? "In the tilt book — click to put it back in the plan"
-              : "Mark as tilt: it should not have been taken"
-          }
-          className={`flex shrink-0 items-center gap-1 rounded-md border min-h-8 px-2.5 py-0.5 text-[12px] sm:min-h-0 sm:px-1.5 sm:text-[11px] transition-colors ${
-            trade.tilt
-              ? "border-primary/50 bg-primary/10 text-primary"
-              : "border-border text-muted-foreground hover:border-primary/50 hover:text-primary"
-          }`}
-          aria-label="Tilt"
-          data-testid="button-view-tilt"
-        >
-          <Skull className="h-3 w-3" />
-          {/* A word only once there is a verdict (always on a touch screen, which has no tooltip to say what a skull means). Unset, three chips reading
-              "mark tilt · mark well traded · mark scalp" is a sentence about
-              what you COULD say taking up more room than the trade. */}
-          {(trade.tilt || COARSE) && "tilt"}
-        </button>
-        {/* The other verdict, on the execution rather than the idea. */}
-        {!trade.tilt && (
-          <button
-            type="button"
-            onClick={() =>
-              updateTrade.mutate({ id: trade.id, trade: { wellTraded: !trade.wellTraded } }, { onError: failed("Traded well") })
-            }
-            aria-pressed={trade.wellTraded === true}
-            title={
-              trade.wellTraded
-                ? "Traded well — click to take it back"
-                : "Mark as traded well: waited for it, sized it, left it alone. Whatever it paid."
-            }
-            className={`flex shrink-0 items-center gap-1 rounded-md border min-h-8 px-2.5 py-0.5 text-[12px] sm:min-h-0 sm:px-1.5 sm:text-[11px] transition-colors ${
-              trade.wellTraded
-                ? "border-amber-500/50 bg-amber-500/10 text-amber-400"
-                : "border-border text-muted-foreground hover:border-amber-500/50 hover:text-amber-400"
+        <div className={`flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 sm:basis-52 ${!onDismiss && trade.status === "open" ? "max-sm:pr-8" : ""}`}>
+          <h1 className="min-w-0 font-display text-xl sm:text-2xl font-semibold leading-tight [overflow-wrap:anywhere]"><SymbolIcon symbol={trade.symbol} size={20} />{trade.symbol}</h1>
+          <span
+            className={`flex shrink-0 items-center gap-0.5 text-[11px] font-semibold uppercase ${
+              trade.direction === "long"
+                ? "text-gain"
+                : "text-loss"
             }`}
-            aria-label="Traded well"
-            data-testid="button-view-well"
           >
-            <Star className={`h-3 w-3 ${trade.wellTraded ? "fill-current" : ""}`} />
-            {(trade.wellTraded || COARSE) && "well traded"}
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={() =>
-            updateTrade.mutate({ id: trade.id, trade: { tradedPoorly: !trade.tradedPoorly } }, { onError: failed("Traded poorly") })
-          }
-          aria-pressed={trade.tradedPoorly === true}
-          title={
-            trade.tradedPoorly
-              ? "Traded poorly — click to take it back"
-              : "Mark as traded poorly: chased it, sized it wrong, managed it badly. Whatever it paid."
-          }
-          className={`flex shrink-0 items-center gap-1 rounded-md border min-h-8 px-2.5 py-0.5 text-[12px] sm:min-h-0 sm:px-1.5 sm:text-[11px] transition-colors ${
-            trade.tradedPoorly
-              ? "border-orange-500/50 bg-orange-500/10 text-orange-400"
-              : "border-border text-muted-foreground hover:border-orange-500/50 hover:text-orange-400"
-          }`}
-          aria-label="Traded poorly"
-          data-testid="button-view-poorly"
-        >
-          <ThumbsDown className={`h-3 w-3 ${trade.tradedPoorly ? "fill-current" : ""}`} />
-          {(trade.tradedPoorly || COARSE) && "traded poorly"}
-        </button>
-        {/*
-          Scalp, after the fact.
-          A scalp is a way of RECORDING a trade, not a kind of trade, so which
-          one a row is was only ever decidable at the moment it was logged —
-          and the one place it changed by itself was the promotion, which
-          quietly takes the flag off a scalp the moment you give it a full set
-          of prices. That is the right default and it is also why a trade you
-          think of as a scalp can end up without the mark.
-
-          Going the other way needs a result to go on, since a scalp's figures
-          come from a typed number rather than from prices: the P&L and the
-          risk the trade already computed are written into the row as it is
-          marked. Nothing is lost — the prices stay — so unmarking puts the
-          trade straight back to reading from them.
-        */}
-        {trade.status === "closed" && (
-          <button
-            type="button"
-            onClick={() =>
-              updateTrade.mutate({
-                id: trade.id,
-                trade: trade.scalp
-                  ? ({ scalp: false, netPnl: null, riskAmount: null } as any)
-                  : ({
-                      scalp: true,
-                      netPnl: m.actualPnL ?? 0,
-                      riskAmount: m.riskDollars > 0 ? m.riskDollars : null,
-                    } as any),
-              }, { onError: failed("Scalp mark") })
-            }
-            aria-pressed={trade.scalp === true}
-            title={
-              trade.scalp
-                ? "Logged as a scalp — click to read it from its prices instead"
-                : "Treat this as a scalp: a result rather than a set of prices"
-            }
-            className={`flex shrink-0 items-center gap-1 rounded-md border min-h-8 px-2.5 py-0.5 text-[12px] sm:min-h-0 sm:px-1.5 sm:text-[11px] transition-colors ${
-              trade.scalp
-                ? "border-amber-500/40 bg-amber-500/10 text-amber-400"
-                : "border-border text-muted-foreground hover:border-amber-500/40 hover:text-amber-400"
-            }`}
-            aria-label="Scalp"
-            data-testid="button-view-scalp"
-          >
-            <Zap className="h-3 w-3" />
-            {(trade.scalp || COARSE) && "scalp"}
-          </button>
-        )}
-        {/*
-          How it was entered. Filled in by the venue's fills or the terminal's
-          order where there is one; a click cycles it (limit, market, unset)
-          for a trade nothing could read it from, or to correct one.
-        */}
-        <button
-          type="button"
-          onClick={() => {
-            const next = trade.entryType === "limit" ? "market" : trade.entryType === "market" ? null : "limit";
-            updateTrade.mutate({ id: trade.id, trade: { entryType: next } as any }, { onError: failed("Entry type") });
-          }}
-          title={
-            trade.entryType === "limit"
-              ? "Entered with a limit that rested on the book. Click for market."
-              : trade.entryType === "market"
-                ? "Entered at market: took liquidity (a market order, a stop, or a limit through the book). Click to clear."
-                : "How was it entered? Click to mark it a limit entry; again for market."
-          }
-          className={`flex shrink-0 items-center gap-1 rounded-md border min-h-8 px-2.5 py-0.5 text-[12px] sm:min-h-0 sm:px-1.5 sm:text-[11px] transition-colors ${
-            trade.entryType === "limit"
-              ? "border-sky-500/50 bg-sky-500/10 text-sky-400"
-              : trade.entryType === "market"
-                ? "border-violet-500/50 bg-violet-500/10 text-violet-400"
-                : "border-dashed border-border text-muted-foreground hover:text-foreground"
-          }`}
-          data-testid="button-view-entry-type"
-        >
-          {trade.entryType === "limit" ? "limit entry" : trade.entryType === "market" ? "market entry" : "entry?"}
-        </button>
-        {/* What the order was placed on, as the Terminal's ticket saw it: one line, the rest on hover. */}
-        <PlacedOn raw={trade.entryContext} />
-
-        <div className="ml-auto flex flex-wrap items-center gap-1.5">
-          {trade.status === "open" && (
-            <>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-8 text-[12px]"
-                onClick={() => onFill("partial")}
-                data-testid="button-view-partial"
-              >
-                <Minus className="mr-1 h-3 w-3" /> Take
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-8 text-[12px]"
-                onClick={() => onFill("add")}
-                data-testid="button-view-add"
-              >
-                <Plus className="mr-1 h-3 w-3" /> Add
-              </Button>
-              <MajorityOutButton trade={trade} />
-              <Button
-                size="sm"
-                className="h-8 text-[12px]"
-                onClick={onCloseTrade}
-                data-testid="button-view-close"
-              >
-                Close trade
-              </Button>
-            </>
+            {trade.direction === "long" ? (
+              <ArrowUpRight className="h-4 w-4" />
+            ) : (
+              <ArrowDownRight className="h-4 w-4" />
+            )}
+            {trade.direction}
+          </span>
+          <span className="border-l border-border pl-2 text-xs font-medium capitalize text-muted-foreground">
+            {trade.status}
+          </span>
+          {trade.account && (
+            <span className="max-w-full text-xs text-muted-foreground [overflow-wrap:anywhere]">{trade.account}</span>
           )}
-          {(trade.status === "open" || trade.status === "pending") && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8 text-muted-foreground hover:text-destructive"
-              onClick={onResolve}
-              aria-label="Never became a position"
-              title="It never became a position"
-              data-testid="button-view-resolve"
-            >
-              {/* Not an X: the overlay's own dismiss X sits inches away, and
-                  two identical glyphs one meaning "close this" and the other
-                  "void this trade" is a mistake waiting to happen. */}
-              <Ban className="h-4 w-4" />
-            </Button>
-          )}
+          <StyleChip styleId={trade.styleId} />
+          <CoachLinks journalIds={[trade.id]}/>
+        </div>
+        {trade.status !== "open" && (
           <Button
             variant="outline"
             size="sm"
-            className="h-8 text-[12px]"
+            className={`h-9 gap-1 px-2 text-xs sm:h-8 ${onDismiss ? "" : "max-sm:mr-9"}`}
             onClick={onEdit}
             data-testid="button-view-edit"
           >
             <Pencil className="mr-1 h-3 w-3" /> Edit
           </Button>
-          {confirmDelete ? (
-            <>
+        )}
+        {/* The way out, last in the cluster, where a close button goes. */}
+        {onDismiss && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-9 w-9 text-muted-foreground hover:text-foreground sm:order-last"
+            onClick={onDismiss}
+            aria-label="Collapse trade details"
+            title="Collapse trade details"
+            data-testid={`button-dismiss-${trade.id}`}
+          >
+            <X className="h-4 w-4" />
+          </Button>
+        )}
+        {trade.status === "open" && (
+          <div role="group" aria-label="Manage position" className="flex w-full flex-wrap gap-1.5 max-sm:[&>button]:h-9 max-sm:[&>button]:grow max-sm:[&>button]:px-1.5 max-sm:[&>button>svg]:hidden sm:w-auto">
             <Button
-              variant="ghost"
+              variant="outline"
               size="sm"
               className="h-8 text-[12px]"
-              disabled={deleteTrade.isPending}
-              onClick={() => setConfirmDelete(false)}
+              title="Take profit or record a partial fill"
+              onClick={() => onFill("partial")}
+              data-testid="button-view-partial"
             >
-              Cancel
+              <Minus className="mr-1 h-3 w-3" /> Take
             </Button>
             <Button
-              variant="destructive"
+              variant="outline"
               size="sm"
               className="h-8 text-[12px]"
-              // Disabled while in flight: a double click sent two DELETEs and the
-              // second came back 404 with nothing said. A failure is said now.
-              disabled={deleteTrade.isPending}
-              onClick={async () => {
-                try {
-                  await deleteTrade.mutateAsync(trade.id);
-                  onDeleted();
-                } catch (err) {
-                  reportFailure("Delete", err);
-                }
-              }}
-              data-testid="button-view-delete-confirm"
+              onClick={() => onFill("add")}
+              data-testid="button-view-add"
             >
-              {deleteTrade.isPending ? "Deleting…" : "Delete for good?"}
+              <Plus className="mr-1 h-3 w-3" /> Add
             </Button>
-            </>
-          ) : (
+            <MajorityOutButton trade={trade} />
             <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8 text-muted-foreground hover:text-destructive"
-              onClick={() => setConfirmDelete(true)}
-              aria-label="Delete trade"
-              data-testid="button-view-delete"
+              size="sm"
+              className="h-8 text-[12px]"
+              onClick={onEdit}
+              data-testid="button-view-close"
             >
-              <Trash2 className="h-4 w-4" />
+              Close or edit
             </Button>
-          )}
-          {/* The way out, last in the cluster, where a close button goes. */}
-          {onDismiss && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8 text-muted-foreground hover:text-foreground"
-              onClick={onDismiss}
-              aria-label="Collapse trade details"
-              title="Collapse trade details"
-              data-testid={`button-dismiss-${trade.id}`}
-            >
-              <X className="h-4 w-4" />
-            </Button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
+      <PlacedOn raw={trade.entryContext} />
+      {trade.status === "closed" && reviewFlags}
 
       {chartFirst && chart}
       {/* ------------------------------ result ------------------------------ */}
-      <Card className="border-card-border bg-card p-4">
-        {/*
-          The result leads, at the size it deserves.
-          It used to be one of seven identical figures in a flat row, so the
-          answer to "how did this go" carried exactly the weight of the point
-          value beside it. The rest are supporting detail and now read as it.
-        */}
+      <Card className="border-card-border bg-card p-3 sm:p-4">
+        {/* Wrap on the width of the sheet itself, including an inline trade. */}
+        <div className="mb-3 flex flex-wrap items-center gap-x-5 gap-y-3 border-b border-border/60 pb-3 [overflow-wrap:anywhere]">
         {!waiting && (
-        <div className="mb-3 flex flex-wrap items-start gap-x-8 gap-y-2 border-b border-border/50 pb-3">
+        <div className="flex min-w-0 grow basis-72 flex-wrap items-start gap-x-6 gap-y-2">
           <div>
             <p className="text-[11px] uppercase tracking-wider text-muted-foreground">{trade.status === "closed" ? "Result" : "Current R"}</p>
             <p
@@ -1400,7 +1344,7 @@ export function TradeBody({
         )}
 
         {!trade.scalp && (
-          <section aria-label="Trade levels" className="mb-4 border-b border-border/60 pb-3">
+          <section aria-label="Trade levels" className="min-w-0 grow-[2] basis-[34rem]">
             <div className="trade-levels grid grid-cols-2 gap-3 text-sm sm:grid-cols-4" data-testid="journal-levels">
               <Fig
                 label={waiting ? "Order" : "Entry"}
@@ -1473,7 +1417,8 @@ export function TradeBody({
             />
           </section>
         )}
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+        </div>
+        <div className="grid grid-cols-2 gap-3 [overflow-wrap:anywhere] sm:grid-cols-[repeat(auto-fit,minmax(8rem,1fr))]">
           {trade.scalp ? (
             /* A scalp's figures are the two it actually has. The price-based
                pair below edits mfe and mae, which a trade with no entry
@@ -1728,9 +1673,71 @@ export function TradeBody({
           are history and the list below still shows them. */}
       {trade.status === "open" && <StopMover trade={trade} />}
 
-      {/* Above the chart, because it is the reason there is no chart. A trade
-          nothing can be read for says so once, here, with the fix attached. */}
       {!chartFirst && chart}
+
+      {/* Keep record changes out of the position controls. Closed trades
+          put their review flags up front, beside the trade being graded. */}
+      <div className="flex flex-wrap items-center gap-2">
+        {trade.status !== "closed" && reviewFlags}
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
+          {(trade.status === "open" || trade.status === "pending") && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-9 gap-1.5 px-2 text-xs text-muted-foreground sm:h-8 hover:text-destructive"
+              onClick={onResolve}
+              aria-label="Never filled or cancelled before entry"
+              title="It never became a position"
+              data-testid="button-view-resolve"
+            >
+              <Ban className="h-4 w-4" /> Never filled
+            </Button>
+          )}
+          {confirmDelete ? (
+            <>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-9 text-xs sm:h-8"
+              disabled={deleteTrade.isPending}
+              onClick={() => setConfirmDelete(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              className="h-9 text-xs sm:h-8"
+              // Disabled while in flight: a double click sent two DELETEs and the
+              // second came back 404 with nothing said. A failure is said now.
+              disabled={deleteTrade.isPending}
+              onClick={async () => {
+                try {
+                  await deleteTrade.mutateAsync(trade.id);
+                  onDeleted();
+                } catch (err) {
+                  reportFailure("Delete", err);
+                }
+              }}
+              data-testid="button-view-delete-confirm"
+            >
+              {deleteTrade.isPending ? "Deleting…" : "Delete for good?"}
+            </Button>
+            </>
+          ) : (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-9 gap-1.5 px-2 text-xs text-muted-foreground sm:h-8 hover:text-destructive"
+              onClick={() => setConfirmDelete(true)}
+              aria-label="Delete trade"
+              data-testid="button-view-delete"
+            >
+              <Trash2 className="h-4 w-4" /> Delete trade
+            </Button>
+          )}
+        </div>
+      </div>
 
       {/* The question a finished trade is most often missing, asked where its
           answer is on screen. Gone once answered. */}
@@ -1922,8 +1929,8 @@ export function TradeBody({
         </Card>
 
         {/* --------------------------- how it went -------------------------- */}
-        {(trade.fills.length > 0 || trade.orderStory || trade.status === "open") && (
-        <Card className={`border-card-border bg-card p-4 ${trade.fills.length || trade.orderStory ? "" : "py-2.5"}`}>
+        {(trade.fills.length > 0 || trade.orderStory) && (
+        <Card className="border-card-border bg-card p-4">
           {trade.fills.length > 0 && (
             <h2 className="mb-3 text-sm font-semibold tracking-tight">
               How it was worked
@@ -1937,10 +1944,6 @@ export function TradeBody({
               <h2 className="mb-2 text-sm font-semibold tracking-tight">How it was managed</h2>
               <OrderStoryList raw={trade.orderStory} />
             </>
-          ) : trade.fills.length === 0 ? (
-            <p className="text-xs text-muted-foreground">
-              Use Take or Add above to record a partial fill.
-            </p>
           ) : (
             <>
               {/* A long list folds away by itself: the ledger line below says what it adds up to. */}
@@ -2060,7 +2063,7 @@ function PlacedOn({ raw }: { raw: string | null | undefined }) {
     `${c.market}${c.tf ? ` ${c.tf}` : ""}, placed ${c.at.slice(0, 16).replace("T", " ")} UTC`,
   ].filter(Boolean);
   return (
-    <span className="min-w-0 font-mono text-[11px] text-muted-foreground" title={hover.join("\n")} data-testid="text-placed-on">
+    <span className="block min-w-0 font-mono text-[11px] text-muted-foreground [overflow-wrap:anywhere]" title={hover.join("\n")} data-testid="text-placed-on">
       {line}
     </span>
   );

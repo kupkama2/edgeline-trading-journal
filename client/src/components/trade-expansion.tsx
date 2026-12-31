@@ -23,8 +23,11 @@ export function TradeExpansion({ symbol, onClose, children }: {
     // Leave the page alone if the row and a useful part of its chart are visible, and when the owner
     // didn't just open it: a trade that fills or closes moves to another section by itself.
     const { top, bottom } = row.getBoundingClientRect();
-    if (row.contains(document.activeElement) && (top < 72 || window.innerHeight - bottom < Math.min(300, window.innerHeight / 2))) {
-      row.scrollIntoView({ block: "center" });
+    const masthead = body.closest('[data-layout="focus"]')?.querySelector("header.masthead");
+    const start = (masthead?.getBoundingClientRect().bottom ?? 0) + 8;
+    const available = window.innerHeight - start;
+    if (row.contains(document.activeElement) && (top < start || window.innerHeight - bottom < Math.min(440, available * .7))) {
+      window.scrollBy({ top: top - start, behavior: "instant" });
     }
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;

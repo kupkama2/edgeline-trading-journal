@@ -451,6 +451,22 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
     saveTimeframes(v);
   };
   const [tfDraft, setTfDraft] = useState("");
+  // A workspace or a keyboard shortcut can choose an interval outside the visible strip.
+  const tfStrip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const strip = tfStrip.current;
+    const active = strip?.querySelector<HTMLButtonElement>('[aria-pressed="true"]');
+    if (!strip || !active) return;
+    const reveal = () => {
+      const button = active.getBoundingClientRect(), box = strip.getBoundingClientRect();
+      if (button.left < box.left) strip.scrollLeft += button.left - box.left;
+      else if (button.right > box.right) strip.scrollLeft += button.right - box.right;
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(strip);
+    return () => observer.disconnect();
+  }, [interval, tfs]);
   // A letter typed on the chart lands here, as on TradingView.
   const symbolInput = useRef<HTMLInputElement>(null);
   const fav = useFavourites();
@@ -1398,6 +1414,20 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
   const listUnfold = useSteady(() => foldList(true));
   const [readOpen, setReadOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
+  const phoneBar = focusLayout && phone;
+  const fullButton = (
+    <button
+      type="button"
+      onClick={() => setFull((f) => !f)}
+      className={`${phoneBar ? "" : phone ? "order-last ml-auto" : "order-last"} grid size-9 shrink-0 place-items-center rounded-sm text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground sm:size-7`}
+      title={full ? "Leave full screen (Esc)" : focusLayout ? "Full screen · double-click empty chart space · Shift + double-click for HL management" : "Full screen"}
+      aria-label={full ? "Leave full screen" : "Full screen"}
+      aria-pressed={full}
+      data-testid="terminal-fullscreen"
+    >
+      {full ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+    </button>
+  );
   const defaultButton = <button
     type="button"
     onClick={toDefault}
@@ -1419,7 +1449,13 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
     ready={hlFetched && hlNames.length > 0} onBinance={onBinance} markets={listable} onOpen={listOpenRow} onFold={listFold} />;
   const oldQuote = (candlesQ.isError || candlesQ.isPaused) && !tapeLive;
   const quoteBar = (
-    <div className={focusLayout ? "flex min-w-0 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 bg-card px-2 py-1 text-xs sm:max-w-[75%] sm:border-r" : "flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 bg-card px-3 py-1.5"} data-testid="bar-terminal-ticker">
+    <div className={focusLayout ? "flex min-w-0 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 bg-card px-2 py-1 text-xs max-[359px]:!gap-x-0.5 sm:max-w-[75%] sm:border-r" : "flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 bg-card px-3 py-1.5"} data-testid="bar-terminal-ticker">
+      {/* Fullscreen covers the page header. Keep the account outside the scrolling market tabs. */}
+      {focusLayout && full && account && (
+        <span className={`min-w-0 text-xs font-medium [overflow-wrap:anywhere] max-sm:basis-full ${env === "live" ? "text-amber-500" : "text-muted-foreground"}`}>
+          {account} · {env === "live" ? "LIVE" : "Testnet"}
+        </span>
+      )}
       <div className="flex min-w-0 items-center">
         <Input
           ref={symbolInput}
@@ -1518,8 +1554,7 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
               </div>}
             <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto bg-card px-3 py-1" role="group" aria-label="Pinned and Call Sheet markets" data-testid="terminal-sheet-tickers">
               {focusLayout && (
-                <div role="group" aria-label="Market tabs" className="flex shrink-0 items-center gap-1">
-                  {full && account && <span className={`mr-2 text-xs font-medium ${env === "live" ? "text-amber-500" : "text-muted-foreground"}`}>{account} · {env === "live" ? "LIVE" : "Testnet"}</span>}
+                <div role="group" aria-label="Market tabs" className="flex shrink-0 items-center gap-0.5 sm:gap-1">
                   <SavedViews label="Workspaces" storageKey={tabKey + ".views"} schema={workspace}
                     current={charted ? {
                       active: {symbol:charted, feed, interval},
@@ -1601,23 +1636,26 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
 
           {/* chart */}
           <div className="min-w-0 overflow-hidden bg-card" data-testid="card-terminal-chart">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-2 py-1">
-              <div className="flex max-w-full items-center gap-0.5 overflow-x-auto sm:border-r sm:pr-2" role="group" aria-label="Timeframes">
-                {tfs.shown.map((f) => (
-                  <button
-                    key={f}
-                    type="button"
-                    onClick={() => setInterval_(f)}
-                    aria-pressed={interval === f}
-                    className={`h-9 shrink-0 border-b-2 px-2 font-mono text-xs leading-5 transition-colors focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-ring sm:h-7 sm:px-1.5 ${interval === f ? "border-primary font-medium text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
-                    data-testid={`terminal-tf-${f}`}
-                  >
-                    {f}
-                  </button>
-                ))}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-2 py-1 [container-type:inline-size]">
+              <div className={`flex min-w-0 items-center sm:border-r sm:pr-2 ${phoneBar ? "flex-1" : "max-w-full"}`} role="group" aria-label="Timeframes">
+                <div ref={tfStrip} className="flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:thin] max-[359px]:gap-0">
+                  {tfs.shown.map((f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => setInterval_(f)}
+                      aria-pressed={interval === f}
+                      className={`h-9 min-w-6 shrink-0 border-b-2 px-1.5 font-mono text-xs leading-5 transition-colors focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-ring max-[359px]:px-0.5 sm:h-7 ${interval === f ? "border-primary font-medium text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
+                      data-testid={`terminal-tf-${f}`}
+                    >
+                      {f}
+                    </button>
+                  ))}
+                </div>
                 <Popover>
                   <PopoverTrigger asChild>
-                    <button type="button" className="grid size-9 shrink-0 place-items-center rounded-sm text-muted-foreground hover:bg-secondary hover:text-foreground sm:size-7" aria-label="Manage timeframes" title="Manage timeframes" data-testid="terminal-tf-menu">
+                    <button type="button" className="flex h-9 min-w-8 shrink-0 items-center justify-center rounded-sm font-mono text-xs text-muted-foreground hover:bg-secondary hover:text-foreground max-[359px]:min-w-7 sm:h-7 sm:min-w-7" aria-label="Manage timeframes" title="Manage timeframes" data-testid="terminal-tf-menu">
+                      {!tfs.shown.includes(interval) && <span className="px-1 text-foreground">{interval}</span>}
                       <ChevronDown className="h-3 w-3" />
                     </button>
                   </PopoverTrigger>
@@ -1685,12 +1723,16 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
                   </PopoverContent>
                 </Popover>
               </div>
+              {/* On phones, keep the interval and view controls together. Chart studies take their own line. */}
+              {phoneBar && assist.control}
+              {phoneBar && fullButton}
+              <div className={phoneBar ? "flex w-full min-w-0 flex-wrap items-center justify-between gap-1 border-t border-border/60 [&_button]:min-h-9 [&_button]:min-w-6 [&_button]:px-1" : "contents"}>
               <div className="flex min-w-0 flex-wrap items-center gap-0.5" role="group" aria-label="Indicators" data-testid="terminal-indicators">
                 {!focusLayout && defaultButton}
                 <Popover>
                   <PopoverTrigger asChild>
                     <button type="button" className="flex min-h-9 items-center gap-1 rounded-sm px-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground sm:min-h-7" title="Every indicator, and how they are drawn" data-testid="terminal-indicator-settings">
-                      Indicators <span className="font-mono text-[11px] tabular-nums">{onCount}</span>
+                      {phoneBar && coach.all.length ? <><Sigma size={15} /><span className="sr-only">Indicators</span></> : "Indicators"} <span className="font-mono text-[11px] tabular-nums">{onCount}</span>
                       <ChevronDown className="h-3 w-3" />
                     </button>
                   </PopoverTrigger>
@@ -1815,9 +1857,9 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
                     </div>
                   </PopoverContent>
                 </Popover>
-                {/* The ones on (and the default ones switched off, dimmed): an icon each, so what is hidden stays in sight. */}
-                {!narrow &&
-                  shownIndicators
+                {/* Inline shortcuts duplicate the menu. Show them only when the chart column has room. */}
+                {!narrow && <div className={focusLayout ? "hidden min-w-0 flex-wrap items-center gap-0.5 [@container_(min-width:68rem)]:flex" : "contents"}>
+                  {shownIndicators
                     .filter(([k]) => ind[k] || DEFAULT_INDICATORS[k] || (focusLayout && (hiddenTools[k] || indStash?.[k])))
                     .map(([k, label, title]) => {
                       const Icon = INDICATOR_ICONS[k] ?? Activity;
@@ -1829,19 +1871,20 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
                         </button>
                       );
                     })}
+                </div>}
               </div>
               {coach.all.length > 0 && (
                 <Popover>
                   <PopoverTrigger asChild>
                     <button type="button" className="ml-2 flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[12px] leading-5 text-muted-foreground transition-colors hover:text-foreground" title="Whose levels are on the chart" data-testid="terminal-coach-picker">
-                      <span className="flex items-center gap-0.5">
+                      {phoneBar ? <Users size={14} /> : <span className="flex items-center gap-0.5">
                         {coach.all
                           .filter((c) => c.on && c.here)
                           .slice(0, 6)
                           .map((c) => (
                             <span key={c.id} className="inline-block h-1.5 w-1.5 rounded-full" style={{ background: c.color }} />
                           ))}
-                      </span>
+                      </span>}
                       <span className={focusLayout ? "max-sm:sr-only" : ""}>Coaches</span> <span className="tabular-nums text-muted-foreground/70">{coach.all.filter((c) => c.on).length}/{coach.all.length}</span>
                       <ChevronDown className="h-3 w-3" />
                     </button>
@@ -1880,29 +1923,21 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
                   )}
                 </span>
               )}
-              {focusLayout && assist.control}
+              {focusLayout && !phoneBar && assist.control}
               {focusLayout && <InspectionTools pin={pinnedLens} setPin={pinLens} peek={setPeek} active={lens} caution={!!swing?.zones.some(z => z.inside)} />}
               {focusLayout && <TerminalUtilities current={charted} choose={(coin, from) => {
                 const tab = markets.find(m => m.symbol === coin && m.feed === from);
                 setSymbol(coin);
                 if (tab) setInterval_(tab.interval);
               }}/>}
-              {!narrow && !peer && <LayoutSwitch value={lay.layout} onChange={(layout) => setLay({ ...lay, layout })} className={`order-last ${full ? "" : "ml-auto"}`} />}
+              </div>
+              {!narrow && !peer && <LayoutSwitch value={lay.layout} onChange={(layout) => setLay({ ...lay, layout })} className="order-last ml-auto" />}
               {!phone && (
-                <button type="button" onClick={(e) => (foldList(!listOpen), e.detail && letGo())} className={`order-last flex shrink-0 items-center rounded p-1 transition-colors hover:text-foreground ${listOpen ? "text-foreground" : "text-muted-foreground"}`} title="Watchlist · Space steps through it" aria-pressed={listOpen} data-testid="terminal-list-toggle">
+                <button type="button" onClick={(e) => (foldList(!listOpen), e.detail && letGo())} className={`order-last flex shrink-0 items-center rounded p-1 transition-colors hover:text-foreground ${narrow || peer ? "ml-auto" : ""} ${listOpen ? "text-foreground" : "text-muted-foreground"}`} title="Watchlist · Space steps through it" aria-pressed={listOpen} data-testid="terminal-list-toggle">
                   <List className="h-3.5 w-3.5" />
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => setFull((f) => !f)}
-                className={`order-last ${full || !narrow ? "" : "ml-auto"} grid size-9 shrink-0 place-items-center rounded-sm text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground sm:size-7`}
-                title={full ? "Leave full screen (Esc)" : focusLayout ? "Full screen · double-click empty chart space · Shift + double-click for HL management" : "Full screen"}
-                aria-pressed={full}
-                data-testid="terminal-fullscreen"
-              >
-                {full ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-              </button>
+              {!phoneBar && fullButton}
               {focusLayout && (full || compact) && !panelOpen && !chartOnly && !hlSymbol && !delayedChart && (
                 <button type="button" aria-expanded={showTicket} onClick={() => setShowTicket(!showTicket)} className="order-last rounded-md bg-secondary px-2 py-1 text-xs font-medium">
                   {live ? "Manage" : "Order ticket"}
@@ -2217,11 +2252,11 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
                 )}
 
                 <div className="grid grid-cols-2 gap-2 pt-1">
-                  <Button className={`h-10 bg-gain text-sm font-semibold text-black hover:bg-gain/85 disabled:opacity-40 ${sizedLong && sizedLong.problems.length === 0 ? "" : ""}`} disabled={!rule || !hedge || send.isPending || !(live ? ticketToo : true) || !sizedLong || sizedLong.problems.length > 0} onClick={() => arm("long")} data-testid="button-terminal-long">
+                  <Button className="h-10 bg-gain text-sm font-semibold text-black hover:bg-gain/85 disabled:border-border disabled:bg-secondary disabled:text-muted-foreground disabled:opacity-100" disabled={!rule || !hedge || send.isPending || !(live ? ticketToo : true) || !sizedLong || sizedLong.problems.length > 0} onClick={() => arm("long")} data-testid="button-terminal-long">
                     {send.isPending && side === "long" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                     Buy / Long
                   </Button>
-                  <Button className="h-10 bg-loss text-sm font-semibold text-white hover:bg-loss/85 disabled:opacity-40" disabled={!rule || !hedge || send.isPending || !(live ? ticketToo : true) || !sizedShort || sizedShort.problems.length > 0} onClick={() => arm("short")} data-testid="button-terminal-short">
+                  <Button className="h-10 bg-loss text-sm font-semibold text-white hover:bg-loss/85 disabled:border-border disabled:bg-secondary disabled:text-muted-foreground disabled:opacity-100" disabled={!rule || !hedge || send.isPending || !(live ? ticketToo : true) || !sizedShort || sizedShort.problems.length > 0} onClick={() => arm("short")} data-testid="button-terminal-short">
                     {send.isPending && side === "short" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                     Sell / Short
                   </Button>
@@ -2305,22 +2340,32 @@ function Desk({ view, trade, setTrade, setAccount, account, env, hedge, free, qu
 function AlertsBell() {
   const [state, setState] = useState<NotificationPermission | "unsupported">(() => (typeof Notification === "undefined" ? "unsupported" : Notification.permission));
   if (state === "unsupported") return null;
-  const on = state === "granted";
+  if (state !== "default") {
+    const on = state === "granted";
+    const Icon = on ? Bell : BellOff;
+    return (
+      <span role="status" className="inline-flex min-h-8 items-center gap-1.5 text-xs text-muted-foreground"
+        title={on ? "Desktop notifications for original stop and target hits" : "Stop and target notifications are blocked in this browser’s site settings."}
+        data-testid="button-terminal-alerts">
+        <Icon size={14} aria-hidden />
+        <span>
+          <span className="max-sm:sr-only">SL/TP </span>
+          <span className="max-[359px]:sr-only">Alerts </span>
+          <span className="max-[359px]:capitalize">{on ? "on" : "blocked"}</span>
+        </span>
+      </span>
+    );
+  }
   return (
     <Button
       size="sm"
       variant="ghost"
-      className={`h-8 px-2 text-[12px] ${on ? "text-gain" : "text-muted-foreground"}`}
-      title={on ? "Desktop alerts on: you are told when an original stop or target is hit." : state === "denied" ? "Desktop alerts are blocked in this browser's site settings." : "Turn on desktop alerts for original stop/target hits"}
-      disabled={state === "denied"}
-      onClick={() => {
-        if (on) return;
-        void Notification.requestPermission().then((p) => setState(p));
-      }}
+      className="h-8 gap-1.5 px-2 text-xs text-muted-foreground"
+      title="Turn on desktop alerts for original stop and target hits"
+      onClick={() => void Notification.requestPermission().then((p) => setState(p))}
       data-testid="button-terminal-alerts"
     >
-      {on ? <Bell className="mr-1 h-3.5 w-3.5" /> : <BellOff className="mr-1 h-3.5 w-3.5" />}
-      {on ? "alerts on" : "alerts"}
+      <BellOff aria-hidden /> <span><span className="max-sm:sr-only">SL/TP </span>Alerts</span>
     </Button>
   );
 }

@@ -8,7 +8,8 @@ const presets: [string, string, string, MarketTab["feed"]][] = [
   ["Indices", "NQ", "ES", "sheet"], ["Commodities", "xyz:GOLD", "xyz:SILVER", "hyperliquid"],
 ];
 const short = (m: MarketTab) => m.symbol.replace(/^xyz:/, "");
-const caption = (m: MarketTab) => <>{short(m)} <span className="font-normal text-muted-foreground">{m.interval}</span></>;
+// The phone toolbar directly below the tabs already shows the active interval.
+const caption = (m: MarketTab, active: boolean) => <>{short(m)} <span className={active ? "max-sm:sr-only font-normal text-muted-foreground" : "font-normal text-muted-foreground"}>{m.interval}</span></>;
 
 export function MarketStrip({ tabs, active, save, open, warm, cancel, narrow }: {
   tabs: MarketTab[]; active: string; save: (tabs: MarketTab[]) => void; open: (tab: MarketTab) => void;
@@ -115,7 +116,7 @@ export function MarketStrip({ tabs, active, save, open, warm, cancel, narrow }: 
           }}
           onLostPointerCapture={() => { drag.current = null; setTarget(""); }}
           onPointerEnter={() => warm(m)} onPointerLeave={cancel} onFocus={() => warm(m)} onBlur={cancel}
-          onClick={e => { if (!e.detail || !ignoreClick.current) { cancel(); open(m); } }}>{caption(m)}</button>)}
+          onClick={e => { if (!e.detail || !ignoreClick.current) { cancel(); open(m); } }}>{caption(m, tabId(m) === active)}</button>)}
         <Popover open={menu === id} onOpenChange={v => setMenu(v ? id : "")}>
           <PopoverTrigger asChild><button type="button" className="rounded p-1 hover:bg-background" aria-label={short(left)+" tab options"}><ChevronDown size={12}/></button></PopoverTrigger>
           <PopoverContent align="start" className="max-h-80 w-52 overflow-auto p-1.5">
