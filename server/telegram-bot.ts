@@ -157,7 +157,7 @@ async function sendChart(tradeId: number): Promise<void> {
   const mid = ended == null ? (await midsFor([coin]))[coin] : t.exitPrice;
   const r = standingR(t, mid);
   const title = `${t.symbol} ${t.direction} · ${tf}${r != null ? ` · ${fmtR(r)}` : ""}`;
-  const png = tradeChartPng({ title, candles: read?.candles ?? [], ...tradeLines(t, mine.waiting), entryAt: t.status === "pending" ? null : entryAt });
+  const png = tradeChartPng({ title, candles: read?.candles ?? [], ...tradeLines(t, mine.waiting), entryAt: t.status === "pending" ? null : entryAt, now: ended == null ? mid : null });
   const stop = currentStop(t);
   const caption = [
     `${t.direction === "short" ? "▼" : "▲"} ${t.symbol} ${t.direction}${r != null ? ` · ${fmtR(r)}` : ""}`,

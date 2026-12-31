@@ -74,6 +74,22 @@ import { setStorageScope } from "@/lib/scoped-storage";
 import { startChartSync } from "@/lib/chart-sync";
 import { TrialForm, TrialWait } from "@/components/trial";
 
+/** The page that was asked for, kept while Google has the tab: signing in comes back to the front page. */
+const PLACE = "edgeline.signin.place";
+function keepPlace() {
+  try {
+    sessionStorage.setItem(PLACE, window.location.hash);
+  } catch { /* the front page then */ }
+}
+function backToPlace() {
+  try {
+    const place = sessionStorage.getItem(PLACE);
+    if (!place) return;
+    sessionStorage.removeItem(PLACE);
+    if (place.startsWith("#/") && /^#?\/?$/.test(window.location.hash)) window.location.replace(place);
+  } catch { /* stays where it is */ }
+}
+
 export function LoginGate({ children }: { children: React.ReactNode }) {
   const session = useQuery<SessionResponse>({ queryKey: ["/api/session"] });
   const denied = DENIED;
@@ -91,6 +107,7 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
      resolved, so every key read downstream is already scoped. */
   if (session.data?.user) {
     setStorageScope(session.data.user.id);
+    backToPlace();
     // A guest's chart drawings are not saved anywhere: the journal is read-only, like the demo's.
     startChartSync(session.data.user.id, !!session.data.demo || !!session.data.guest);
     if (session.data.guest) return <TrialWait>{children}</TrialWait>;
@@ -123,7 +140,7 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
         {/* A plain link, not fetch: the OAuth handshake is a browser redirect,
             and an XHR to it would only ever be blocked by CORS. */}
         <Button asChild className="h-10 w-full gap-2 text-xs font-semibold">
-          <a href="/api/auth/google" data-testid="button-login-google">
+          <a href="/api/auth/google" onClick={keepPlace} data-testid="button-login-google">
             {/* The mark sits on white, as Google's guidelines require — and
                 because its red stroke is invisible against our red button. */}
             <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white">

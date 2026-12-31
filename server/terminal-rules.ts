@@ -60,6 +60,7 @@ import { liveBars } from "./bar-store";
 import { seriesKey, streamOf } from "./candles";
 import { hlSocket } from "./hl-socket";
 import { tellOwner, telegramOn } from "./telegram";
+import { LINE, planLines, type AlertChart } from "./alert-chart";
 import { hlMarket } from "./hl-trade";
 import { cancelForRule, cancelOidFor, orderStateFor, repriceForRule, sendPlanFor } from "./terminal-hl";
 import { cleanEntryContext } from "@shared/entry-context";
@@ -314,9 +315,25 @@ async function stepOneFib(f: Rule, rules: Rule[], mid: number | null, now: numbe
     // One he stopped meanwhile keeps his word.
     if (!(await endIfLive(a.id, "done", `at ${e.price}`, { firedAt: iso(), state: { price: e.price, at: e.at } }))) continue;
     await logRule(a, "rule-fired", `into the fib at ${e.price}`);
-    await tellOwner(a.userId, fibAlertText(a.coin, a.params as FibAlertParams, e.price, e.at, mid, now));
+    await tellOwner(a.userId, fibAlertText(a.coin, a.params as FibAlertParams, e.price, e.at, mid, now), { coin: a.coin, draw: () => ({ lines: bandOf(out.state, a.params as FibAlertParams), since: out.state.a.t, now: mid }) });
   }
   return out.state;
+}
+
+/** The levels of a Fib alert as they stood when it was reached. */
+const bandOf = (f: FibState, p: FibAlertParams) => Array.from(new Set([p.from, p.to])).map((c) => ({ price: fibAt(f, c), color: LINE.alert, label: String(c) }));
+/** The prices a rule waited for, and its orders once all of them are placed: one that is not there is never drawn. */
+export function whenChart(r: Pick<Rule, "coin" | "params">, mid: number | null, did: string[] = []): AlertChart {
+  return {
+    coin: r.coin,
+    draw: () => {
+      const p = r.params as WhenParams;
+      const at = p.if.flatMap((x) => ("price" in x ? [{ price: x.price, color: LINE.alert, label: "WHEN" }] : []));
+      const sent = p.then.filter((a) => "place" in a).length;
+      const placed = sent > 0 && did.filter((x) => x.startsWith("placed ")).length === sent;
+      return { lines: [...at, ...(placed ? p.then : []).flatMap((a) => ("place" in a ? planLines(a.place) : []))], now: mid };
+    },
+  };
 }
 
 /** A trade as a rule sees it; `gone`: read from the venue, the journal has no trade for it (its outcome is unknown). */
@@ -404,14 +421,14 @@ async function checkWhen(r: Rule, mid: number | null, now: number) {
       if (!rest.length) {
         if (await endIfLive(r.id, "stopped", `${note}: nothing done`)) {
           await logRule(r, "rule-stopped", `${note}: nothing done`, false);
-          await tellOwner(r.userId, whenText(r.coin, `${note}: nothing done`, ["Look at the venue and arm it again if it still matters."]));
+          await tellOwner(r.userId, whenText(r.coin, `${note}: nothing done`, ["Look at the venue and arm it again if it still matters."]), whenChart(r, mid));
         }
         return;
       }
       if ((st as any).blindTold !== note) {
         (st as any).blindTold = note;
         await setRule(r.id, { state: st });
-        await tellOwner(r.userId, whenText(r.coin, `${note}: that condition is left out, the others still stand`, []));
+        await tellOwner(r.userId, whenText(r.coin, `${note}: that condition is left out, the others still stand`, []), whenChart(r, mid));
       }
       p = { ...p, if: rest };
     }
@@ -476,7 +493,7 @@ async function checkWhen(r: Rule, mid: number | null, now: number) {
   // His stop, if it came meanwhile, stays; what was done is still logged and told.
   await endIfLive(r.id, failed ? "stopped" : "done", did.join("; "), { state: { ...st, done: Array.from(done), did, tries } });
   await logRule(r, failed ? "rule-stopped" : "rule-fired", did.join("; "), !failed);
-  await tellOwner(r.userId, whenText(r.coin, st.fired!, failed ? [...did, "Look at the venue."] : did));
+  await tellOwner(r.userId, whenText(r.coin, st.fired!, failed ? [...did, "Look at the venue."] : did), whenChart(r, mid, did));
 }
 
 async function checkPeg(r: Rule, fibs: Map<number, FibState>, mid: number | null, now: number) {
@@ -511,7 +528,7 @@ async function checkPeg(r: Rule, fibs: Map<number, FibState>, mid: number | null
     if (out == null) return hold(`${dead}: the pull was refused, trying again`);
     if (await endIfLive(r.id, "done", dead, { state: { ...st, tradeId } })) {
       await logRule(r, "rule-ended", dead);
-      await tellOwner(r.userId, pegVoidText(r.coin, p.long, dead, out === "cancelled"));
+      await tellOwner(r.userId, pegVoidText(r.coin, p.long, dead, out === "cancelled"), { coin: r.coin, draw: () => ({ lines: planLines({ entry: st.entry ?? t.entryPrice }), now: mid }) });
     }
     return;
   }
@@ -539,7 +556,7 @@ async function checkPeg(r: Rule, fibs: Map<number, FibState>, mid: number | null
   } catch (err) {
     if (!(await endIfLive(r.id, "stopped", `re-price refused: ${said(err).slice(0, 200)}`, { state: { ...st, tradeId } }))) return;
     await logRule(r, "rule-stopped", `re-price to ${d.to.entry} refused: ${said(err)}`, false);
-    await tellOwner(r.userId, pegRefusedText(r.coin, p.long, d.to.entry, said(err)));
+    await tellOwner(r.userId, pegRefusedText(r.coin, p.long, d.to.entry, said(err)), { coin: r.coin, draw: () => ({ lines: planLines(cur), now: mid }) });
   }
 }
 

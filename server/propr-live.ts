@@ -31,7 +31,7 @@ import { fetchAllMids, fetchAllMidsNow, readHlCandles } from "./hyperliquid";
 import { hlMarket, HlExchangeError } from "./hl-trade";
 import { levelCalls, otherReader, type OtherReader } from "./propr-other";
 import { ProprNoAnswer, ProprRefused, propr, proprKey, proprWrites, saveProprKey } from "./propr-api";
-import { tellPropr as tell } from "./propr-told";
+import { marketChart, tellPropr as tell } from "./propr-told";
 import { finished, lastWords } from "./last-words";
 import { GONE_PASSES, TEST_TELLS, leftOf, sellsOn, joinsOf, markShared, missing, noteFills, ownQty, ownResult, partOf, severalOn, sideOn, type PxFill, type PxPosition } from "@shared/propr-live";
 
@@ -211,7 +211,7 @@ async function holding(doc: ProprLive, account: string, t: LiveTrade, listing: P
     const sold = sellsOn(t);
     t.sends = t.sends.filter((s) => s.orders[0].type !== "market");
     await save(doc);
-    if (!sold) tell(`${coin} ${side}: Propr holds ${hlWire(gap.q)} less than its trades here. Counted as sold from ${t.source}'s.`);
+    if (!sold) tell(`${coin} ${side}: Propr holds ${hlWire(gap.q)} less than its trades here. Counted as sold from ${t.source}'s.`, { coin });
   }
   return { pos: partOf(t, whole), spent: ownQty(t) === 0 };
 }
@@ -254,7 +254,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
   const notOff = (tries: number, why: string) => {
     t.took = t.took.filter((x) => x !== AT_FIRST);
     delete t.even;
-    if ((t.firstNo = tries) >= FIRST_TRIES) tell(`${name}: half did not come off at the first target (${why}). All of it stays on.`);
+    if ((t.firstNo = tries) >= FIRST_TRIES) tell(`${name}: half did not come off at the first target (${why}). All of it stays on.`, marketChart(t));
   };
   /** That sale went through all the same, its answer lost: less is on than before it. */
   const cameOff = (s: LiveSend) => s.had != null && num(pos?.quantity) < s.had * (1 - 1e-6);
@@ -270,7 +270,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
       continue;
     }
     // Told once: it is still waited for, and nothing else is done with the trade meanwhile.
-    if (counts && t.shared && s.sent === 10 && s.orders[0].type === "market" && !known.has(s.orders[0].intentId)) tell(`${name}: Propr took an order to sell but does not show it. Look at the account.`);
+    if (counts && t.shared && s.sent === 10 && s.orders[0].type === "market" && !known.has(s.orders[0].intentId)) tell(`${name}: Propr took an order to sell but does not show it. Look at the account.`, marketChart(t));
     const arrived = known.has(s.orders[0].intentId);
     const isStop = s.orders[0].type === "stop_market";
     if (!arrived && !s.refused) {
@@ -290,7 +290,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
         const exit = k.side === "long" ? "sell" : "buy";
         if (isStop && s.bare && entry && !t.noStopTold && !orders.some((o) => isLive(o) && !notYet.has(o.intentId) && o.side === exit && num(o.triggerPrice) > 0 && !/take/i.test(o.type))) {
           t.noStopTold = true;
-          tell(`${name}: no stop shows on Propr for it. Check the order book.`);
+          tell(`${name}: no stop shows on Propr for it. Check the order book.`, marketChart(t));
         }
       }
       continue;
@@ -317,19 +317,19 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
       if (t.shared && s.was != null && Math.abs(s.was - no) > no * 1e-9) {
         t.stopNo = no;
         t.badStop = 0;
-        tell(`${name}: Propr refused a stop at ${hlWire(no)}. It stays at ${hlWire(s.was)}.`);
+        tell(`${name}: Propr refused a stop at ${hlWire(no)}. It stays at ${hlWire(s.was)}.`, marketChart(t));
       }
     }
     if (rush && s.out) delete t.closeSent;
     // Said once: the next pass may well try the same again.
     if (!t.bad) console.error(`[propr-live] ${name}: order refused, ${s.refused}`);
     // A part of a zone Propr will not take is not sent again: the owner hears of it, what is on keeps its stop.
-    if (t.rungs?.some((r) => r.id === s.orders[0].intentId)) tell(`${name}: Propr refused one of the orders in the zone (${s.refused}). The rest stands.`);
+    if (t.rungs?.some((r) => r.id === s.orders[0].intentId)) tell(`${name}: Propr refused one of the orders in the zone (${s.refused}). The rest stands.`, marketChart(t));
     // A refused stop is not one to wait for when the position has none; with one on the book, the next try keeps its brake.
     if (!isStop || s.bare) delete t.stopSent;
     t.bad = (t.bad ?? 0) + 1;
     if (s.first) notOff((t.firstNo ?? 0) + 1, s.refused!);
-    if (t.shared && !rush && t.bad === 3 && s.orders[0].type === "market") tell(`${name}: Propr refuses to sell it (${s.refused}). Close it by hand in the Propr app.`);
+    if (t.shared && !rush && t.bad === 3 && s.orders[0].type === "market") tell(`${name}: Propr refuses to sell it (${s.refused}). Close it by hand in the Propr app.`, marketChart(t));
     if (s.orders[0].intentId === first) {
       Object.assign(t, { state: "done", how: `refused: ${s.refused}`, closedAt: now, pnl: 0 });
       return;
@@ -357,7 +357,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
     delete t.quit;
     t.noMore = true;
     if (t.how === QUIT) delete t.how;
-    tell(`${name} filled before it could be cancelled. It is on, with its stop.`);
+    tell(`${name} filled before it could be cancelled. It is on, with its stop.`, marketChart(t, true));
   }
   if (t.noMore) off ??= QUIT;
   // A stop on the book ends any count of refused ones: only refusals in a row, with none there, close a position.
@@ -408,7 +408,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
   const closing = t.closeSent != null && (rush ? t.closeSent.of === pos?.positionId && now - t.closeSent.at < CLOSE_AGAIN_MS && (!counts || !!t.closeSent.woken) : !counts || (t.closeSent.woken && now - t.closeSent.at < every));
   const close = (positionId: string, qty: number, id: string, all = true) => {
     // Refused, lost or without effect: the third close of one is a trouble the owner hears of, once.
-    if (rush && (t.outs = (t.outs ?? 0) + 1) === 3) tell(`${name}: it does not close on Propr. Close it by hand in the Propr app.`);
+    if (rush && (t.outs = (t.outs ?? 0) + 1) === 3) tell(`${name}: it does not close on Propr. Close it by hand in the Propr app.`, marketChart(t));
     t.closeSent = { at: now, of: positionId, ...(counts ? {} : { woken: true }) };
     queue(t, { orders: [outOrder(account, k.coin, k.side, positionId, qty, all, id)], out: true });
   };
@@ -511,7 +511,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
           const there = orders.some((o) => isLive(o) && /take/i.test(o.type) && !t.rungs?.some((r) => r.target === o.intentId));
           // None on the book: the record does not go back to the one it was sent with.
           if (!there) t.noTarget = "none";
-          tell(`${name}: Propr refused your target, ${there ? "the old one stays" : "it has none"}`);
+          tell(`${name}: Propr refused your target, ${there ? "the old one stays" : "it has none"}`, marketChart(t));
         } else {
           t.targetSent = now;
           queue(t, { orders: [targetOrder(account, k.coin, k.side, s.positionId, s.qty, s.price, id())] });
@@ -547,7 +547,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
           break;
         }
         if (s.what === "target" && (t.bad ?? 0) >= 3) {
-          tell(`${name}: Propr refused ${t.mine?.target != null ? "your" : "its"} target${s.qty < s.have * (1 - 1e-6) ? ` for ${hlWire(s.qty)} of it, the rest has one` : ", it has none"}`);
+          tell(`${name}: Propr refused ${t.mine?.target != null ? "your" : "its"} target${s.qty < s.have * (1 - 1e-6) ? ` for ${hlWire(s.qty)} of it, the rest has one` : ", it has none"}`, marketChart(t));
           t.targetNo = t.targetAs;
           t.bad = 0;
           continue;
@@ -1015,7 +1015,7 @@ async function pullRest(doc: ProprLive, positions: PxPosition[], all: () => Prom
     x.n++;
     x.at = now;
     const side = p.positionSide === "short" ? "short" : "long";
-    if (x.n === 3) tell(`${p.base} ${side}: it does not close on Propr. Close it by hand in the Propr app.`);
+    if (x.n === 3) tell(`${p.base} ${side}: it does not close on Propr. Close it by hand in the Propr app.`, { coin: p.base });
     // Kept before it is sent. Should its answer be lost, another closes only what is left of the same position.
     await save(doc);
     try {
@@ -1080,7 +1080,7 @@ async function pass(now: number): Promise<void> {
     const coin = which === "test" ? TEST_COIN : which === "testOther" ? TEST_OTHER : was.coin;
     const gone = !doc.account || !coin || (await clear(doc.account, coin, CLEAR_LOOKS));
     doc[which] = { ...was, state: "failed", steps: [...was.steps, { what: "Server restarted", ok: false }, ...(gone ? [] : [{ what: `${coin} is still on the account`, ok: false }])] };
-    if (!gone) tell(`the test could not close its ${coin} order. Close it by hand in the Propr app.`);
+    if (!gone) tell(`the test could not close its ${coin} order. Close it by hand in the Propr app.`, { coin });
     await save(doc);
   }
   const running = () => doc.trades.filter((t) => t.state !== "done");
@@ -1399,7 +1399,7 @@ async function pass(now: number): Promise<void> {
         }
       }
       // No other pass takes his order up again, so he hears that it is gone.
-      if (hand && (t.state as LiveTrade["state"]) === "done" && !t.filledAt && !t.quit) tell(`your ${t.ticket.coin} ${t.ticket.side} order is off: ${t.how}`);
+      if (hand && (t.state as LiveTrade["state"]) === "done" && !t.filledAt && !t.quit) tell(`your ${t.ticket.coin} ${t.ticket.side} order is off: ${t.how}`, marketChart(t));
     } catch (err) {
       // One trade's trouble must not leave the others unwatched.
       console.error(`[propr-live] ${t.ticket.coin}: ${said(err)}`);
@@ -1445,7 +1445,7 @@ async function pass(now: number): Promise<void> {
     strayTries.set(o.orderId, (strayTries.get(o.orderId) ?? 0) + 1);
     try {
       // Said only when it was taken back, and tried three times at most.
-      if (await propr.cancel(account, o.orderId)) tell(`took back an order on ${o.base} that no trade here followed`);
+      if (await propr.cancel(account, o.orderId)) tell(`took back an order on ${o.base} that no trade here followed`, { coin: o.base });
     } catch (err) {
       console.error(`[propr-live] stray ${o.base}: ${said(err)}`);
     }
@@ -1462,7 +1462,7 @@ async function pass(now: number): Promise<void> {
         tried.told = true;
         // Kept first: a pass that fails further on would say it again every time.
         await save(doc);
-        tell(`an order of the failed test filled late: ${hlWire(num(o.cumulativeQuantity))} ${tried.coin} ${orderSide(o)} is on, with its stop. Close it.`);
+        tell(`an order of the failed test filled late: ${hlWire(num(o.cumulativeQuantity))} ${tried.coin} ${orderSide(o)} is on, with its stop. Close it.`, { coin: tried.coin });
       }
     }
   }
@@ -1477,7 +1477,7 @@ async function pass(now: number): Promise<void> {
     if (!(more > num(p.quantity) * 1e-6)) continue;
     const n = (doc.extra?.[p.positionId] ?? 0) + 1;
     extra[p.positionId] = Math.min(n, GUESS_PASSES + 1);
-    if (n === GUESS_PASSES) tell(`${p.base} ${p.positionSide}: Propr holds ${hlWire(Number(more.toFixed(8)))} that no trade here follows. Look whether it has a stop.`);
+    if (n === GUESS_PASSES) tell(`${p.base} ${p.positionSide}: Propr holds ${hlWire(Number(more.toFixed(8)))} that no trade here follows. Look whether it has a stop.`, { coin: p.base });
   }
   if (counts) {
     if (Object.keys(extra).length) doc.extra = extra;
@@ -1486,7 +1486,7 @@ async function pass(now: number): Promise<void> {
 
   // Taken back only because price left: the call still stands, and goes out again when price is near.
   const lost = (t: LiveTrade) => now - began > LOST_MS && t.how === "cancelled" && LOST[t.id] === t.at;
-  for (const t of putBack(doc, (t) => AGAIN.includes(t.how ?? "") || lost(t))) tell(`${t.ticket.coin} ${t.ticket.side}, sent by you, is off: ${t.how}`);
+  for (const t of putBack(doc, (t) => AGAIN.includes(t.how ?? "") || lost(t))) tell(`${t.ticket.coin} ${t.ticket.side}, sent by you, is off: ${t.how}`, marketChart(t));
   const back = new Set(doc.trades.filter((t) => t.state === "done" && !t.forced && AGAIN.includes(t.how ?? "") && !t.filledAt && !t.quit && !isHand(t.id)).map((t) => t.id));
   for (const t of doc.trades) if (t.state === "done" && !t.forced && !t.filledAt && lost(t)) back.add(t.id);
   // Taken back for its age, and still good by its own time: the coach gave it longer since, or it went by its age alone.
@@ -1970,7 +1970,7 @@ async function runTest(which: "test" | "testOther"): Promise<LiveTest> {
     if (test.steps.every((s) => s.ok)) test.steps.push({ what: "Propr", ok: false, note: said(err) });
     if (started && !(await clear(account, TEST, CLEAR_LOOKS))) {
       test.steps.push({ what: `${TEST} is still on the account`, ok: false });
-      tell(`the test could not close its ${TEST} order. Close it by hand in the Propr app.`);
+      tell(`the test could not close its ${TEST} order. Close it by hand in the Propr app.`, { coin: TEST });
     }
     return await end("failed");
   }
@@ -2095,7 +2095,7 @@ async function runTestBoth(): Promise<LiveTest> {
     if (test.steps.every((s) => s.ok)) test.steps.push({ what: `Propr: ${said(err)}`, ok: false });
     if (coin && !(await clear(account, coin, CLEAR_LOOKS))) {
       test.steps.push({ what: `${coin} is still on the account`, ok: false });
-      tell(`the test could not close its ${coin} orders. Close them by hand in the Propr app.`);
+      tell(`the test could not close its ${coin} orders. Close them by hand in the Propr app.`, { coin });
     }
     return await end("failed");
   }

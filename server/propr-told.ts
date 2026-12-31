@@ -5,6 +5,7 @@
 import { createHash } from "node:crypto";
 import { BAR_MS, type Interval } from "./binance";
 import { curvePng, tradeChartPng, type PngBox, type PngLine } from "./chart-png";
+import { LINE, chartRow, type AlertChart } from "./alert-chart";
 import { hlMarket } from "./hl-trade";
 import { readHlCandles } from "./hyperliquid";
 import { callSheetStore } from "./storage";
@@ -61,8 +62,14 @@ export async function tradePng(d: ProprLive | null, t: LiveTrade, now = Date.now
   const { coin } = await hlMarket(t.ticket.coin);
   const { candles } = await readHlCandles(coin, tf, from, to, BARS + 10, "chart");
   if (!candles.length) return null;
-  return { png: tradeChartPng({ title: titleOf(d, t, tf, old), candles, ...linesOf(t), entryAt: t.filledAt ?? null }), last: candles[candles.length - 1].c };
+  const last = candles[candles.length - 1].c;
+  return { png: tradeChartPng({ title: titleOf(d, t, tf, old), candles, ...linesOf(t), entryAt: t.filledAt ?? null, now: t.state === "done" ? null : last }), last };
 }
+
+/** A coach's trade on its chart, for a message that is news of it. */
+export const tradeOn = (t: LiveTrade): AlertChart => ({ coin: t.ticket.coin, draw: () => ({ ...linesOf(t), since: t.filledAt ?? t.at, entryAt: t.filledAt }) });
+/** Its market with where it got in or was to, for a warning: what may be wrong with its stop or target is not drawn as if it stood. `on`: it filled, though the record does not say so yet. */
+export const marketChart = (t: LiveTrade, on = !!t.filledAt): AlertChart => ({ coin: t.ticket.coin, draw: () => ({ lines: [{ price: t.fill ?? t.ticket.entry, color: on ? LINE.entry : LINE.waiting, label: on ? "ENTRY" : "ORDER", dashed: !on }], since: t.filledAt ?? t.at, entryAt: t.filledAt }) });
 
 export const MENU: Buttons = [
   [
@@ -80,13 +87,13 @@ export async function sendTrade(d: ProprLive, t: LiveTrade, readAt: number, now 
   const text = tradeText(d, t, names, now, t.state === "done" ? undefined : pic?.last, undefined, readAt);
   if (pic) {
     try {
-      await telegramForm("sendPhoto", { caption: text, parse_mode: "HTML", reply_markup: { inline_keyboard: MENU } }, { photo: pic.png });
+      await telegramForm("sendPhoto", { caption: text, parse_mode: "HTML", reply_markup: { inline_keyboard: withLink(t) } }, { photo: pic.png });
       return;
     } catch (err) {
       failed(err);
     }
   }
-  await sendTelegram(text, { html: true, buttons: MENU });
+  await sendTelegram(text, { html: true, buttons: withLink(t) });
 }
 
 /** The result so far as a line, a point a closed trade. Null while there are too few for one. */
@@ -100,17 +107,21 @@ export function resultPng(d: ProprLive): Buffer | null {
 
 /**
  * News of the account, at once and in words, as it has always been. When it is of a trade, the chart and details are
- * then put into the same message, which does not sound a second time; should that fail, the words stand.
+ * then put into the same message, which does not sound a second time; should that fail, the words stand. About a
+ * market only, its chart goes under the same words.
  */
-export function tellPropr(text: string, t?: LiveTrade): void {
+export function tellPropr(text: string, about?: LiveTrade | AlertChart): void {
   const news = `Propr: ${text}`;
-  const sent = t ? (id: number) => void addChart(id, text, t).catch(failed) : undefined;
-  void sendTelegram(news, { buttons: MENU, sent }).catch(() => false);
+  if (about && "ticket" in about) {
+    const sent = (id: number) => void addChart(id, text, about).catch(failed);
+    void sendTelegram(news, { buttons: withLink(about), sent }).catch(() => false);
+  } else void sendTelegram(news, { buttons: MENU, chart: about }).catch(() => false);
 }
+const withLink = (t: LiveTrade): Buttons => [...chartRow({ coin: t.ticket.coin }), ...MENU];
 async function addChart(id: number, news: string, t: LiveTrade): Promise<void> {
   const now = Date.now();
   const [names, pic] = await Promise.all([coachNames(), tradePng(null, t, now)]);
   if (!pic) return;
   const media = { type: "photo", media: "attach://photo", caption: tradeText(null, t, names, now, pic.last, news), parse_mode: "HTML" };
-  await telegramForm("editMessageMedia", { message_id: id, media, reply_markup: { inline_keyboard: MENU } }, { photo: pic.png });
+  await telegramForm("editMessageMedia", { message_id: id, media, reply_markup: { inline_keyboard: withLink(t) } }, { photo: pic.png });
 }

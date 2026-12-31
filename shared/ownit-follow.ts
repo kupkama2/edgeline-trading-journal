@@ -284,8 +284,11 @@ const stopsOf = (t: FollowTrade, snap: OwnitSnap, kind: "stop" | "target") => or
 function tell(doc: OwnitLive, t: FollowTrade, what: string): void {
   if (t.told?.includes(what)) return;
   t.told = [...(t.told ?? []), what];
-  (doc.news ??= []).push(`${base(t.coin)} ${t.long ? "long" : "short"}: ${what}`);
+  (doc.news ??= []).push(`${named(t)}${what}`);
 }
+const named = (t: FollowTrade) => `${base(t.coin)} ${t.long ? "long" : "short"}: `;
+/** The trade a piece of news is about, the latest of that name; none for news of the whole. */
+export const newsOf = (doc: OwnitLive, news: string): FollowTrade | undefined => doc.trades.filter((t) => news.startsWith(named(t))).sort((a, b) => b.at - a.at)[0];
 const OWN = "your own trade is on that market";
 
 /** Bring what is kept of each trade in line with what Ownit shows. */

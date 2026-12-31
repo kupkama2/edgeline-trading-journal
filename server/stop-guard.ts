@@ -19,6 +19,7 @@ import type { DatabaseStorage } from "./storage";
 import { open } from "./secrets";
 import { hlExchange, hlMarket } from "./hl-trade";
 import { tellOwner } from "./telegram";
+import { planLines } from "./alert-chart";
 import { fmtPrice, said as saidIn } from "./words";
 
 /** How long a position may sit without a stop before the guard acts. */
@@ -75,7 +76,7 @@ export async function guardStops(s: DatabaseStorage, acct: AccountSettings, user
     }
     if (p.hasStop) {
       if (p.inSet) for (const want of ["sl", "tp"] as const) await mergeExits(s, acct, p, want, mids[p.coin], now).catch((err) => console.error(`[stop-guard] merging ${name} ${want}: ${said(err)}`));
-      if (was?.told) await tellOwner(userId, `✅ ${name}: stop back on (${acct.name}).`).catch(() => false);
+      if (was?.told) await tellOwner(userId, `✅ ${name}: stop back on (${acct.name}).`, { coin: p.coin }).catch(() => false);
       bare.delete(key);
       continue;
     }
@@ -124,7 +125,7 @@ export async function guardStops(s: DatabaseStorage, acct: AccountSettings, user
         ? `🛑 ${name} ${p.partStop ? "had a stop on only part of it" : "had no stop"} (${acct.name}, ${mins}m). Stop placed at ${fmt(placed)}.`
         : `🚨 ${name} ${p.partStop ? "has a stop on ONLY PART of it" : "has NO STOP"} (${acct.name}, ${mins}m): ${why}. Set one now.`;
     // Told once a spell, unless placing just failed again or it was placed: each of those is news.
-    if (!b.told || placed != null || why?.startsWith("placing")) await tellOwner(userId, text).catch(() => false);
+    if (!b.told || placed != null || why?.startsWith("placing")) await tellOwner(userId, text, { coin: p.coin, draw: () => ({ lines: planLines({ stop: placed }), now: mid }) }).catch(() => false);
     b.told = placed == null;
     console.error(`[stop-guard] ${text}`);
   }

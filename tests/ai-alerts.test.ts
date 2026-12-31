@@ -8,15 +8,21 @@ import { closeHit, alertText } from "../shared/telegram-text";
 const sent = vi.hoisted(() => {
   process.env.TELEGRAM_BOT_TOKEN = "test-token";
   process.env.TELEGRAM_CHAT_ID = "1";
+  process.env.PUBLIC_URL = "https://edgeline.test";
   return [] as string[];
 });
+const links = vi.hoisted(() => [] as string[]);
 const venue = vi.hoisted(() => ({ mid: 100, candles: [] as { t: number; c: number }[] }));
 vi.mock("undici", async (orig) => ({
   ...(await orig<typeof import("undici")>()),
   fetch: vi.fn(async (url: string, init: { body: string }) => {
     // What a trade left by another file asks the venue is no message.
-    if (String(url).startsWith("https://api.telegram.org/")) sent.push(JSON.parse(init.body).text);
-    return { ok: true, status: 200, text: async () => "" };
+    if (String(url).startsWith("https://api.telegram.org/")) {
+      const m = JSON.parse(init.body);
+      sent.push(m.text);
+      links.push(m.reply_markup?.inline_keyboard[0][0].url);
+    }
+    return { ok: true, status: 200, text: async () => "", json: async () => ({}) };
   }),
 }));
 vi.mock("../server/hyperliquid", async (orig) => ({
@@ -78,6 +84,7 @@ describe.skipIf(!DB)("alerts the chat sets", () => {
     venue.mid = 116;
     await checkAlerts();
     expect(sent.filter((m) => m.startsWith("AIALERT"))).toEqual(["AIALERT up to 115\nAIALERT long +1.5R\nnow 116"]);
+    expect(links[sent.findIndex((m) => m.startsWith("AIALERT"))]).toBe("https://edgeline.test/#/terminal/AIALERT@hyperliquid");
     await checkAlerts();
     expect(sent.filter((m) => m.startsWith("AIALERT"))).toHaveLength(1);
     const listed = (await run("alerts", {})).alerts.filter((a: any) => a.coin === "AIALERT");
