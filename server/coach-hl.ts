@@ -1423,7 +1423,7 @@ export async function hlCheck(a: Extract<DeskAct, { do: "hl" }>): Promise<DeskCh
   if (stop === undefined && target === undefined) return "Give a stop or a target.";
   const problem = mineProblem(t, { ...(stop != null ? { stop } : {}), ...(target != null ? { target } : {}) }, t.state === "open" ? d.positions?.find((x) => x.coin === t.ticket.coin)?.mark ?? null : null);
   if (problem) return problem;
-  const says = (k: string, v: number | null | undefined) => (v === undefined ? [] : [v === null ? `${k} back to the coach's` : `${k} ${hlWire(v)}`]);
+  const says = (k: string, v: number | null | undefined) => (v === undefined ? [] : [v === null ? (k === "target" && pastTarget(t.source) ? "no target" : `${k} back to the coach's`) : `${k} ${hlWire(v)}`]);
   return { line: `${name}: ${[...says("stop", stop), ...says("target", target)].join(", ")}`, button: "Set", hl: { do: "edit", id, ...(stop === undefined ? {} : { stop }), ...(target === undefined ? {} : { target }) } };
 }
 

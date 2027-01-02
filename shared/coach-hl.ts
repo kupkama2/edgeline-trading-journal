@@ -188,21 +188,25 @@ const PAST_TARGET = new Set(["rp-tims"]);
 export const pastTarget = (source: unknown): boolean => PAST_TARGET.has(String(source));
 /** What such a coach's call is sent as: judged with his target, sent without it. One the owner set on the call stands. */
 export const sentAs = (c: CoachTrade, k: ProprTicket): ProprTicket => (pastTarget(c.source) && c.targetBy !== "you" ? { ...k, target: null } : k);
-/** Written by the scan from price alone, not said by the coach. */
-const byReplay = (e: TradeEvent): boolean => /\bprice replay\b/i.test(e.text ?? "");
+/** Written by the scan from price alone: not said by the coach, nor confirmed by him since. */
+const byScan = (e: TradeEvent): boolean => /\bprice replay\b|\bby price\b/i.test(e.text ?? "") && !/(?<!\bnot )\bconfirm(s|ed)\b/i.test(e.text ?? "");
 /**
  * Such a coach's call for a trade that is on. The scan ends a call once price has touched the target; he has not said he
  * is out, so it reads as open still, with what he does after. Any other end, by him or at his stop, stays as it is.
+ * Told by what the scan wrote, not by the target of now: he may have moved that on since.
  */
 export function heldPast(c: CoachTrade): CoachTrade {
   if (!pastTarget(c.source)) return c;
-  const said = { ...c, events: tradeEvents(c).filter((e) => e.kind !== "tp" || !byReplay(e)) } as CoachTrade;
-  if (c.resolvedBy !== "price" || (c.side !== "long" && c.side !== "short")) return said;
-  const closes = tradeEvents(c).filter((e) => e.kind === "close");
-  // His own word beside the scan's: he is out.
-  if (closes.length > 1 && closes.some((e) => !byReplay(e))) return said;
-  const at = typeof c.exit === "number" ? c.exit : closes.at(-1)?.price;
-  const targets = [c.target, ...(Array.isArray(c.targets) ? (c.targets as unknown[]) : [])].filter((x): x is number => typeof x === "number" && x > 0);
-  const reached = at != null && targets.some((x) => (c.side === "long" ? at >= x * (1 - 1e-6) : at <= x * (1 + 1e-6)));
-  return reached ? ({ ...said, status: "open", events: tradeEvents(said).filter((e) => e.kind !== "close") } as CoachTrade) : said;
+  const events = tradeEvents(c).filter((e) => e.kind !== "tp" || !byScan(e));
+  const closes = events.filter((e) => e.kind === "close");
+  const last = closes.at(-1);
+  const atTarget = () => {
+    const text = last?.text ?? "";
+    if (/\bstop/i.test(text)) return false;
+    if (/\btarget\b|\btp\d?\b/i.test(text)) return true;
+    const at = last?.price ?? c.exit;
+    return typeof at === "number" && typeof c.target === "number" && (c.side === "long" ? at >= c.target * (1 - 1e-6) : at <= c.target * (1 + 1e-6));
+  };
+  if (c.resolvedBy !== "price" || !closes.every(byScan) || !atTarget()) return { ...c, events } as CoachTrade;
+  return { ...c, status: "open", events: events.filter((e) => e.kind !== "close") } as CoachTrade;
 }
