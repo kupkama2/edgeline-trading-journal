@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CoachTrade } from "../shared/call-sheet-view";
 import { boardOf, hlView } from "../shared/accounts";
-import { hlFits, hlLeverage, hlMissing, hlTarget, type HlTrade } from "../shared/coach-hl";
+import { heldPast, hlFits, hlLeverage, hlMissing, hlTarget, type HlTrade } from "../shared/coach-hl";
 import { hlAddressOf, signHlAction } from "../server/hl-sign";
 
 // The venue's own SDK test key, made-up addresses, coins and prices.
@@ -48,6 +48,39 @@ describe("coach trades on Hyperliquid: the sums", () => {
   it("follows the coach's target, the owner's own over it, never one behind the entry", () => {
     const t = { ticket: { side: "long", entry: 100, target: 115 } } as HlTrade;
     expect([hlTarget(t, 120), hlTarget(t, 90), hlTarget(t, null), hlTarget({ ...t, mine: { target: 105 } }, 120)]).toEqual([120, 115, 115, 105]);
+  });
+});
+
+describe("a coach who holds past his target", () => {
+  const c = (x: object) => ({ id: "t", source: "rp-tims", instrument: "ABC", side: "short", status: "win", entry: 100, stop: 105, target: 90, resolvedBy: "price", exit: 90, events: [{ at: iso(1e12), kind: "close", price: 90, text: "target hit (price replay)" }], ...x }) as never as CoachTrade;
+  const status = (x: object) => heldPast(c(x)).status;
+  it("reads a target the scan saw touched as open still, and any other end as it is", () => {
+    expect(status({})).toBe("open");
+    expect(status({ exit: undefined })).toBe("open");
+    expect(status({ source: "haven-mayne" })).toBe("win");
+    expect(status({ resolvedBy: undefined })).toBe("win");
+    expect(status({ status: "loss", exit: 105, events: [{ at: iso(1e12), kind: "close", price: 105, text: "stop hit (price replay)" }] })).toBe("loss");
+    // Stopped in profit, short of the target.
+    expect(status({ exit: 95, events: [{ at: iso(1e12), kind: "close", price: 95, text: "stop hit (price replay)" }] })).toBe("win");
+    const at = (text: string, price = 90) => ({ events: [{ at: iso(1e12), kind: "close", price, text }] });
+    // Ended by price with no event, or no price either.
+    expect([status({ events: [] }), status({ events: [], exit: undefined }), status({ events: [], exit: undefined, status: "loss" })]).toEqual(["open", "open", "loss"]);
+    // A stop trailed past the first target is a stop.
+    expect(status({ targets: [90, 80], exit: 88, ...at("stop hit (price replay)", 88) })).toBe("win");
+    // He moved his target on after the scan had ended it.
+    expect(status({ target: 80 })).toBe("open");
+    // Prices of another feed: the exit alone is not shifted.
+    expect(status({ target: 92, exit: 94.5, ...at("hit (price replay)", 92) })).toBe("open");
+    // His own word, alone, beside the scan's mark, or written into it.
+    expect(status(at("closed everything here"))).toBe("win");
+    expect(status(at("target hit (price replay; he confirmed he is out)"))).toBe("win");
+    expect(status(at("target hit (price replay), not confirmed by the coach"))).toBe("open");
+    for (const text of ["target 90 hit (price replay); stop at entry not touched", "target 90 hit (price replay, not posted or confirmed by Tims)", "target 90 hit (price replay), not yet confirmed"]) expect(status(at(text))).toBe("open");
+    expect(status({ events: [...at("target hit (price replay)").events, ...at("out", 80).events] })).toBe("win");
+  });
+  it("takes no part off for a price the scan alone saw", () => {
+    const tp = (text: string) => ({ at: iso(1e12), kind: "tp", price: 95, pct: 50, text });
+    expect(heldPast(c({ status: "open", resolvedBy: undefined, events: [tp("TP1 hit (price replay)"), tp("50% off")] })).events).toMatchObject([{ text: "50% off" }]);
   });
 });
 
@@ -388,13 +421,103 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     expect(hl.sent.filter((a) => a.type === "order")).toEqual([]);
     expect((await doc()).decisions).toMatchObject([{ id: "c", ticket: null }]);
   });
-  it("trades Tims at the same risk, and half where a price was worked out", async () => {
+  it("trades Tims at his own risk, and half where a price was worked out", async () => {
     await begin();
     await put(call({ source: "rp-tims", instrument: "DEF", entry: 49, stop: 48, target: 55, inferred: ["stop"] } as never));
     await tick();
     const { risk } = (await trade()).ticket;
-    expect(risk).toBeGreaterThan(240);
-    expect(risk).toBeLessThanOrEqual(250);
+    expect(risk).toBeGreaterThan(120);
+    expect(risk).toBeLessThanOrEqual(125);
+  });
+
+  /** Tims is in at 101, stop 96, target 115, and the scan ends the call as price touches that. */
+  const replayed = (x: object = {}) => call({ source: "rp-tims", status: "win", entry: 101, stop: 96, target: 115, resolvedBy: "price", exit: 115, closedAt: iso(Date.now() + 60_000), events: [{ at: iso(Date.now() + 60_000), kind: "close", price: 115, text: "target 115 hit (price replay, not posted by Tims)" }], ...x } as never);
+  const held = () => hl.pos.ABC?.q ?? 0;
+  it("holds all of a Tims trade past his target, with its stop, until he is out", async () => {
+    await begin();
+    await inNow({ source: "rp-tims" });
+    const sent = hl.sent.filter((a) => a.type === "order");
+    expect(sent[0].orders).toHaveLength(2);
+    const all = held();
+    expect(all).toBeGreaterThan(0);
+    expect((await trade()).ticket.target).toBeNull();
+    hl.move("ABC", 118);
+    await put(replayed());
+    for (let i = 0; i < 3; i++) await tick();
+    expect([held(), hl.stops, hl.targets, (await trade()).state]).toEqual([all, [96], [], "open"]);
+    // What he does after counts: some off, and the stop moved up.
+    const { events } = replayed() as unknown as { events: object[] };
+    const since = [...events, { at: iso(Date.now() + 50_000), kind: "tp", price: 118, pct: 20, text: "20% off" }, { at: iso(Date.now() + 50_000), kind: "stop", price: 110, text: "stop to 110" }];
+    await put(replayed({ events: since }));
+    for (let i = 0; i < 4; i++) await tick();
+    expect(held()).toBeCloseTo(all * 0.8, 1);
+    expect(hl.stops).toEqual([110]);
+    // Out by his own word.
+    await put(replayed({ resolvedBy: undefined, exit: 119, events: [...since, { at: iso(Date.now() + 90_000), kind: "close", price: 119, text: "closed the rest" }] }));
+    for (let i = 0; i < 5; i++) await tick();
+    expect([held(), (await trade()).state, (await trade()).how]).toEqual([0, "done", "the coach is out"]);
+  });
+  it("still takes the target the owner sets on a Tims trade, and lets go of it again", async () => {
+    await begin();
+    await inNow({ source: "rp-tims" });
+    expect((await press("edit", { id: "t1", target: 125 })).body).toEqual({ ok: true });
+    await tick();
+    expect(hl.targets).toEqual([125]);
+    await press("edit", { id: "t1", target: null });
+    await tick();
+    expect([hl.targets, hl.stops, (await trade()).state]).toEqual([[], [96], "open"]);
+  });
+  it("holds a Tims trade whose target he moves on after the scan ended it, and ends it on his word alone", async () => {
+    await begin();
+    await inNow({ source: "rp-tims" });
+    const all = held();
+    hl.move("ABC", 118);
+    await put(replayed({ target: 130 }));
+    for (let i = 0; i < 3; i++) await tick();
+    expect([held(), hl.stops, hl.targets]).toEqual([all, [96], []]);
+    await put(replayed({ target: 130, exit: 118, events: [{ at: iso(Date.now() + 60_000), kind: "close", price: 118, text: "closed it all" }] }));
+    for (let i = 0; i < 5; i++) await tick();
+    expect([held(), (await trade()).how]).toEqual([0, "the coach is out"]);
+  });
+  it("sends the target the owner set on a Tims call, and says what Take now sends", async () => {
+    await begin();
+    const c = call({ source: "rp-tims" });
+    const desk = await import("../server/propr-desk");
+    await put(c);
+    const line = ((await desk.deskCheck({ do: "hl", act: "take", id: "t1" })) as { line: string }).line;
+    expect(line).toMatch(/stop 95/);
+    expect(line).not.toMatch(/target/);
+    await put({ ...c, own: { target: 120, at: { target: iso(Date.now()) } } } as never);
+    await tick();
+    expect((await trade()).mine).toEqual({ target: 120 });
+    hl.move("ABC", 100);
+    await tick();
+    await tick();
+    expect(hl.targets).toEqual([120]);
+  });
+  it("takes a target off a Tims trade that went out with one", async () => {
+    await begin();
+    await inNow();
+    expect(hl.targets).toEqual([115]);
+    const d = await doc();
+    await store.set("meta", "hlCoach", JSON.stringify({ ...d, trades: d.trades.map((t) => ({ ...t, source: "rp-tims" })) }), iso(Date.now()));
+    await put(call({ source: "rp-tims", status: "open", entry: 101, stop: 96, target: 115 }));
+    await tick();
+    expect([hl.targets, hl.stops, (await trade()).state]).toEqual([[], [96], "open"]);
+  });
+  it("takes back what has not filled of a Tims trade once price was at his target", async () => {
+    await begin();
+    hl.part = 0.5;
+    await put(call({ source: "rp-tims" }));
+    await tick();
+    hl.move("ABC", 100);
+    await tick();
+    const on = held();
+    expect(on).toBeGreaterThan(0);
+    hl.move("ABC", 116);
+    await put(replayed({ entry: 100, stop: 95 }));
+    for (let i = 0; i < 3; i++) await tick();
+    expect([held(), hl.on.filter((r) => !r.reduce), hl.stops]).toEqual([on, [], [95]]);
   });
   it("gives a low-timeframe trade on an index the whole of the risk too", async () => {
     await begin();
@@ -812,7 +935,7 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     expect((await press("size", { id: "rp-tims", risk: 5000 })).status).toBe(409);
     expect((await press("size", { id: "rp-wolf", risk: 100 })).status).toBe(409);
     expect((await press("size", { id: "haven-mayne", risk: 0 })).status).toBe(200);
-    expect((await page()).risk).toEqual({ "haven-mayne": 0, "rp-tims": 500, "crypto-ub": 500, "haven-cbs": 300, "haven-loma": 200, "tz-daniel": 200 });
+    expect((await page()).risk).toEqual({ "haven-mayne": 0, "rp-tims": 250, "crypto-ub": 500, "haven-cbs": 300, "haven-loma": 200, "tz-daniel": 200 });
     await put(call());
     await tick();
     expect(hl.sent.filter((a) => a.type === "order")).toEqual([]);
@@ -831,7 +954,7 @@ describe.skipIf(!process.env.DATABASE_URL)("coach trades on Hyperliquid: against
     await inNow();
     const desk = await import("../server/propr-desk");
     const n = hl.sent.length;
-    expect(await desk.deskCheck({ do: "hl", act: "size", id: "rp-tims", risk: 250 })).toMatchObject({ line: "rp-tims: $250.00 a trade on Hyperliquid, now $500.00", hl: { do: "size", id: "rp-tims", risk: 250 } });
+    expect(await desk.deskCheck({ do: "hl", act: "size", id: "rp-tims", risk: 300 })).toMatchObject({ line: "rp-tims: $300.00 a trade on Hyperliquid, now $250.00", hl: { do: "size", id: "rp-tims", risk: 300 } });
     expect(await desk.deskCheck({ do: "hl", act: "close", id: "t1" })).toMatchObject({ button: "Close trade", hl: { do: "close", id: "t1", was: "open" } });
     await expect(desk.deskCheck({ do: "hl", act: "edit", id: "t1", stop: 90 })).rejects.toThrow(/nearer/);
     await expect(desk.deskCheck({ do: "hl", act: "size", id: "rp-wolf", risk: 250 })).rejects.toThrow(/Traded there/);
