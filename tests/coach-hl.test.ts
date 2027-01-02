@@ -63,6 +63,8 @@ describe("a coach who holds past his target", () => {
     // Stopped in profit, short of the target.
     expect(status({ exit: 95, events: [{ at: iso(1e12), kind: "close", price: 95, text: "stop hit (price replay)" }] })).toBe("win");
     const at = (text: string, price = 90) => ({ events: [{ at: iso(1e12), kind: "close", price, text }] });
+    // Ended by price with no event, or no price either.
+    expect([status({ events: [] }), status({ events: [], exit: undefined }), status({ events: [], exit: undefined, status: "loss" })]).toEqual(["open", "open", "loss"]);
     // A stop trailed past the first target is a stop.
     expect(status({ targets: [90, 80], exit: 88, ...at("stop hit (price replay)", 88) })).toBe("win");
     // He moved his target on after the scan had ended it.

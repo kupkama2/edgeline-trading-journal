@@ -205,6 +205,8 @@ export function heldPast(c: CoachTrade): CoachTrade {
     if (/\bstop/i.test(text)) return false;
     if (/\btarget\b|\btp\d?\b/i.test(text)) return true;
     const at = last?.price ?? c.exit;
+    // Ended by price as won, and no more said of it: a stop that was hit has taken the position off by itself.
+    if (at == null) return c.status === "win";
     return typeof at === "number" && typeof c.target === "number" && (c.side === "long" ? at >= c.target * (1 - 1e-6) : at <= c.target * (1 + 1e-6));
   };
   if (c.resolvedBy !== "price" || !closes.every(byScan) || !atTarget()) return { ...c, events } as CoachTrade;
