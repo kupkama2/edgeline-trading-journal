@@ -75,6 +75,7 @@ describe("a coach who holds past his target", () => {
     expect(status(at("closed everything here"))).toBe("win");
     expect(status(at("target hit (price replay; he confirmed he is out)"))).toBe("win");
     expect(status(at("target hit (price replay), not confirmed by the coach"))).toBe("open");
+    for (const text of ["target 90 hit (price replay); stop at entry not touched", "target 90 hit (price replay, not posted or confirmed by Tims)", "target 90 hit (price replay), not yet confirmed"]) expect(status(at(text))).toBe("open");
     expect(status({ events: [...at("target hit (price replay)").events, ...at("out", 80).events] })).toBe("win");
   });
   it("takes no part off for a price the scan alone saw", () => {

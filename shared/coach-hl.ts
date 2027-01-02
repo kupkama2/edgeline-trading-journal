@@ -189,7 +189,7 @@ export const pastTarget = (source: unknown): boolean => PAST_TARGET.has(String(s
 /** What such a coach's call is sent as: judged with his target, sent without it. One the owner set on the call stands. */
 export const sentAs = (c: CoachTrade, k: ProprTicket): ProprTicket => (pastTarget(c.source) && c.targetBy !== "you" ? { ...k, target: null } : k);
 /** Written by the scan from price alone: not said by the coach, nor confirmed by him since. */
-const byScan = (e: TradeEvent): boolean => /\bprice replay\b|\bby price\b/i.test(e.text ?? "") && !/(?<!\bnot )\bconfirm(s|ed)\b/i.test(e.text ?? "");
+const byScan = (e: TradeEvent): boolean => /\bprice replay\b|\bby price\b/i.test(e.text ?? "") && !/\bconfirm(s|ed)\b/i.test((e.text ?? "").replace(/\b(not|never|nor)\b[^.;,)]*\bconfirmed\b/gi, ""));
 /**
  * Such a coach's call for a trade that is on. The scan ends a call once price has touched the target; he has not said he
  * is out, so it reads as open still, with what he does after. Any other end, by him or at his stop, stays as it is.
@@ -202,7 +202,7 @@ export function heldPast(c: CoachTrade): CoachTrade {
   const last = closes.at(-1);
   const atTarget = () => {
     const text = last?.text ?? "";
-    if (/\bstop/i.test(text)) return false;
+    if (!/^\W*target\b/i.test(text) && /\bstop/i.test(text)) return false;
     if (/\btarget\b|\btp\d?\b/i.test(text)) return true;
     const at = last?.price ?? c.exit;
     // Ended by price as won, and no more said of it: a stop that was hit has taken the position off by itself.
