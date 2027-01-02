@@ -23,7 +23,7 @@ import type { Express, Request, Response } from "express";
 import { z } from "zod";
 import { ownOf, postedAtSec } from "@shared/call-sheet-trades";
 import type { CoachTrade } from "@shared/call-sheet-view";
-import { HL_COACHES, HL_DAY_LOSSES, HL_LEAST, HL_RISK_MAX, HL_RISK_MIN, HL_SUB_NAME, besideCrypto, emptyHlCoach, heldOf, hlLeverage, hlFits, hlMissing, hlTarget, pxOrder, pxPosition, wholeOf, type HlCoachDoc, type HlHeld, type HlOp, type HlTrade } from "@shared/coach-hl";
+import { HL_COACHES, HL_DAY_LOSSES, HL_LEAST, HL_RISK_MAX, HL_RISK_MIN, HL_SUB_NAME, besideCrypto, emptyHlCoach, heldOf, heldPast, hlLeverage, hlFits, hlMissing, hlTarget, pastTarget, pxOrder, pxPosition, sentAs, wholeOf, type HlCoachDoc, type HlHeld, type HlOp, type HlTrade } from "@shared/coach-hl";
 import { hlOwnNow, seeHlOwn } from "@shared/hl-own";
 import { hlCancelAction, hlCloseOrder, hlExitOrder, hlLeverageAction, hlOrderAction, hlPlanOrders, hlPrice, hlSize, hlStatusWord, hlWire, type HlOrderWire } from "@shared/hl-orders";
 import { parseClearinghouseState, type HlOpenOrder } from "@shared/hyperliquid";
@@ -436,6 +436,9 @@ async function follow(x: Ctx, t: HlTrade, his: CoachTrade | null, call: CoachTra
     }
   }
   const qty = num(pos?.quantity);
+  // Price at his target is not his exit. What of the entry still waits is another matter: it is for a move that is over.
+  const ended = !!call && call.status !== "planned" && call.status !== "open";
+  if (call && pos) call = heldPast(call);
 
   const exits = live.filter((o) => o.isTrigger && o.reduceOnly && o.side === (long ? "A" : "B"));
   const ours = exits.filter((o) => o.cloid && names.has(o.cloid) && !asleep.has(o.cloid));
@@ -476,7 +479,7 @@ async function follow(x: Ctx, t: HlTrade, his: CoachTrade | null, call: CoachTra
   if (t.state === "resting" && !pos && entry.status === "open" && t.how !== FOREIGN) delete t.how;
   const joined = t.state === "resting" && call?.status === "open" && !t.ticket.market && !t.ticket.rungs && now - t.at > 60_000 ? JOINED : null;
   const away = px > 0 && !t.ticket.market && Math.abs(px - t.ticket.entry) > PROPR_LIMITS.leave * px ? AWAY : null;
-  const off = (t.quit || t.noMore ? QUIT : null) ?? (t.how === FOREIGN ? FOREIGN : null) ?? (doc.on ? null : OFF) ?? (t.state === "resting" ? (call && call.status !== "planned" && call.status !== "open" ? "the coach is out" : null) ?? (!t.forced && unsure(doc, his) ? TRIGGER : null) ?? joined ?? away : null);
+  const off = (t.quit || t.noMore ? QUIT : null) ?? (t.how === FOREIGN ? FOREIGN : null) ?? (doc.on ? null : OFF) ?? (ended && call?.status === "open" ? "the coach is out" : null) ?? (t.state === "resting" ? (call && call.status !== "planned" && call.status !== "open" ? "the coach is out" : null) ?? (!t.forced && unsure(doc, his) ? TRIGGER : null) ?? joined ?? away : null);
   // What of its orders may still fill, to the stop in force: the rest of the first, the parts waiting, and those yet to be sent.
   const left = entry.status === "open" ? Math.max(0, num(entry.quantity) - num(entry.cumulativeQuantity)) : 0;
   const unsent = off || t.how || t.hl.noParts ? [] : (t.ticket.rungs ?? []).slice(t.rungs?.length ?? 0);
@@ -593,10 +596,12 @@ async function follow(x: Ctx, t: HlTrade, his: CoachTrade | null, call: CoachTra
   // The owner took his own away and the coach has none: there is none.
   // With two targets some comes off at the first (the shared rules do that), and what is on the book is for the last.
   const his2 = t.ticket.part == null ? plan?.target : (call && twoTargets(call)?.last) ?? t.ticket.target;
-  const to = t.noTarget && t.mine?.target == null && plan?.target == null ? null : hlTarget(t, his2);
+  const past = pastTarget(t.source);
+  const to = past ? t.mine?.target ?? null : t.noTarget && t.mine?.target == null && plan?.target == null ? null : hlTarget(t, his2);
   const want = to == null ? null : hlPrice(to, sz);
   const tps = [...ours, ...theirs].filter((o) => /take/i.test(o.orderType));
-  if (want == null) return t.noTarget ? cancelAll(x, asset, tps.map((o) => o.oid)) : undefined;
+  if (past && t.mine?.target == null && t.ticket.target != null) t.ticket = { ...t.ticket, target: null };
+  if (want == null) return past || t.noTarget ? cancelAll(x, asset, tps.map((o) => o.oid)) : undefined;
   // The record says what is in force: the coach may have moved his since.
   if (t.mine?.target == null && t.ticket.target !== want) t.ticket = { ...t.ticket, target: want };
   if (want === t.hl.tpNo) return;
@@ -991,6 +996,7 @@ async function take(x: Ctx, calls: Map<string, CoachTrade>, mid: (coin: string) 
         wait(`refused: ${said(err)}`);
         continue;
       }
+      ticket = sentAs(his, ticket);
       const at = Date.now();
       const id = (part: string) => cloidOf(x.sub, his.id, at, part);
       const t: HlTrade = { id: his.id, source: String(his.source ?? ""), instrument: his.instrument, ticket, leverage: levered(), sz: m.szDecimals, ...(gap ? { gap } : {}), at, posted: saidSec(his)! * 1000, plan: { entry: pilotPlan(c)!.entry, stop: pilotPlan(c)!.stop }, state: "resting", stop: wide ? wide.hard : ticket.stop, ...(wide ? { soft: wide } : {}), took: [], sends: [], n: 0, hl: { asset: venue.asset, max: venue.maxLeverage, ...(cross ? {} : { own: true as const }), ...(whole ? { full: whole } : {}) } };
@@ -1232,7 +1238,7 @@ async function coachLevels(t: HlTrade): Promise<{ stop: number; target: number |
   const row = await callSheetStore.get("trades", t.id);
   const c = row ? proprCall({ ...(JSON.parse(row.body) as CoachTrade), id: t.id }) : null;
   const his = c ? shiftCall(c, t.gap ?? 0) : null;
-  return { stop: await stopWithout(t), target: (his && pilotPlan({ ...his, own: undefined })?.target) ?? null };
+  return { stop: await stopWithout(t), target: pastTarget(t.source) ? null : (his && pilotPlan({ ...his, own: undefined })?.target) ?? null };
 }
 
 const press = z.object({
@@ -1405,6 +1411,7 @@ export async function hlCheck(a: Extract<DeskAct, { do: "hl" }>): Promise<DeskCh
       k = (await cutToFit(equity, held, asks, k, size))?.ticket ?? null;
       if (!k) return `Not sent: needs $${missing} more in Coaches.`;
     }
+    k = sentAs(his, k);
     const stop = (m.other ? null : wideStop(on.c, k, on.gap, m.szDecimals))?.hard ?? k.stop;
     return { line: `${k.coin.replace(/^[a-z]+:/, "")} ${k.side} ${hlWire(k.size)} at the market · stop ${hlWire(stop)}${k.target == null ? "" : ` · target ${hlWire(k.target)}`} · risk ${usd(k.risk)}`, button: "Take now", hl: { do: "take", id, risk: dollars } };
   }

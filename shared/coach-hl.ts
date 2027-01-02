@@ -5,13 +5,15 @@
  * What a call asks for (whether to take it, when its stop moves, what comes off) is read by the same rules as on
  * Propr (./propr, ./propr-live), so a coach is understood one way. What is the venue's own is here.
  */
+import { tradeEvents, type TradeEvent } from "./call-sheet-trades";
+import type { CoachTrade } from "./call-sheet-view";
 import type { HlOwn } from "./hl-own";
 import type { ProprDecision, ProprTicket } from "./propr";
 import type { LivePosition, LiveTest, LiveTrade, ProprLive, PxOrder, PxPosition } from "./propr-live";
 import type { HlOpenOrder, HlPosition } from "./hyperliquid";
 
 /** The coaches traded so, and what the owner set each to risk per trade (28 Dec 2026). */
-export const HL_COACHES: Record<string, number> = { "haven-mayne": 500, "rp-tims": 500, "crypto-ub": 500, "haven-cbs": 300, "haven-loma": 200, "tz-daniel": 200 };
+export const HL_COACHES: Record<string, number> = { "haven-mayne": 500, "rp-tims": 250, "crypto-ub": 500, "haven-cbs": 300, "haven-loma": 200, "tz-daniel": 200 };
 export const HL_RISK_MIN = 10;
 export const HL_RISK_MAX = 1000;
 /** The sub-account it trades is the one named so. Hyperliquid nets a coin's trades: on the owner's own account a coach's would meet theirs. */
@@ -179,4 +181,28 @@ export function hlTarget(t: LiveTrade, his: number | null | undefined): number |
   if (t.mine?.target != null) return t.mine.target;
   const ok = his != null && (t.ticket.side === "long" ? his > t.ticket.entry : his < t.ticket.entry);
   return ok ? his! : t.ticket.target;
+}
+
+/** Coaches who mostly hold past the target they post: nothing of their trades comes off at it, the stop or their own word ends them. */
+const PAST_TARGET = new Set(["rp-tims"]);
+export const pastTarget = (source: unknown): boolean => PAST_TARGET.has(String(source));
+/** What such a coach's call is sent as: judged with his target, sent without it. One the owner set on the call stands. */
+export const sentAs = (c: CoachTrade, k: ProprTicket): ProprTicket => (pastTarget(c.source) && c.targetBy !== "you" ? { ...k, target: null } : k);
+/** Written by the scan from price alone, not said by the coach. */
+const byReplay = (e: TradeEvent): boolean => /\bprice replay\b/i.test(e.text ?? "");
+/**
+ * Such a coach's call for a trade that is on. The scan ends a call once price has touched the target; he has not said he
+ * is out, so it reads as open still, with what he does after. Any other end, by him or at his stop, stays as it is.
+ */
+export function heldPast(c: CoachTrade): CoachTrade {
+  if (!pastTarget(c.source)) return c;
+  const said = { ...c, events: tradeEvents(c).filter((e) => e.kind !== "tp" || !byReplay(e)) } as CoachTrade;
+  if (c.resolvedBy !== "price" || (c.side !== "long" && c.side !== "short")) return said;
+  const closes = tradeEvents(c).filter((e) => e.kind === "close");
+  // His own word beside the scan's: he is out.
+  if (closes.length > 1 && closes.some((e) => !byReplay(e))) return said;
+  const at = typeof c.exit === "number" ? c.exit : closes.at(-1)?.price;
+  const targets = [c.target, ...(Array.isArray(c.targets) ? (c.targets as unknown[]) : [])].filter((x): x is number => typeof x === "number" && x > 0);
+  const reached = at != null && targets.some((x) => (c.side === "long" ? at >= x * (1 - 1e-6) : at <= x * (1 + 1e-6)));
+  return reached ? ({ ...said, status: "open", events: tradeEvents(said).filter((e) => e.kind !== "close") } as CoachTrade) : said;
 }
